@@ -32,3 +32,16 @@ export function storedTextSize(raw: string | null): number {
   if (size < MIN || size > MAX || onGrid(size) !== size) return DEFAULT_TEXT_SIZE;
   return size;
 }
+
+/**
+ * The webview's own zoom (SRS-FR-068) can leave a pane's last-painted pixels frozen behind a stale GPU
+ * layer — the chat frame stays covered until something else forces a relayout. A transform round trip
+ * forces that flush right away, with no visible change of its own.
+ */
+export function forceRepaint(doc: Document = document): void {
+  const root = doc.documentElement;
+  const prev = root.style.transform;
+  root.style.transform = "translateZ(0)";
+  void root.offsetHeight;
+  root.style.transform = prev;
+}

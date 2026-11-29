@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ZoomClient } from "../api/zoom";
-import { DEFAULT_TEXT_SIZE, nextTextSize, storedTextSize, zoomAction } from "./textZoom";
+import { DEFAULT_TEXT_SIZE, forceRepaint, nextTextSize, storedTextSize, zoomAction } from "./textZoom";
 
 const STORAGE_KEY = "adTextSize";
 
@@ -36,6 +36,7 @@ export function useTextZoom(client: ZoomClient | undefined, mac: boolean): numbe
           current = size;
           if (save) store(size);
           setApplied(size);
+          forceRepaint();
         },
         () => {
           target.current = current;
