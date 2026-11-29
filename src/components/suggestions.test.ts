@@ -16,6 +16,11 @@ describe("trigger", () => {
     expect(trigger("/", 1)).toEqual({ kind: "command", query: "", start: 0, end: 1 });
   });
 
+  it("opens the command menu for a slash word typed mid-prompt", () => {
+    expect(trigger("sửa lỗi này /dev", 16)).toEqual({ kind: "command", query: "dev", start: 12, end: 16 });
+    expect(trigger("xem lại\n/", 9)).toEqual({ kind: "command", query: "", start: 8, end: 9 });
+  });
+
   it("opens the file menu for an @ word", () => {
     expect(trigger("Xem lại @src/comp", 17)).toEqual({ kind: "file", query: "src/comp", start: 8, end: 17 });
     expect(trigger("@", 1)).toEqual({ kind: "file", query: "", start: 0, end: 1 });

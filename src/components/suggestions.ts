@@ -8,8 +8,9 @@ export function trigger(text: string, caret: number): Trigger | null {
   let start = caret;
   while (start > 0 && !isSpace(text[start - 1])) start--;
   if (start >= caret) return null;
-  if (start === 0 && text[0] === "/") {
-    return { kind: "command", query: text.slice(1, caret), start, end: caret };
+  // A "/" opening any word, not just the prompt: skills can be called mid-prompt, as in agent-deck-remote.
+  if (text[start] === "/") {
+    return { kind: "command", query: text.slice(start + 1, caret), start, end: caret };
   }
   if (text[start] === "@") {
     return { kind: "file", query: text.slice(start + 1, caret), start, end: caret };
