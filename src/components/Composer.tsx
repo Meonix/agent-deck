@@ -82,19 +82,6 @@ export function Composer({ paneId, value, onChange, readiness, running, onSend, 
     // A line's rendered height changes with Text Size, so a zoom alone must regrow the field (SRS-FR-068).
   }, [area, value, textSize]);
 
-  // WKWebView keeps the placeholder's pre-zoom glyph metrics until something re-lays it out — typing does
-  // that for real text, but an empty field has nothing to retype, so a zoom alone leaves it painted wrong.
-  // Re-setting the attribute forces WebKit to lay the placeholder out again at the new Text Size.
-  useLayoutEffect(() => {
-    const el = area.current;
-    if (!el || value !== "") return;
-    const current = el.getAttribute("placeholder");
-    if (current === null) return;
-    el.removeAttribute("placeholder");
-    void el.offsetHeight;
-    el.setAttribute("placeholder", current);
-  }, [area, value, textSize]);
-
   const press = (action: () => void) => {
     action();
     area.current?.focus();
@@ -164,9 +151,10 @@ export function Composer({ paneId, value, onChange, readiness, running, onSend, 
                 onHistory("down");
               }
             }}
-            // appearance-none: WKWebView paints a native textarea's own layer solid black after a
-            // Text Size change (SRS-FR-068) lands — taking it off the native widget path is what clears that.
-            className="block min-w-0 flex-1 resize-none appearance-none bg-transparent text-[13px] leading-5 outline-none placeholder:text-muted-foreground"
+            // overflow-x-hidden: a zoomed-in placeholder can outgrow the field's width before it wraps,
+            // and the field is one row tall — without this the field draws its native horizontal
+            // scrollbar, an unstyled solid bar, right across the row (SRS-FR-068).
+            className="block min-w-0 flex-1 resize-none overflow-x-hidden bg-transparent text-[13px] leading-5 outline-none placeholder:text-muted-foreground"
           />
         </div>
         {running ? (
