@@ -54,6 +54,10 @@ pub trait PaneProcess: Send {
     fn session(&self) -> Option<String> {
         None
     }
+    /// The screen shows Claude Code back on its idle box after the user stopped the turn.
+    /// A turn stopped before any output leaves no interrupt in the transcript and fires
+    /// no Stop hook, so only this ends it.
+    fn turn_stopped(&self) {}
 }
 
 pub struct PtySession {

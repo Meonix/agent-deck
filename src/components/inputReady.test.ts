@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as screens from "./fixtures/claude-screens";
-import { inputReadiness } from "./inputReady";
+import { barText, inputReadiness } from "./inputReady";
 
 // The fixtures were captured at 120 columns.
 const COLS = 120;
@@ -76,5 +76,23 @@ describe("inputReadiness (RULE-12)", () => {
     // NFD Vietnamese and stacked marks take one cell per base letter but many code units.
     const marks = { text: "a" + "\u0301".repeat(300), dim: Array(301).fill(false) };
     expect(inputReadiness([marks, ...screens.idle], "Idle", COLS)).toEqual(ready);
+  });
+});
+
+describe("barText", () => {
+  it("reads the prompt Esc put back into the box, its rows kept", () => {
+    expect(barText(screens.afterEscRestored, COLS)).toBe("sửa lỗi đăng nhập\nrồi chạy test");
+  });
+
+  it("is empty on the placeholder or a bare ❯", () => {
+    expect(barText(screens.idle, COLS)).toBe("");
+    expect(barText(screens.afterEsc, COLS)).toBe("");
+  });
+
+  it("is null while the turn still runs, on a dialog, or with no box", () => {
+    expect(barText(screens.running, COLS)).toBeNull();
+    expect(barText(screens.permission, COLS)).toBeNull();
+    expect(barText(screens.trust, COLS)).toBeNull();
+    expect(barText(screens.noBox, COLS)).toBeNull();
   });
 });

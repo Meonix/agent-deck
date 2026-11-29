@@ -96,6 +96,7 @@ pub fn run() {
             pane_commands::open_pane,
             pane_commands::pane_write,
             pane_commands::pane_resize,
+            pane_commands::pane_turn_stopped,
             pane_commands::pane_title,
             pane_commands::list_commands,
             pane_commands::list_files,

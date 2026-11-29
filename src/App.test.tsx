@@ -3741,6 +3741,83 @@ describe("Composer (CR-016)", () => {
     expect(sendOf()).toBeInTheDocument();
   });
 
+  it("stops with Esc in the Composer and brings the stopped prompt back into it", async () => {
+    const { user, sessions, stream, adapters } = await ready();
+    act(() => stream.status({ state: "Running" }));
+    act(() => adapters[0].showScreen(claude.running));
+    await user.click(composer());
+    await user.keyboard("{Escape}");
+    expect(sessions.write).toHaveBeenCalledWith("p1", "\x1b");
+    act(() => adapters[0].showScreen(claude.afterEscRestored));
+    await vi.waitFor(() => expect(composer()).toHaveValue("sửa lỗi đăng nhập\nrồi chạy test"));
+    // Claude Code's own box is emptied, so the Composer can send the prompt again.
+    expect(sessions.write).toHaveBeenLastCalledWith("p1", "\x03");
+    // No interrupt reaches the transcript for a turn stopped before any output, so the screen ends it.
+    expect(sessions.turnStopped).toHaveBeenCalledWith("p1");
+  });
+
+  it("ends the turn when Esc typed in Term stops it", async () => {
+    const { sessions, stream, adapters } = await ready();
+    act(() => stream.status({ state: "Running" }));
+    act(() => adapters[0].showScreen(claude.running));
+    act(() => adapters[0].type("\x1b"));
+    expect(sessions.turnStopped).not.toHaveBeenCalled();
+    act(() => adapters[0].showScreen(claude.afterEscRestored));
+    await vi.waitFor(() => expect(sessions.turnStopped).toHaveBeenCalledWith("p1"));
+  });
+
+  it("does not end the turn when Esc leaves it running", async () => {
+    const { user, sessions, stream, adapters } = await ready();
+    act(() => stream.status({ state: "Running" }));
+    act(() => adapters[0].showScreen(claude.running));
+    await user.click(stopOf()!);
+    act(() => adapters[0].showScreen(claude.running));
+    await act(() => new Promise((r) => setTimeout(r, 300)));
+    expect(sessions.turnStopped).not.toHaveBeenCalled();
+  });
+
+  it("brings Chat's last prompt back when the stopped turn leaves Claude Code's box empty", async () => {
+    const { user, sessions, stream, adapters } = await ready();
+    act(() => stream.chat({ reset: true, items: [{ kind: "prompt", key: "u0", text: "chạy lại\ntoàn bộ test" }] }));
+    act(() => stream.status({ state: "Running" }));
+    act(() => adapters[0].showScreen(claude.running));
+    await user.click(stopOf()!);
+    act(() => adapters[0].showScreen(claude.afterEsc));
+    await vi.waitFor(() => expect(composer()).toHaveValue("chạy lại\ntoàn bộ test"));
+    expect(sessions.write).toHaveBeenCalledTimes(1);
+  });
+
+  it("brings Chat's prompt back, not the folded paste Claude Code shows for it", async () => {
+    const { user, stream, adapters } = await ready();
+    act(() => stream.chat({ reset: true, items: [{ kind: "prompt", key: "u0", text: "dòng 1\ndòng 2" }] }));
+    act(() => stream.status({ state: "Running" }));
+    act(() => adapters[0].showScreen(claude.running));
+    await user.click(composer());
+    await user.keyboard("{Escape}");
+    act(() => adapters[0].showScreen(claude.afterEscFolded));
+    await vi.waitFor(() => expect(composer()).toHaveValue("dòng 1\ndòng 2"));
+  });
+
+  it("keeps a draft typed while the turn ran when Esc stops it", async () => {
+    const { user, sessions, stream, adapters } = await ready();
+    act(() => stream.status({ state: "Running" }));
+    act(() => adapters[0].showScreen(claude.running));
+    await user.type(composer(), "việc mới");
+    await user.keyboard("{Escape}");
+    act(() => adapters[0].showScreen(claude.afterEscRestored));
+    await vi.waitFor(() => expect(sessions.write).toHaveBeenLastCalledWith("p1", "\x03"));
+    expect(composer()).toHaveValue("việc mới");
+  });
+
+  it("opens the command menu for a / typed mid-prompt", async () => {
+    const { user } = await ready();
+    await user.type(composer(), "làm cái này /comp");
+    const menu = await within(paneNamed("p1")).findByRole("listbox");
+    expect(within(menu).getAllByRole("option")[0]).toHaveTextContent("compact");
+    await user.keyboard("{Enter}");
+    expect(composer()).toHaveValue("làm cái này /compact ");
+  });
+
   it("recalls with ↑ only the prompts sent from that pane (SC-5, SRS-FR-158)", async () => {
     const { user, sessions } = await ready(2);
     await user.type(composer("p1"), "chạy lại test{Enter}");
@@ -4106,8 +4183,8 @@ describe("Approval (CR-016)", () => {
     expect(strip()).toBeNull();
   });
 
-  it("shows no strip on a trust dialog, nor while the session is not Needs Approval", async () => {
-    const { adapters, stream } = await showing(claude.trust, [tool("Bash", "npm install")], { reason: "Bash npm install" });
+  it("shows no permission strip while the session is not Needs Approval", async () => {
+    const { adapters, stream } = await showing(claude.idle, [tool("Bash", "npm install")], { reason: "Bash npm install" });
     expect(strip()).toBeNull();
     act(() => stream.status({ state: "Idle" }));
     act(() => adapters[0].showScreen(claude.permissionNo4));
@@ -4174,7 +4251,8 @@ describe("Approval (CR-016)", () => {
         const { user, sessions, adapters } = await showing(claude.askQuestionStart, [askTool({ text: STAGED })]);
         await typeValibot(user);
         await screen.findByRole("alert", {}, { timeout: 3000 });
-        act(() => adapters[0].showScreen(claude.trust));
+        // A dialog with no item a button could answer.
+        act(() => adapters[0].showScreen(claude.trust.filter((l) => !l.text.includes("Yes, I trust"))));
         await frame();
         act(() => adapters[0].showScreen(claude.askQuestionStart));
         await frame();
@@ -4279,6 +4357,63 @@ describe("Approval (CR-016)", () => {
       await user.click(approve());
       expect(sessions.write).not.toHaveBeenCalled();
       expect(await screen.findByRole("alert")).toHaveTextContent(labels.requestChanged);
+    });
+  });
+
+  describe("folder trust", () => {
+    const trustOnYes = claude.trust.map((l) =>
+      l.text === " ❯ No, exit" ? { ...l, text: "   No, exit" } : l.text === "   Yes, I trust this folder" ? { ...l, text: " ❯ Yes, I trust this folder" } : l,
+    );
+
+    it("asks in Chat which folder to trust, with Thoát and Tin cậy, whatever the status", async () => {
+      await showing(claude.trust, [], { state: "Idle" });
+      const group = strip()!;
+      expect(group).toHaveTextContent(`${labels.trustTitle} · /Users/me/ws`);
+      expect(within(group).getAllByRole("button").map((b) => b.textContent)).toEqual([labels.trustNo, labels.trustYes]);
+    });
+
+    it("moves the cursor onto Yes and sends Enter only once the screen shows it there", async () => {
+      const { user, sessions, adapters } = await showing(claude.trust, [], { state: "Idle" });
+      redraws(sessions, adapters[0], { "\x1b[B": trustOnYes });
+      await user.click(within(strip()!).getByRole("button", { name: labels.trustYes }));
+      await vi.waitFor(() => expect(writes(sessions)).toEqual(["\x1b[B", "\r"]));
+    });
+
+    it("answers Thoát with Enter alone when the cursor is already on No", async () => {
+      const { user, sessions } = await showing(claude.trust, [], { state: "Idle" });
+      await user.click(within(strip()!).getByRole("button", { name: labels.trustNo }));
+      expect(writes(sessions)).toEqual(["\r"]);
+    });
+  });
+
+  describe("/btw and /usage panel", () => {
+    const panel = () => within(pane()).queryByRole("group", { name: labels.panelGroup });
+
+    it("shows the panel Claude Code draws over its box, and closes it with Esc", async () => {
+      const { user, sessions } = await showing(claude.panelBtw, [], { state: "Idle" });
+      expect(panel()).toHaveTextContent("Bốn");
+      expect(panel()).toHaveClass("strip");
+      await user.click(within(panel()!).getByRole("button", { name: labels.panelDown }));
+      await user.click(within(panel()!).getByRole("button", { name: labels.panelClose }));
+      expect(writes(sessions)).toEqual(["\x1b[B", "\x1b"]);
+    });
+
+    it("shows the /btw panel 2.1.332 draws with no border, and a /usage panel taller than the pane", async () => {
+      const { adapters } = await showing(claude.panelBtwLive, [], { state: "Idle" });
+      expect(panel()).toHaveTextContent("Bốn");
+      act(() => adapters[0].showScreen(claude.panelUsageTall));
+      await frame();
+      expect(panel()).toHaveTextContent("Current session");
+      // A panel taller than the pane starts in the scrollback right over the screen.
+      expect(adapters[0].screen).toHaveBeenCalledWith(200);
+    });
+
+    it("goes once the panel leaves the screen", async () => {
+      const { adapters } = await showing(claude.panelUsage, [], { state: "Idle" });
+      expect(panel()).toHaveTextContent("Total cost:");
+      act(() => adapters[0].showScreen(claude.idle));
+      await frame();
+      expect(panel()).toBeNull();
     });
   });
 });

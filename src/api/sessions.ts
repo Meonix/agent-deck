@@ -52,6 +52,8 @@ export interface SessionsClient {
     resumeSessionId?: string,
   ): Promise<{ pane: OpenedPane; stream: PaneStream }>;
   write(paneId: string, data: string): Promise<void>;
+  /** The screen shows the turn stopped by Esc; the pane's status goes back to Idle. */
+  turnStopped(paneId: string): Promise<void>;
   resize(paneId: string, cols: number, rows: number): Promise<void>;
   close(paneId: string): Promise<void>;
   title(paneId: string): Promise<string>;
@@ -275,6 +277,7 @@ export const tauriSessionsClient: SessionsClient = {
     }
   },
   write: (paneId, data) => invoke<void>("pane_write", { paneId, data }),
+  turnStopped: (paneId) => invoke<void>("pane_turn_stopped", { paneId }),
   resize: (paneId, cols, rows) => invoke<void>("pane_resize", { paneId, cols, rows }),
   close: (paneId) => invoke<void>("close_pane", { paneId }),
   title: (paneId) => invoke<string>("pane_title", { paneId }),

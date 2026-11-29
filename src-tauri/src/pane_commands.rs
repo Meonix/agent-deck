@@ -69,6 +69,12 @@ pub fn pane_write(pane_id: String, data: String, state: State<'_, AppState>) -> 
 }
 
 #[tauri::command]
+pub fn pane_turn_stopped(pane_id: String, state: State<'_, AppState>) -> Result<(), String> {
+    let mut panes = state.panes.lock().unwrap();
+    panes.turn_stopped(&PaneId(pane_id)).map_err(io_error)
+}
+
+#[tauri::command]
 pub fn pane_resize(
     pane_id: String,
     cols: u16,
@@ -714,6 +720,10 @@ impl PaneProcess for TrackedProcess {
 
     fn session(&self) -> Option<String> {
         Some(self.follower.current())
+    }
+
+    fn turn_stopped(&self) {
+        self.tracker.turn_interrupted(now_ms());
     }
 }
 
@@ -1385,6 +1395,26 @@ mod tests {
             *calls.lock().unwrap(),
             [Call::Write(b"\x1b[I".to_vec()), Call::Write(b"1".to_vec())]
         );
+        process.close();
+    }
+
+    #[test]
+    fn tracked_process_ends_a_running_turn_the_screen_shows_stopped() {
+        let out = Outbox::default();
+        let tracker = tracker(&out);
+        tracker.hook(serde_json::json!({"hook_event_name": "UserPromptSubmit"}));
+        out.0.lock().unwrap().clear();
+        let mut process = TrackedProcess {
+            inner: QueuedProcess::new(Box::new(Recorder(Arc::new(Mutex::new(Vec::new())))), None),
+            tracker,
+            follower: Arc::new(SessionFollower::new("s".into(), Arc::new(Outbox::default()))),
+            hook: None,
+            chat: None,
+        };
+        process.turn_stopped();
+        let sent = out.0.lock().unwrap().clone();
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert!(sent[0].contains(r#""state":"Idle""#), "{sent:?}");
         process.close();
     }
 

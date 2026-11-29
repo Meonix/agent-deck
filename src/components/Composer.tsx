@@ -133,6 +133,12 @@ export function Composer({ paneId, value, onChange, readiness, running, onSend, 
               // Keys that end a Vietnamese IME composition only commit the word.
               const composing = e.nativeEvent.isComposing || e.keyCode === 229;
               if (!composing && onKey(e)) return;
+              // Esc stops a running turn, as it does in Term (the suggestion menu took it first when open).
+              if (e.key === "Escape" && !composing && running) {
+                e.preventDefault();
+                onStop();
+                return;
+              }
               if (e.key === "Enter" && !e.shiftKey) {
                 if (composing) return;
                 e.preventDefault();

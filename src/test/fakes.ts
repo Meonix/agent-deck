@@ -130,6 +130,7 @@ export function fakeSessions(over: Partial<SessionsClient> & { started?: boolean
       return { pane, stream };
     }),
     write: vi.fn(async () => {}),
+    turnStopped: vi.fn(async () => {}),
     resize: vi.fn(async () => {}),
     close: vi.fn(async () => {}),
     title: vi.fn(async () => titles[Math.min(titleCall++, titles.length - 1)]),

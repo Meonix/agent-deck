@@ -1,5 +1,5 @@
 import { Archive, Maximize2, Minimize2, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { OpenedPane, PaneStatus, PaneStream, SessionsClient, ShellActivity, ShellStream } from "../api/sessions";
 import { labels } from "../labels";
 import type { Activity, ChatState } from "./chatState";
@@ -10,6 +10,8 @@ import { Composer } from "./Composer";
 import { PlanCard } from "./PlanCard";
 import { QuestionCard } from "./QuestionCard";
 import { useDialog } from "./useDialog";
+import { PanelCard, usePanel } from "./PanelCard";
+import { afterEsc } from "./turnStop";
 import { ICON } from "./icon";
 import { mayTakeFocus } from "./paneFocus";
 import { ShellArea, ShellFailure } from "./PaneShell";
@@ -60,8 +62,11 @@ export interface TerminalAdapter {
   onBinary(cb: (data: string) => void): () => void;
   focus(): void;
   fit(): TerminalSize;
-  /** The rows of the live screen, wherever the user has scrolled. */
-  screen(): ScreenLine[];
+  /**
+   * The rows of the live screen, wherever the user has scrolled; with `above`, up to that many scrollback rows
+   * right over it come first (a panel taller than the pane starts there).
+   */
+  screen(above?: number): ScreenLine[];
   bracketedPaste(): boolean;
   /** The width of the screen in cells. */
   cols(): number;
@@ -158,6 +163,7 @@ export function TerminalPane({
   const body = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const endedRef = useRef(ended);
+  const runningRef = useRef(false);
   endedRef.current = ended;
   const header = useRef<HTMLElement>(null);
   const [layout, setLayout] = useState<HeaderLayout>("one-line");
@@ -183,7 +189,10 @@ export function TerminalPane({
     fit();
     refit.current = fit;
     const send = (data: string) => {
-      if (!endedRef.current) client.write(paneId, data).catch(() => {});
+      if (endedRef.current) return;
+      client.write(paneId, data).catch(() => {});
+      // Esc typed in Term stops the turn too; the same screen check ends it (see afterEsc).
+      if (data === "\x1b" && runningRef.current) void afterEsc(client, paneId, adapter);
     };
     const stopData = adapter.onData(send);
     const stopBinary = adapter.onBinary(send);
@@ -239,8 +248,17 @@ export function TerminalPane({
 
   // An ended pane locks as ended even after an Error exit; an untracked one counts as Idle (SRS-FR-036).
   const state = ended ? "Ended" : knownState(status);
-  const composerState = useComposer({ paneId, adapter, state, client, sentPrompts, onSent: (prompt) => onSent(paneId, prompt), inputRef: composer });
+  runningRef.current = state === "Running";
+  const lastPrompt = useMemo(() => {
+    for (let i = chat.items.length - 1; i >= 0; i--) {
+      const item = chat.items[i];
+      if (item.kind === "prompt") return item.text;
+    }
+    return sentPrompts[sentPrompts.length - 1] ?? null;
+  }, [chat.items, sentPrompts]);
+  const composerState = useComposer({ paneId, adapter, state, client, sentPrompts, onSent: (prompt) => onSent(paneId, prompt), inputRef: composer, lastPrompt });
   const dialog = useDialog({ paneId, adapter, status, ended, chat, client });
+  const panel = usePanel(adapter, ended);
 
   // attach is a new function each render; the registration reads the latest through a ref.
   const attachRef = useRef(composerState.attach);
@@ -409,6 +427,7 @@ export function TerminalPane({
               />
             )}
           </div>
+          {panel !== null && <PanelCard text={panel} paneId={paneId} client={client} />}
           <Composer paneId={paneId} inputRef={composer} textSize={textSize} {...composerState} />
         </ViewLayer>
         <ViewLayer view="term" shown={view === "term"} className="flex flex-col">
