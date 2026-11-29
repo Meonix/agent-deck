@@ -1069,3 +1069,27 @@ Phiên bản: SRS v1.18 → v1.19. BRD v7.1 giữ nguyên.
 - SRS mục 14: v1.19 · 2026-11-28 · PO · CR-022: Plan lấy file đã đổi bằng git, tính từ lúc ô mở.
 - Backlog: dòng Nguồn thêm "CR-022 sửa SRS-FR-171, SRS-FR-172 (SRS v1.19)"; mục 43 cột Lý do thêm "CR-022".
 Việc tiếp theo: tiếp /dev-feature add-plan-view (mục 43), bước hỏi.
+
+## CR-023 — Trần Text Size 200% → 150%
+Ngày: 2026-11-29
+Yêu cầu: "SRS-FR-068: trần Text Size từ 200% xuống 150% (mức cao nhất đo được mà layout còn nguyên), giữ sàn 50%" — PO, sau /dev-bug "zoom to quá thì bị mất". Đo 2026-11-29 trên bản dev, cửa sổ 1280×704, 2 ô, Chat đang hiện thẻ /usage: 150% đủ mọi phần; 160% Composer bị cắt ở đáy; từ 170% Composer bị đẩy ra ngoài ô; 200% tab Plan mất khỏi tiêu đề ô, thẻ /usage mất phần đầu. 50% chữ nhỏ nhưng mọi phần chạy.
+Status: Approved (2026-11-29)
+Ảnh hưởng:
+- SRS-FR-068 (Increase text size): đổi trần 200% → 150%. SRS-FR-069 (sàn 50%), SRS-FR-070, SRS-FR-071, SRS-FR-072 giữ nguyên.
+- SRS mục 2 Thuật ngữ, dòng Text Size: "từ 50% đến 200%" → "từ 50% đến 150%".
+- SRS mục 2.11 Cỡ chữ, luồng ngoại lệ E1: "200% hoặc 50%" → "150% hoặc 50%".
+- SRS mục cài đặt lưu, dòng Text Size: "50%–200%" → "50%–150%".
+- BR-05 chỉ nói "phóng to hoặc thu nhỏ cỡ chữ", không có số → BRD v7.1 giữ nguyên; BO-01 không đổi.
+- Backlog mục 15 add-text-zoom `archived` → code và spec đi qua /dev-update add-text-zoom: `openspec/specs/text-zoom/spec.md` (SHALL "up to 200%", scenario 200%), `src/components/textZoom.ts` (MAX = 2), `src/components/textZoom.test.ts` (2 test "200%").
+- Cỡ đã lưu từ trước lớn hơn 150% (160%–200%) không còn hợp lệ theo SRS-FR-071 → mở app về 100% (hành vi hiện có của storedTextSize với giá trị ngoài dải).
+Diff đề xuất:
+Phiên bản: SRS v1.19 → v1.20. BRD v7.1 giữ nguyên.
+- SRS-FR-068 trước: "When the user presses the Zoom shortcut to enlarge, the system shall increase the Text Size by 10 percentage points, up to 200%."
+  SRS-FR-068 sau: "When the user presses the Zoom shortcut to enlarge, the system shall increase the Text Size by 10 percentage points, up to 150%."
+  - Giải thích thêm: 150% là mức cao nhất đo được mà Composer, thẻ trên Composer và tiêu đề ô vẫn nằm trọn trong ô (cửa sổ 1280×704, 2 ô).
+  - Ví dụ: Text Size 140%, bấm Cmd + → 150%.
+  - Ví dụ âm (thay "200% → vẫn 200%"): Text Size 150%, bấm Cmd + → vẫn 150%.
+- SRS mục 2 dòng Text Size, mục 2.11 E1, dòng cài đặt Text Size: 200% → 150% như trên.
+- SRS mục 14: v1.20 · 2026-11-29 · PO · CR-023: trần Text Size 200% → 150% (SRS-FR-068).
+- Backlog: dòng Nguồn thêm "CR-023 sửa SRS-FR-068 (SRS v1.20)"; mục 15 cột Lý do thêm "CR-023".
+Việc tiếp theo: /dev-update add-text-zoom

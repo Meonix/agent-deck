@@ -2,7 +2,7 @@
 req-doc: srs
 slug: agent-deck
 scope: product
-status: Baselined v1.19 (2026-11-28)
+status: Baselined v1.20 (2026-11-29)
 source: product/agent-deck/BRD.md
 ---
 # SRS — agent-deck
@@ -69,7 +69,7 @@ Một người dùng duy nhất, cũng là PO. Người dùng quen terminal và 
 | `Error` | Lỗi |
 | `Ended` | Đã kết thúc |
 | Thao tác | Một lần bấm chuột hoặc một phím tắt |
-| Text Size | Tỉ lệ cỡ của mọi chữ trong cửa sổ so với mặc định, từ 50% đến 200%, mặc định 100% |
+| Text Size | Tỉ lệ cỡ của mọi chữ trong cửa sổ so với mặc định, từ 50% đến 150%, mặc định 100% |
 | Zoom shortcut | macOS: Cmd + (hoặc Cmd =) để to, Cmd − để nhỏ, Cmd 0 về 100%; Windows: Ctrl thay cho Cmd |
 | Session Selection | Các phiên đang được tick trong Session Chooser |
 | Drop Zone | Một trong bốn vùng trái, phải, trên, dưới hiện trên một ô khi người dùng kéo tiêu đề một ô khác lên nó |
@@ -855,13 +855,14 @@ If the Pane Shell cannot start, then the system shall show the message "Shell co
 
 - Luồng chính: 1. Người dùng bấm Zoom shortcut để to hoặc nhỏ → SRS-FR-068, SRS-FR-069. 2. Mọi chữ trong cửa sổ đổi cỡ, terminal fit lại → SRS-FR-072. 3. Mở lại app vẫn giữ cỡ đó → SRS-FR-071.
 - Luồng thay thế: A1 người dùng bấm Zoom shortcut về mặc định → SRS-FR-070
-- Luồng ngoại lệ: E1 Text Size đã ở 200% hoặc 50% → giữ nguyên (Ví dụ âm của SRS-FR-068, SRS-FR-069)
+- Luồng ngoại lệ: E1 Text Size đã ở 150% hoặc 50% → giữ nguyên (Ví dụ âm của SRS-FR-068, SRS-FR-069)
 
 ### SRS-FR-068 — Increase text size
-When the user presses the Zoom shortcut to enlarge, the system shall increase the Text Size by 10 percentage points, up to 200%.
-- Giải thích: áp cho mọi chữ trong cửa sổ: Sidebar, Session Chooser, tiêu đề ô, Chat, Composer, terminal phiên, Pane Shell, hộp thoại. Phím tắt chạy cả khi focus đang ở ô; ô không nhận phím đó.
+When the user presses the Zoom shortcut to enlarge, the system shall increase the Text Size by 10 percentage points, up to 150%.
+- Giải thích: áp cho mọi chữ trong cửa sổ: Sidebar, Session Chooser, tiêu đề ô, Chat, Composer, terminal phiên, Pane Shell, hộp thoại. Phím tắt chạy cả khi focus đang ở ô; ô không nhận phím đó. 150% là mức cao nhất đo được mà Composer, thẻ trên Composer và tiêu đề ô vẫn nằm trọn trong ô (cửa sổ 1280×704, 2 ô; CR-023).
 - Ví dụ: Text Size 100%, bấm Cmd + hai lần → 120%, chữ ở cột trái và chữ trong ô cùng to ra.
-- Ví dụ âm: Text Size 200%, bấm Cmd + → vẫn 200%.
+- Ví dụ: Text Size 140%, bấm Cmd + → 150%.
+- Ví dụ âm: Text Size 150%, bấm Cmd + → vẫn 150%.
 - Ví dụ âm: trên macOS, bấm Ctrl − trong ô → Claude Code nhận phím đó, Text Size không đổi.
 - Kiểm chứng: Test
 - Ưu tiên: Should
@@ -1561,7 +1562,7 @@ Không còn Progress Tracking.
 ### App settings
 | Trường | Nghĩa | Bắt buộc | Ràng buộc nghiệp vụ |
 | --- | --- | --- | --- |
-| Text Size | Cỡ chữ của cả cửa sổ | Có | 50%–200%, bước 10%, mặc định 100%; giữ lại giữa các lần mở app (SRS-FR-071) |
+| Text Size | Cỡ chữ của cả cửa sổ | Có | 50%–150%, bước 10%, mặc định 100%; giữ lại giữa các lần mở app (SRS-FR-071) |
 | Open Panes | Phiên của từng ô và bố cục (vị trí, tỉ lệ) | Không | Giữ lại giữa các lần mở app (SRS-FR-084); không gồm phóng to, Pane Shell |
 | Stashed Sessions | Mã phiên, workspace, thời điểm stash của từng phiên để dành | Không | Giữ lại giữa các lần mở app (SRS-FR-111); không ghi vào dữ liệu phiên của Claude Code (SRS-NFR-005) |
 | Default permission mode | Chế độ quyền của phiên mới hoặc mở lại | Có | default · auto · acceptEdits, mặc định default; giữ lại giữa các lần mở app (SRS-FR-177) |
@@ -2031,3 +2032,4 @@ The system shall show every status word and status-tinted row with a text contra
 | v1.17 | 2026-11-25 | PO | CR-017: SRS-FR-141 nhóm Folder khác mở sẵn khi không folder nào có phiên mở; theo BRD v7.0 |
 | v1.18 | 2026-11-27 | PO | CR-021: chấm trạng thái của Session Row thành icon tròn 28px (One UI, CR-020) |
 | v1.19 | 2026-11-28 | PO | CR-022: Plan lấy file đã đổi bằng git, tính từ lúc ô mở (SRS-FR-171, SRS-FR-172) |
+| v1.20 | 2026-11-29 | PO | CR-023: trần Text Size 200% → 150% (SRS-FR-068) |
