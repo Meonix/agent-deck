@@ -36,15 +36,16 @@ describe("nextTextSize (SRS-FR-068, SRS-FR-069, SRS-FR-070)", () => {
     expect(nextTextSize(1, "out")).toBe(0.9);
   });
 
-  it("stops at 200% and 50%", () => {
-    expect(nextTextSize(2, "in")).toBe(2);
+  it("stops at 150% and 50%", () => {
+    expect(nextTextSize(1.4, "in")).toBe(1.5);
+    expect(nextTextSize(1.5, "in")).toBe(1.5);
     expect(nextTextSize(0.5, "out")).toBe(0.5);
   });
 
-  it("lands exactly on 200% after ten steps from 100%", () => {
+  it("lands exactly on 150% after five steps from 100%", () => {
     let size = 1;
-    for (let i = 0; i < 10; i++) size = nextTextSize(size, "in");
-    expect(size).toBe(2);
+    for (let i = 0; i < 5; i++) size = nextTextSize(size, "in");
+    expect(size).toBe(1.5);
   });
 
   it("goes back to 100% on reset", () => {
@@ -56,10 +57,10 @@ describe("storedTextSize (SRS-FR-071)", () => {
   it("keeps a stored size on the grid inside the range", () => {
     expect(storedTextSize("1.3")).toBe(1.3);
     expect(storedTextSize("0.5")).toBe(0.5);
-    expect(storedTextSize("2")).toBe(2);
+    expect(storedTextSize("1.5")).toBe(1.5);
   });
 
   it("falls back to 100% for anything else", () => {
-    for (const raw of [null, "", "abc", "3", "0.4", "0.55", "NaN"]) expect(storedTextSize(raw)).toBe(1);
+    for (const raw of [null, "", "abc", "3", "2", "1.6", "0.4", "0.55", "NaN"]) expect(storedTextSize(raw)).toBe(1);
   });
 });

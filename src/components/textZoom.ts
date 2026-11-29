@@ -4,7 +4,7 @@ export type ZoomAction = "in" | "out" | "reset";
 type ZoomKeys = Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey">;
 
 const MIN = 0.5;
-const MAX = 2;
+const MAX = 1.5;
 const STEP = 0.1;
 export const DEFAULT_TEXT_SIZE = 1;
 
@@ -17,7 +17,7 @@ export function zoomAction(e: ZoomKeys, mac: boolean): ZoomAction | null {
   return ACTIONS[e.key] ?? null;
 }
 
-// Sizes live on the 0.1 grid; rounding after each step keeps ten steps from drifting off 2.
+// Sizes live on the 0.1 grid; rounding after each step keeps five steps from drifting off 1.5.
 const onGrid = (size: number) => Math.round(size * 10) / 10;
 
 export function nextTextSize(current: number, action: ZoomAction): number {

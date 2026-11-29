@@ -2,9 +2,11 @@
 
 ## Purpose
 TBD - created by archiving change add-text-zoom. Update Purpose after archive.
+
 ## Requirements
+
 ### Requirement: Increase text size (SRS-FR-068)
-When the user presses the Zoom shortcut to enlarge, the system SHALL increase the Text Size by 10 percentage points, up to 200%.
+When the user presses the Zoom shortcut to enlarge, the system SHALL increase the Text Size by 10 percentage points, up to 150%.
 
 Traces: SRS-FR-068 ← BR-05 ← BO-01
 
@@ -13,10 +15,15 @@ Traces: SRS-FR-068 ← BR-05 ← BO-01
 - **WHEN** the user presses the Zoom shortcut to enlarge twice
 - **THEN** the Text Size is 120% for the whole window
 
-#### Scenario: Upper limit
-- **GIVEN** the Text Size is 200%
+#### Scenario: Reach the upper limit
+- **GIVEN** the Text Size is 140%
 - **WHEN** the user presses the Zoom shortcut to enlarge
-- **THEN** the Text Size stays 200%
+- **THEN** the Text Size is 150%
+
+#### Scenario: Upper limit
+- **GIVEN** the Text Size is 150%
+- **WHEN** the user presses the Zoom shortcut to enlarge
+- **THEN** the Text Size stays 150%
 
 #### Scenario: Shortcut while a pane has focus
 - **GIVEN** a pane has keyboard focus
@@ -74,4 +81,3 @@ Traces: SRS-FR-072 ← BR-05 ← BO-01
 - **GIVEN** two panes are open, one of them with a visible Pane Shell
 - **WHEN** the user presses the Zoom shortcut to enlarge
 - **THEN** both sessions and the Pane Shell are resized to the terminal size that fits their pane at the new Text Size
-

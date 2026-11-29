@@ -2126,13 +2126,13 @@ describe("Text Size (2.1, 2.2)", () => {
     expect(localStorage.getItem("adTextSize")).toBe("1.2");
   });
 
-  it("stops at 200% and still keeps the key from the pane (SRS-FR-068)", async () => {
-    const { zoom } = zoomSetup("2");
-    await vi.waitFor(() => expect(zooms(zoom)).toEqual([2]));
+  it("stops at 150% and still keeps the key from the pane (SRS-FR-068)", async () => {
+    const { zoom } = zoomSetup("1.5");
+    await vi.waitFor(() => expect(zooms(zoom)).toEqual([1.5]));
 
     expect(await press("=")).toBe(false);
 
-    expect(zooms(zoom)).toEqual([2]);
+    expect(zooms(zoom)).toEqual([1.5]);
   });
 
   it("shrinks and resets (SRS-FR-069, SRS-FR-070)", async () => {
