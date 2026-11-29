@@ -45,4 +45,9 @@ describe("latency log (5.4)", () => {
     expect(typed).toHaveLength(400);
     expect(inner.written).toHaveLength(400);
   });
+  it("passes every argument through, so a panel can read the scrollback over the screen", () => {
+    const inner = fakeAdapter();
+    withLatencyLog(inner, () => 0, () => {}).screen(200);
+    expect(inner.screen).toHaveBeenCalledWith(200);
+  });
 });

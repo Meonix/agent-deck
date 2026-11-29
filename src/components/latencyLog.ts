@@ -28,7 +28,7 @@ export function withLatencyLog(
     open: (container) => adapter.open(container),
     focus: () => adapter.focus(),
     fit: () => adapter.fit(),
-    screen: () => adapter.screen(),
+    screen: (above) => adapter.screen(above),
     bracketedPaste: () => adapter.bracketedPaste(),
     cols: () => adapter.cols(),
     onScreenChange: (cb) => adapter.onScreenChange(cb),

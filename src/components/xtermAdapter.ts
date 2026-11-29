@@ -105,11 +105,11 @@ export function createXtermAdapter({ mac = false }: { mac?: boolean } = {}): Ter
       fitAddon.fit();
       return { cols: terminal.cols, rows: terminal.rows };
     },
-    screen() {
+    screen(above = 0) {
       const buffer = terminal.buffer.active;
       const cell = buffer.getNullCell();
       const rows: ScreenLine[] = [];
-      for (let y = 0; y < terminal.rows; y++) {
+      for (let y = -Math.min(above, buffer.baseY); y < terminal.rows; y++) {
         // The live screen, not the viewport: a user scrolled up must not show an old box (RULE-12).
         const line = buffer.getLine(buffer.baseY + y);
         let text = "";
