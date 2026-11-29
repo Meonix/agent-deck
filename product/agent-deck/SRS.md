@@ -2,7 +2,7 @@
 req-doc: srs
 slug: agent-deck
 scope: product
-status: Baselined v1.22 (2026-11-30)
+status: Baselined v1.23 (2026-11-30)
 source: product/agent-deck/BRD.md
 ---
 # SRS — agent-deck
@@ -47,6 +47,7 @@ Một người dùng duy nhất, cũng là PO. Người dùng quen terminal và 
 | A-14 | Mẫu nhận ra Input Ready lấy theo bản Claude Code đang cài lúc làm, kiểm lại mỗi khi lên phiên bản | PO |
 | A-15 | Dọn file đính kèm chỉ xoá file cũ hơn 1 giờ mà không ô nào đang dùng | PO |
 | A-16 | Code Mode là tính năng thử nghiệm của Claude Code, bật bằng biến môi trường `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE`, có thể đổi hay bị gỡ ở bản sau | PO |
+| A-17 | Claude Code báo tác vụ nền đang chạy qua hook `Stop` và `SubagentStop` (`background_tasks`, đo trên 2.1.332: shell là `"shell"`, subagent là `"subagent"`; tên loại của Monitor và workflow đo khi làm). Tác vụ nền tự xong lúc `Idle` không có hook riêng, nên số đếm cập nhật ở lượt kế tiếp Claude Code chạy | PO |
 
 ### Thuật ngữ
 
@@ -108,7 +109,7 @@ Một người dùng duy nhất, cũng là PO. Người dùng quen terminal và 
 | Input Ready | Phiên sẵn sàng nhận prompt từ Composer, theo RULE-12 |
 | Approval Strip | Dải duyệt quyền trên Composer |
 | Question Card | Thẻ trả lời câu hỏi chọn phương án |
-| Activity Bar | Dải trên Composer: công cụ đang chạy, phần context đã dùng, số shell và subagent nền |
+| Activity Bar | Dải trên Composer: công cụ đang chạy, phần context đã dùng, số shell, subagent, Monitor và workflow nền |
 | Prompt File | Bản sao file đính kèm trong thư mục dữ liệu của app |
 | Files View | Màn xem folder con và file của một workspace |
 | Settings Page | Trang Cài đặt |
@@ -1247,7 +1248,7 @@ While a view of a pane is hidden, the system shall keep its session and Pane She
 
 ## 2.20 Hội thoại
 
-- Luồng chính: 1. Ô ở Chat hiện hội thoại của phiên → SRS-FR-149. 2. Phiên ghi thêm lượt mới → Chat cập nhật trong ≤ 1 giây → SRS-FR-150. 3. Khi phiên `Running`, Activity Bar hiện việc đang làm → SRS-FR-152.
+- Luồng chính: 1. Ô ở Chat hiện hội thoại của phiên → SRS-FR-149. 2. Phiên ghi thêm lượt mới → Chat cập nhật trong ≤ 1 giây → SRS-FR-150. 3. Khi phiên `Running`, Activity Bar hiện việc đang làm → SRS-FR-152; khi phiên `Idle` mà còn tác vụ nền → SRS-FR-189.
 - Luồng thay thế: A1 phiên sang hội thoại mới (ví dụ sau `/clear`) → SRS-FR-151
 - Luồng ngoại lệ: E1 không đọc được hội thoại → SRS-FR-153
 
@@ -1276,8 +1277,19 @@ When the session of a pane moves to a new conversation, the system shall show th
 - Nguồn: BR-11
 
 ### SRS-FR-152 — Activity Bar
-While a session is `Running`, the system shall show in the Activity Bar the tool currently running, the share of context used and the number of background shells and subagents.
-- Ví dụ: Claude Code đang chạy `npm test`, đã dùng 42% context, có 1 shell nền và 2 subagent → Activity Bar "Bash npm test · 42% context · 1 shell · 2 subagent".
+While a session is `Running`, the system shall show in the Activity Bar the tool currently running, the share of context used and the number of background shells, subagents, monitors and workflows.
+- Giải thích: loại nào bằng 0 thì không hiện.
+- Ví dụ: Claude Code đang chạy `npm test`, đã dùng 42% context, có 1 shell nền, 2 subagent, 1 Monitor và 1 workflow → Activity Bar "Bash npm test · 42% context · 1 shell · 2 subagent · 1 monitor · 1 workflow".
+- Kiểm chứng: Test
+- Ưu tiên: Should
+- Nguồn: BR-11
+
+### SRS-FR-189 — Activity Bar while Idle
+While a session is `Idle` and at least one background shell, subagent, monitor or workflow is still running, the system shall show the Activity Bar with the share of context used and those counts.
+- Giải thích: không có công cụ đang chạy nên không hiện tên công cụ; chấm trạng thái theo `Idle`, không phải chấm đang chạy. Số đếm cập nhật theo A-17. Không còn tác vụ nền → Activity Bar ẩn như trước.
+- Ví dụ: lượt kết thúc, `npm run dev` vẫn chạy nền → phiên `Idle`, Activity Bar "42% context · 1 shell".
+- Ví dụ âm: phiên `Idle`, không còn tác vụ nền → không có Activity Bar.
+- Ví dụ âm: phiên `Needs Approval` hoặc đã kết thúc → không có Activity Bar.
 - Kiểm chứng: Test
 - Ưu tiên: Should
 - Nguồn: BR-11
@@ -1706,7 +1718,7 @@ Sự kiện: `Prompt sent` người dùng gửi yêu cầu · `Approval requeste
 | --- | --- | --- |
 | Cửa sổ chính · Sidebar | Tiêu đề Agent Deck, Folder Tree (workspace, Session Row, Other Folders, nhóm Để dành), Folder Menu, Thêm folder, nút Cài đặt | SRS-FR-001 đến SRS-FR-006, SRS-FR-032, SRS-FR-033, SRS-FR-034, SRS-FR-035, SRS-FR-037, SRS-FR-040, SRS-FR-051, SRS-FR-052, SRS-FR-099, SRS-FR-106 đến SRS-FR-112, SRS-FR-141 đến SRS-FR-145, SRS-NFR-014 |
 | Session Chooser | Phiên mới, phiên cũ của workspace, nhãn Đang mở, xoá một hoặc nhiều phiên | SRS-FR-007 đến SRS-FR-013, SRS-FR-016, SRS-FR-018, SRS-FR-019, SRS-FR-020, SRS-FR-047 đến SRS-FR-050, SRS-FR-054, SRS-FR-073 đến SRS-FR-079, SRS-NFR-003 |
-| Cửa sổ chính · Pane Grid | Làm việc với các phiên, kéo thả ô, đóng ô qua Close Dialog (có thể chuyển phiên vào Thùng rác), ô tự đóng khi phiên thoát bình thường, mở lại các ô khi mở app, phóng to/thu về (nút hoặc nhấp đúp tiêu đề), badge của ô phóng to, View Switch, Chat, Composer, Approval Strip, Question Card, Activity Bar, Plan, Shell, Focus Outline của ô đang focus, nút Stash và Stash Dialog | SRS-FR-014, SRS-FR-015, SRS-FR-017, SRS-FR-021, SRS-FR-023, SRS-FR-024, SRS-FR-025, SRS-FR-026, SRS-FR-027, SRS-FR-028, SRS-FR-029, SRS-FR-030, SRS-FR-036, SRS-FR-041, SRS-FR-042, SRS-FR-043, SRS-FR-044, SRS-FR-045, SRS-FR-046, SRS-FR-055, SRS-FR-056, SRS-FR-057, SRS-FR-058, SRS-FR-060, SRS-FR-061, SRS-FR-062, SRS-FR-063, SRS-FR-064, SRS-FR-065, SRS-FR-066, SRS-FR-067, SRS-FR-072, SRS-FR-080, SRS-FR-081, SRS-FR-082, SRS-FR-083, SRS-FR-084, SRS-FR-085, SRS-FR-086, SRS-FR-087, SRS-FR-100, SRS-FR-101, SRS-FR-102, SRS-FR-103, SRS-FR-104, SRS-FR-105, SRS-FR-146 đến SRS-FR-173, SRS-FR-182, SRS-FR-188 |
+| Cửa sổ chính · Pane Grid | Làm việc với các phiên, kéo thả ô, đóng ô qua Close Dialog (có thể chuyển phiên vào Thùng rác), ô tự đóng khi phiên thoát bình thường, mở lại các ô khi mở app, phóng to/thu về (nút hoặc nhấp đúp tiêu đề), badge của ô phóng to, View Switch, Chat, Composer, Approval Strip, Question Card, Activity Bar, Plan, Shell, Focus Outline của ô đang focus, nút Stash và Stash Dialog | SRS-FR-014, SRS-FR-015, SRS-FR-017, SRS-FR-021, SRS-FR-023, SRS-FR-024, SRS-FR-025, SRS-FR-026, SRS-FR-027, SRS-FR-028, SRS-FR-029, SRS-FR-030, SRS-FR-036, SRS-FR-041, SRS-FR-042, SRS-FR-043, SRS-FR-044, SRS-FR-045, SRS-FR-046, SRS-FR-055, SRS-FR-056, SRS-FR-057, SRS-FR-058, SRS-FR-060, SRS-FR-061, SRS-FR-062, SRS-FR-063, SRS-FR-064, SRS-FR-065, SRS-FR-066, SRS-FR-067, SRS-FR-072, SRS-FR-080, SRS-FR-081, SRS-FR-082, SRS-FR-083, SRS-FR-084, SRS-FR-085, SRS-FR-086, SRS-FR-087, SRS-FR-100, SRS-FR-101, SRS-FR-102, SRS-FR-103, SRS-FR-104, SRS-FR-105, SRS-FR-146 đến SRS-FR-173, SRS-FR-182, SRS-FR-188, SRS-FR-189 |
 | Files View | Folder con và file của một workspace, đường dẫn từ gốc, Chép đường dẫn | SRS-FR-174, SRS-FR-175, SRS-FR-176 |
 | Settings Page | Chế độ quyền mặc định, Code Mode, phiên bản Claude Code đang dùng và mới nhất, Update ngay, Dọn file đính kèm | SRS-FR-145, SRS-FR-177 đến SRS-FR-181, SRS-FR-183 đến SRS-FR-187 |
 | Cửa sổ chính · toàn cửa sổ | Phóng to, thu nhỏ, về mặc định cỡ chữ của mọi chữ trong cửa sổ; ẩn/hiện Sidebar bằng Sidebar Toggle hoặc Sidebar shortcut | SRS-FR-068, SRS-FR-069, SRS-FR-070, SRS-FR-071, SRS-FR-088, SRS-FR-089, SRS-FR-090 |
@@ -1748,6 +1760,8 @@ Sự kiện: `Prompt sent` người dùng gửi yêu cầu · `Approval requeste
 | "Session could not be deleted" | "Không xoá được phiên" |
 | "A command is still running in the shell." | "Shell vẫn đang chạy một lệnh." |
 | "Shell could not start" | "Không khởi động được shell" |
+| "<n> monitor" | "<n> monitor" |
+| "<n> workflow" | "<n> workflow" |
 | "Delete selected (<n>)" | "Xoá đã chọn (<n>)" |
 | "Select all" | "Chọn tất cả" |
 | "Move <n> sessions to Trash?" | "Chuyển <n> phiên vào Thùng rác?" |
@@ -2077,6 +2091,7 @@ The system shall show every status word and status-tinted row with a text contra
 | SRS-FR-186 | BR-16 | | Inspection | Baselined |
 | SRS-FR-187 | BR-16 | | Test | Baselined |
 | SRS-FR-188 | BR-12 | | Test | Baselined |
+| SRS-FR-189 | BR-11 | | Test | Baselined |
 | SRS-NFR-001 | BR-05 | | Test | Baselined |
 | SRS-NFR-002 | BR-05 | | Test | Baselined |
 | SRS-NFR-003 | BR-02 | | Test | Baselined |
@@ -2129,3 +2144,4 @@ The system shall show every status word and status-tinted row with a text contra
 | v1.20 | 2026-11-29 | PO | CR-023: trần Text Size 200% → 150% (SRS-FR-068) |
 | v1.21 | 2026-11-30 | PO | CR-024: chế độ quyền mặc định auto (SRS-FR-177); thêm Code Mode, cảnh báo mở lại phiên Code Mode, bản mới nhất, Update ngay, lỗi cập nhật, không tự cập nhật, chip lệch bản đã kiểm (SRS-FR-181 đến SRS-FR-187), A-16; theo BRD v7.2 |
 | v1.22 | 2026-11-30 | PO | CR-025: thêm SRS-FR-188 (gửi /btw, /usage khi `Running`), Giải thích SRS-FR-155; theo BRD v7.3 |
+| v1.23 | 2026-11-30 | PO | CR-026: SRS-FR-152 đếm thêm Monitor và workflow; thêm SRS-FR-189 (Activity Bar khi `Idle` còn tác vụ nền), A-17; theo BRD v7.3 |

@@ -1195,3 +1195,38 @@ Phiên bản: BRD v7.2 → v7.3; SRS v1.21 → v1.22.
 - SRS mục 14: v1.22 · 2026-11-30 · PO · CR-025: thêm SRS-FR-188 (gửi /btw, /usage khi `Running`), Giải thích SRS-FR-155; theo BRD v7.3.
 - Backlog: dòng Nguồn thêm "CR-025 thêm SRS-FR-188 vào mục 39 (SRS v1.22)"; mục 39 cột SRS-ID thêm SRS-FR-188; cột Lý do thêm "CR-025 thêm SRS-FR-188 → /dev-update add-composer".
 Việc tiếp theo: /dev-update add-composer — sửa openspec/specs/composer, inputReady.ts (+ test).
+
+## CR-026 — Activity Bar hiện cả khi Idle nếu còn tác vụ nền; đếm thêm Monitor, workflow
+Ngày: 2026-11-30
+Yêu cầu: "SRS-FR-152: hiện Activity Bar cả khi Idle nếu còn shell hoặc subagent nền, và đếm thêm Monitor, workflow" — PO, sau /dev-bug Activity Bar (2026-11-30, commit 3dabcbf). Lý do: lượt kết thúc thì phiên sang `Idle`, Activity Bar ẩn dù shell nền, subagent nền, Monitor hay workflow vẫn chạy; người dùng không biết còn việc đang chạy.
+Status: Approved (2026-11-30)
+Ảnh hưởng:
+- SRS-FR-152 (Activity Bar): câu EARS thêm số Monitor và workflow nền; Ví dụ cập nhật.
+- SRS-FR-189 (mới): Activity Bar khi `Idle` còn tác vụ nền.
+- SRS mục 2 Thuật ngữ, Activity Bar: thêm Monitor, workflow nền.
+- SRS mục Chat, luồng chính bước 3: thêm `Idle` còn tác vụ nền → SRS-FR-189.
+- SRS mục 1 Giả định: thêm A-17 (cách Claude Code báo tác vụ nền qua hook).
+- SRS mục 7 Pane Grid, Bảng nhãn; mục 12 Bảng truy vết; mục 14 Duyệt.
+- BR-11 ("…cùng công cụ đang chạy và phần context đã dùng"): giữ nguyên, tác vụ nền là việc Claude Code đang chạy. BRD, BO-05 không đổi.
+- Backlog mục 38 add-chat-view `archived`; `openspec/specs/chat-view/spec.md` (SRS-FR-152); code `src-tauri/src/activity.rs`, `src/components/ActivityBar.tsx`, `src/components/chatState.ts`, `src/labels.ts` → /dev-update add-chat-view.
+Diff đề xuất:
+Phiên bản: SRS v1.22 → v1.23; BRD giữ v7.3.
+- SRS-FR-152 trước: "While a session is `Running`, the system shall show in the Activity Bar the tool currently running, the share of context used and the number of background shells and subagents."
+  SRS-FR-152 sau: "While a session is `Running`, the system shall show in the Activity Bar the tool currently running, the share of context used and the number of background shells, subagents, monitors and workflows."
+  - Ví dụ sau: Claude Code đang chạy `npm test`, đã dùng 42% context, có 1 shell nền, 2 subagent, 1 Monitor và 1 workflow → "Bash npm test · 42% context · 1 shell · 2 subagent · 1 monitor · 1 workflow".
+  - Thêm Giải thích: loại nào bằng 0 thì không hiện.
+- SRS-FR-189 — Activity Bar while Idle (mới): "While a session is `Idle` and at least one background shell, subagent, monitor or workflow is still running, the system shall show the Activity Bar with the share of context used and those counts."
+  - Giải thích: không có công cụ đang chạy nên không hiện tên công cụ; chấm trạng thái theo `Idle`, không phải chấm đang chạy. Số đếm cập nhật theo A-17. Không còn tác vụ nền → Activity Bar ẩn như trước.
+  - Ví dụ: lượt kết thúc, `npm run dev` vẫn chạy nền → phiên `Idle`, Activity Bar "42% context · 1 shell".
+  - Ví dụ âm: phiên `Idle`, không còn tác vụ nền → không có Activity Bar.
+  - Ví dụ âm: phiên `Needs Approval` hoặc đã kết thúc → không có Activity Bar.
+  - Kiểm chứng: Test · Ưu tiên: Should · Nguồn: BR-11
+- SRS mục 2 Thuật ngữ, Activity Bar sau: "Dải trên Composer: công cụ đang chạy, phần context đã dùng, số shell, subagent, Monitor và workflow nền".
+- SRS mục Chat, luồng chính bước 3 sau: "Khi phiên `Running`, Activity Bar hiện việc đang làm → SRS-FR-152; khi phiên `Idle` mà còn tác vụ nền → SRS-FR-189."
+- SRS mục 1 Giả định, thêm: A-17 · Claude Code báo tác vụ nền đang chạy qua hook `Stop` và `SubagentStop` (`background_tasks`, đo trên 2.1.332: shell là `"shell"`, subagent là `"subagent"`; tên loại của Monitor và workflow đo khi làm). Tác vụ nền tự xong lúc `Idle` không có hook riêng, nên số đếm cập nhật ở lượt kế tiếp Claude Code chạy (lượt Claude Code tự mở khi nhận thông báo tác vụ xong) · PO.
+- SRS mục 7 Bảng nhãn, thêm: "<n> monitor" → "<n> monitor"; "<n> workflow" → "<n> workflow".
+- SRS mục 7, Pane Grid: thêm SRS-FR-189.
+- SRS mục 12, thêm dòng: SRS-FR-189 · BR-11 · · Test · Baselined.
+- SRS mục 14: v1.23 · 2026-11-30 · PO · CR-026: SRS-FR-152 đếm thêm Monitor và workflow; thêm SRS-FR-189 (Activity Bar khi `Idle` còn tác vụ nền), A-17; theo BRD v7.3.
+- Backlog: dòng Nguồn thêm "CR-026 sửa SRS-FR-152, thêm SRS-FR-189 vào mục 38 (SRS v1.23)"; mục 38 cột SRS-ID thêm SRS-FR-189; cột Lý do thêm "CR-026 → /dev-update add-chat-view".
+Việc tiếp theo: /dev-update add-chat-view — sửa openspec/specs/chat-view, activity.rs, ActivityBar.tsx (+ test).
