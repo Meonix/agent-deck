@@ -409,7 +409,7 @@ export function TerminalPane({
               />
             )}
           </div>
-          <Composer paneId={paneId} inputRef={composer} {...composerState} />
+          <Composer paneId={paneId} inputRef={composer} textSize={textSize} {...composerState} />
         </ViewLayer>
         <ViewLayer view="term" shown={view === "term"} className="flex flex-col">
           {pane.started ? (

@@ -38,10 +38,12 @@ type Props = {
   onRemoveChip(index: number): void;
   /** Files pasted into the field; a paste without files stays a text paste. */
   onPasteFiles(files: File[]): void;
+  /** The window's Text Size (SRS-FR-068 to SRS-FR-071): a line's real height changes with it. */
+  textSize: number;
 };
 
 /** The pane's prompt input under the Chat log (SRS-FR-154 to SRS-FR-162). */
-export function Composer({ paneId, value, onChange, readiness, running, onSend, onStop, onHistory, browsing, inputRef: area, suggest, chips, onRemoveChip, onPasteFiles }: Props) {
+export function Composer({ paneId, value, onChange, readiness, running, onSend, onStop, onHistory, browsing, inputRef: area, suggest, chips, onRemoveChip, onPasteFiles, textSize }: Props) {
   const reasonId = useId();
 
   // The caret counts only for the text the user typed or chose: a recalled prompt or a cleared draft opens
@@ -77,7 +79,8 @@ export function Composer({ paneId, value, onChange, readiness, running, onSend, 
     const height = el.scrollHeight;
     el.style.height = `${Math.min(Math.max(height, ROW_PX), MAX_ROWS * ROW_PX)}px`;
     el.style.overflowY = height > MAX_ROWS * ROW_PX ? "auto" : "hidden";
-  }, [area, value]);
+    // A line's rendered height changes with Text Size, so a zoom alone must regrow the field (SRS-FR-068).
+  }, [area, value, textSize]);
 
   const press = (action: () => void) => {
     action();

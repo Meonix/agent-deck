@@ -21,6 +21,7 @@ type Over = {
   running?: boolean;
   onHistory?: (dir: "up" | "down") => string | null;
   suggest?: SuggestSource;
+  textSize?: number;
 };
 
 const NO_SUGGESTIONS: SuggestSource = {
@@ -32,9 +33,9 @@ const NO_SUGGESTIONS: SuggestSource = {
  * A Composer whose value is held like useComposer holds it; `onHistory` answers the recalled text, and the
  * Composer browses while a recalled prompt is shown unedited.
  */
-function renderComposer({ value = "", readiness = READY, running = false, onHistory, suggest = NO_SUGGESTIONS }: Over = {}) {
+function renderComposer({ value = "", readiness = READY, running = false, onHistory, suggest = NO_SUGGESTIONS, textSize = 1 }: Over = {}) {
   const on = { send: vi.fn(), stop: vi.fn(), change: vi.fn(), history: vi.fn() };
-  function Harness() {
+  function Harness({ textSize }: { textSize: number }) {
     const [text, setText] = useState(value);
     const [browsing, setBrowsing] = useState(false);
     const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -57,6 +58,7 @@ function renderComposer({ value = "", readiness = READY, running = false, onHist
         running={running}
         onSend={on.send}
         onStop={on.stop}
+        textSize={textSize}
         onHistory={(dir) => {
           on.history(dir);
           const recalled = onHistory?.(dir);
@@ -67,8 +69,8 @@ function renderComposer({ value = "", readiness = READY, running = false, onHist
       />
     );
   }
-  render(<Harness />);
-  return { user: userEvent.setup(), on };
+  const { rerender } = render(<Harness textSize={textSize} />);
+  return { user: userEvent.setup(), on, setTextSize: (next: number) => rerender(<Harness textSize={next} />) };
 }
 
 const box = () => screen.getByRole("textbox", { name: labels.composerLabel });
@@ -201,6 +203,19 @@ describe("Composer (SRS-FR-154, SRS-FR-155, SRS-FR-157)", () => {
       for (let i = 4; i <= 10; i++) await user.type(box(), `{Shift>}{Enter}{/Shift}${i}`);
       expect(box().style.height).toBe(`${8 * LINE}px`);
       expect(box().style.overflowY).toBe("auto");
+    });
+
+    it("regrows after the text zoom changes a line's real height, not just after the text changes", () => {
+      let zoomedLine = LINE;
+      vi.spyOn(HTMLTextAreaElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLTextAreaElement) {
+        return this.value.split("\n").length * zoomedLine;
+      });
+      const { setTextSize } = renderComposer({ value: "một dòng", textSize: 1 });
+      expect(box().style.height).toBe(`${LINE}px`);
+      // The user zoomed in: a line now renders taller on screen, same text.
+      zoomedLine = LINE * 1.5;
+      setTextSize(1.5);
+      expect(box().style.height).toBe(`${zoomedLine}px`);
     });
   });
 });
@@ -504,7 +519,7 @@ function renderAttaching(client: SessionsClient = fakeSessions()) {
   function Harness() {
     const inputRef = useRef<HTMLTextAreaElement>(null);
     const state = useComposer({ paneId: "p1", adapter, state: "Idle", client, sentPrompts: [], onSent: () => {}, inputRef });
-    return <Composer paneId="p1" inputRef={inputRef} {...state} />;
+    return <Composer paneId="p1" inputRef={inputRef} textSize={1} {...state} />;
   }
   render(<Harness />);
   return { user: userEvent.setup(), client };
