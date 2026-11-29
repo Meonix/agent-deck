@@ -129,11 +129,38 @@ export function useDialog({ paneId, adapter, status, ended, chat, client }: Opti
     await write("\r");
   }
 
+  /**
+   * The trust menu has no digits: the cursor is moved onto the chosen item with an arrow, and Enter is sent
+   * only once the screen shows it there, so Enter never lands on the other item.
+   */
+  async function deliverTrust(adapter: TerminalAdapter, dialog: Extract<Dialog, { kind: "trust" }>, want: "yes" | "no") {
+    if (dialog.cursor !== want) {
+      if (!(await write(want === "yes" ? "\x1b[B" : "\x1b[A"))) {
+        answered.current = null;
+        return;
+      }
+      const moved = await screenShows(adapter, dialog, (d) => d.kind === "trust" && d.cursor === want);
+      if (!moved) return stopped();
+    }
+    if (!(await write("\r"))) answered.current = null;
+  }
+
   // SRS-FR-165: the screen and the status are read again at the click, as the request may have been answered or
   // replaced, or the session may have moved on, since the last frame.
   const answer = (choice: PaneChoice) => {
     if (writing.current || answered.current || !adapter) return;
     const now = viewOf(readDialog(adapter), status, ended, chat.items);
+    if (now.dialog.kind === "trust" && (choice.kind === "allow" || choice.kind === "deny")) {
+      if (shown.current.dialog.kind !== "trust") {
+        showToast(labels.requestChanged);
+        show(now);
+        return;
+      }
+      writing.current = true;
+      answered.current = now.dialog;
+      deliverTrust(adapter, now.dialog, choice.kind === "allow" ? "yes" : "no").finally(() => (writing.current = false));
+      return;
+    }
     const steps = stepsFor(shown.current.dialog, now.dialog, choice);
     if (steps === null) {
       showToast(labels.requestChanged);
@@ -195,13 +222,14 @@ function sameDialog(a: Dialog, b: Dialog) {
       a.subject === b.subject &&
       a.command === b.command) ||
     (a.kind === "question" && b.kind === "question" && a.question === b.question) ||
+    (a.kind === "trust" && b.kind === "trust" && a.folder === b.folder) ||
     // A plan read in part (null) matches only one still read in part: it is answered by the screen's digits alone.
     (a.kind === "plan" && b.kind === "plan" && a.plan === b.plan)
   );
 }
 
 /** A dialog a button can answer, as opposed to none or one that cannot be read. */
-const isReal = (d: Dialog) => d.kind === "permission" || d.kind === "question" || d.kind === "plan";
+const isReal = (d: Dialog) => d.kind === "permission" || d.kind === "question" || d.kind === "plan" || d.kind === "trust";
 
 // A pane whose session never started shows no dialog.
 const readDialog = (adapter: TerminalAdapter | null): Dialog => (adapter ? dialogScreen(adapter.screen()) : { kind: "none" });
@@ -215,6 +243,14 @@ function viewOf(dialog: Dialog, status: PaneStatus, ended: boolean, items: ChatE
     // The hook's reason and the transcript's arg keep only a command's first line; the screen shows all of it.
     // The transcript can lag the screen, so the dialog's own title names the tool until Chat has it.
     return { ...NOTHING, dialog, strip: { tool: pending?.name ?? TOOL_OF_TITLE[dialog.title] ?? null, detail: dialog.subject } };
+  }
+  if (dialog.kind === "trust") {
+    // Claude Code asks before any hook runs, so no status stands for it: the screen alone says it is there.
+    return {
+      ...NOTHING,
+      dialog,
+      strip: { tool: labels.trustTitle, detail: dialog.folder, allowLabel: labels.trustYes, denyLabel: labels.trustNo },
+    };
   }
   if (dialog.kind === "question") {
     const asked = pending?.name === "AskUserQuestion" ? (pending.detail?.question ?? null) : null;

@@ -9,6 +9,9 @@ import {
   PLAN_HEADING,
   PLAN_QUESTION,
   QUESTION_FOOTER,
+  TRUST_HEADING,
+  TRUST_NO_LABEL,
+  TRUST_YES_LABEL,
   YES_LABEL,
 } from "./claudeScreenText";
 import { isDialogRow } from "./inputReady";
@@ -41,6 +44,13 @@ export type Dialog =
       field: Field;
       /** The digit of the row under ❯. */
       cursor: string | null;
+    }
+  | {
+      kind: "trust";
+      /** The folder Claude Code asks to trust. */
+      folder: string;
+      /** The item under ❯; the menu has no digits, so it is answered with arrows and Enter. */
+      cursor: "yes" | "no" | null;
     }
   | {
       kind: "plan";
@@ -221,6 +231,18 @@ function planText(all: string[], width: number): string | null {
   return text === "" ? null : text;
 }
 
+/** The folder trust dialog, read from its two items and the path under "Accessing workspace:". */
+function trust(rows: string[]): Dialog {
+  const item = (label: string) => lastIndex(rows, new RegExp(`^\\s*(?:❯ )?\\s*${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`));
+  const yes = item(TRUST_YES_LABEL);
+  const no = item(TRUST_NO_LABEL);
+  if (yes < 0 || no < 0) return OTHER;
+  const heading = lastIndex(rows, TRUST_HEADING);
+  const folder = heading < 0 ? "" : (rows.slice(heading + 1).find((row) => row.trim() !== "") ?? "").trim();
+  const on = (at: number) => /^\s*❯/.test(rows[at]);
+  return { kind: "trust", folder, cursor: on(yes) ? "yes" : on(no) ? "no" : null };
+}
+
 /** Which Claude Code dialog is on screen, with what a button needs to answer it (SRS-FR-163, SRS-FR-166). */
 export function dialogScreen(screen: ScreenLine[]): Dialog {
   const all = screen.map((line) => line.text.trimEnd());
@@ -232,6 +254,7 @@ export function dialogScreen(screen: ScreenLine[]): Dialog {
     { at: lastIndex(rows, PERMISSION_QUESTION), read: () => (opened ? permission(rows, width) : OTHER) },
     { at: lastIndex(rows, QUESTION_FOOTER), read: () => question(rows) },
     { at: lastIndex(rows, PLAN_QUESTION), read: () => plan(rows, all, width) },
+    { at: lastIndex(rows, TRUST_YES_LABEL), read: () => trust(rows) },
   ].filter((m) => m.at >= 0);
   if (markers.length > 0) return markers.reduce((a, b) => (b.at > a.at ? b : a)).read();
   return rows.some((text) => isDialogRow({ text, dim: [] })) ? OTHER : { kind: "none" };

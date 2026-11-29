@@ -3,7 +3,13 @@ import { labels } from "../labels";
 import { ICON } from "./icon";
 
 /** The tool asking for permission, when known, and its command or file. */
-export type Strip = { tool: string | null; detail: string };
+export type Strip = {
+  tool: string | null;
+  detail: string;
+  /** Button words other than Cho phép / Từ chối, e.g. the folder trust dialog's. */
+  allowLabel?: string;
+  denyLabel?: string;
+};
 
 type Props = { strip: Strip; onAllow(): void; onDeny(): void };
 
@@ -25,10 +31,10 @@ export function ApprovalStrip({ strip, onAllow, onDeny }: Props) {
       </span>
       <div className="strip-actions">
         <button type="button" onClick={onDeny} className="deny shrink-0 px-3 py-1">
-          {labels.deny}
+          {strip.denyLabel ?? labels.deny}
         </button>
         <button type="button" onClick={onAllow} className="allow shrink-0 px-3 py-1">
-          {labels.allow}
+          {strip.allowLabel ?? labels.allow}
         </button>
       </div>
     </div>

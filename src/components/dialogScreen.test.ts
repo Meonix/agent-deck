@@ -261,8 +261,12 @@ describe("dialogScreen", () => {
     expect(dialogScreen(screen)).toEqual({ kind: "other" });
   });
 
-  it("is other on the trust dialog", () => {
-    expect(dialogScreen(screens.trust)).toEqual({ kind: "other" });
+  it("reads the trust dialog: its folder and the item under ❯", () => {
+    expect(dialogScreen(screens.trust)).toEqual({ kind: "trust", folder: "/Users/me/ws", cursor: "no" });
+    const onYes = screens.trust.map((l) =>
+      l.text === " ❯ No, exit" ? { ...l, text: "   No, exit" } : l.text === "   Yes, I trust this folder" ? { ...l, text: " ❯ Yes, I trust this folder" } : l,
+    );
+    expect(dialogScreen(onYes)).toEqual({ kind: "trust", folder: "/Users/me/ws", cursor: "yes" });
   });
 
   it.each(["idle", "typed", "running", "afterEsc", "dialogTextAboveBox"] as const)("is none on %s", (name) => {

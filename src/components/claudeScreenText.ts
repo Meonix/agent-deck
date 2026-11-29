@@ -24,6 +24,11 @@ export const APPROVE_PLAN_LABEL = "Yes, manually approve edits";
 /** The plan's field for feedback, before anything is typed into it. */
 export const KEEP_PLANNING_LABEL = "Tell Claude what to change";
 
+/** The trust dialog Claude Code opens on a folder it has not been trusted in: its two items and the row above the path. */
+export const TRUST_YES_LABEL = "Yes, I trust this folder";
+export const TRUST_NO_LABEL = "No, exit";
+export const TRUST_HEADING = "Accessing workspace:";
+
 /** Words that mean some dialog is on screen, whether or not a button can answer it. */
 export const DIALOG_WORDS = ["Esc to cancel", "Enter to confirm", QUESTION_FOOTER, "Do you want to proceed?", PLAN_QUESTION];
 
