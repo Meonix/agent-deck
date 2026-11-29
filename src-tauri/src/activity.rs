@@ -19,7 +19,8 @@ struct Tool {
 
 pub struct Activity {
     cwd: PathBuf,
-    tool: Option<Tool>,
+    /// The main thread's tools still running, oldest first: one message can start several at once.
+    tools: Vec<Tool>,
     context: Option<u8>,
     shells: BTreeSet<String>,
     subagents: BTreeSet<String>,
@@ -29,7 +30,7 @@ impl Activity {
     pub fn new(cwd: &Path) -> Self {
         Activity {
             cwd: cwd.to_path_buf(),
-            tool: None,
+            tools: Vec::new(),
             context: None,
             shells: BTreeSet::new(),
             subagents: BTreeSet::new(),
@@ -39,7 +40,9 @@ impl Activity {
     /// The `{"activity"}` message when the event changed it.
     pub fn apply_hook(&mut self, event: &Value) -> Option<Value> {
         let before = self.snapshot();
-        let tool_use_id = event["tool_use_id"].as_str();
+        let tool_use_id = event["tool_use_id"].as_str().unwrap_or_default();
+        // A subagent's own tools run under the main thread's Agent call, which stays the one shown.
+        let main_thread = event["agent_id"].is_null();
         match event["hook_event_name"].as_str().unwrap_or_default() {
             "PreToolUse" => {
                 let input = &event["tool_input"];
@@ -52,23 +55,24 @@ impl Activity {
                         }
                     }
                 }
-                self.tool = Some(Tool {
-                    id: tool_use_id.unwrap_or_default().to_string(),
-                    name: name.to_string(),
-                    arg: tool_arg(name, input, &self.cwd),
-                });
+                if main_thread {
+                    self.tools.retain(|t| t.id != tool_use_id);
+                    self.tools.push(Tool {
+                        id: tool_use_id.to_string(),
+                        name: name.to_string(),
+                        arg: tool_arg(name, input, &self.cwd),
+                    });
+                }
             }
             "PostToolUse" | "PostToolUseFailure" | "PermissionDenied" => {
                 if let Some(id) = event["tool_response"]["backgroundTaskId"].as_str() {
                     self.shells.insert(id.to_string());
                 }
-                if self.tool.as_ref().map(|t| t.id.as_str()) == tool_use_id {
-                    self.tool = None;
-                }
+                self.tools.retain(|t| t.id != tool_use_id);
             }
-            "UserPromptSubmit" | "StopFailure" => self.tool = None,
+            "UserPromptSubmit" | "StopFailure" => self.tools.clear(),
             "Stop" => {
-                self.tool = None;
+                self.tools.clear();
                 self.set_shells(event);
             }
             "SubagentStart" => {
@@ -83,7 +87,7 @@ impl Activity {
                 self.set_shells(event);
             }
             "SessionStart" if event["source"] == "clear" => {
-                self.tool = None;
+                self.tools.clear();
                 self.subagents.clear();
                 self.context = None;
             }
@@ -118,7 +122,7 @@ impl Activity {
     }
 
     fn snapshot(&self) -> Value {
-        let tool = self.tool.as_ref();
+        let tool = self.tools.last();
         json!({"activity": {
             "tool": tool.map(|t| t.name.clone()),
             "arg": tool.and_then(|t| t.arg.clone()),
@@ -267,6 +271,47 @@ mod tests {
                 "{ending}"
             );
         }
+    }
+
+    // Measured on 2.1.332: two Bash calls in one message both start before either posts.
+    #[test]
+    fn the_last_started_tool_still_running_is_shown_when_a_later_one_ends() {
+        let mut a = activity();
+        a.apply_hook(&pre("toolu_a", "Bash", json!({"command": "sleep 3"})));
+        a.apply_hook(&pre("toolu_b", "Bash", json!({"command": "sleep 1"})));
+        assert_eq!(
+            a.apply_hook(&post("toolu_b", json!({}))),
+            snap(Some("Bash"), Some("sleep 3"), None, 0, 0)
+        );
+        assert_eq!(
+            a.apply_hook(&post("toolu_a", json!({}))),
+            snap(None, None, None, 0, 0)
+        );
+    }
+
+    // A subagent's own tools carry its agent_id; the main thread is still running its Agent call.
+    #[test]
+    fn a_subagents_tools_leave_the_main_tool_shown() {
+        let mut a = activity();
+        a.apply_hook(&pre("toolu_agent", "Agent", json!({"description": "Review the diff"})));
+        a.apply_hook(&event("SubagentStart", json!({"agent_id": "a1"})));
+        let mut inner = pre("toolu_sub", "Bash", json!({"command": "sleep 2"}));
+        inner["agent_id"] = json!("a1");
+        assert_eq!(a.apply_hook(&inner), None);
+        let mut inner_done = post("toolu_sub", json!({}));
+        inner_done["agent_id"] = json!("a1");
+        assert_eq!(a.apply_hook(&inner_done), None);
+        let shown = a.snapshot();
+        assert_eq!(shown["activity"]["tool"], "Agent");
+        assert_eq!(shown["activity"]["subagents"], 1);
+    }
+
+    #[test]
+    fn a_background_shell_a_subagent_starts_is_counted() {
+        let mut a = activity();
+        let mut started = post("toolu_sub", json!({"backgroundTaskId": "bg1"}));
+        started["agent_id"] = json!("a1");
+        assert_eq!(a.apply_hook(&started), snap(None, None, None, 1, 0));
     }
 
     #[test]
