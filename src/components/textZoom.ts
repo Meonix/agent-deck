@@ -32,17 +32,3 @@ export function storedTextSize(raw: string | null): number {
   if (size < MIN || size > MAX || onGrid(size) !== size) return DEFAULT_TEXT_SIZE;
   return size;
 }
-
-/**
- * The webview's own zoom (SRS-FR-068) can leave a pane's last-painted pixels frozen behind a stale
- * compositing layer — most visibly a Composer textarea, whose native text layer keeps its pre-zoom
- * raster. An ancestor-level style nudge does not reach that layer; tearing the whole body out of the
- * render tree and back in does, since nothing is left to leave stale.
- */
-export function forceRepaint(doc: Document = document): void {
-  const body = doc.body;
-  const prev = body.style.display;
-  body.style.display = "none";
-  void body.offsetHeight;
-  body.style.display = prev;
-}

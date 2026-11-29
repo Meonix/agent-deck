@@ -88,6 +88,11 @@ describe("Composer (SRS-FR-154, SRS-FR-155, SRS-FR-157)", () => {
     expect(screen.queryByRole("button", { name: labels.stop })).toBeNull();
   });
 
+  it("takes the textarea off WKWebView's native widget path, so a Text Size change can't repaint it black", () => {
+    renderComposer();
+    expect(box()).toHaveClass("appearance-none");
+  });
+
   it.each([
     ["approval", labels.composerLockApproval],
     ["unrecognized", labels.composerLockUnrecognized],

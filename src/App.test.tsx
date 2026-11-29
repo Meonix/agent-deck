@@ -2179,18 +2179,6 @@ describe("Text Size (2.1, 2.2)", () => {
     expect(localStorage.getItem("adTextSize")).toBe("1.1");
   });
 
-  it("flushes layout right after the zoom lands, so WKWebView has no stale paint left over a pane", async () => {
-    const { zoom } = zoomSetup();
-    await vi.waitFor(() => expect(zooms(zoom)).toEqual([1]));
-    const before = document.body.style.display;
-    const flush = vi.spyOn(document.body, "offsetHeight", "get");
-
-    await press("=");
-
-    expect(flush).toHaveBeenCalled();
-    expect(document.body.style.display).toBe(before);
-  });
-
   it("fits every session terminal and Pane Shell after a change (SRS-FR-072)", async () => {
     const { user, sessions, adapters } = zoomSetup();
     await newSessionIn(user, "agent-deck");

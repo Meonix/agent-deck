@@ -151,7 +151,9 @@ export function Composer({ paneId, value, onChange, readiness, running, onSend, 
                 onHistory("down");
               }
             }}
-            className="block min-w-0 flex-1 resize-none bg-transparent text-[13px] leading-5 outline-none placeholder:text-muted-foreground"
+            // appearance-none: WKWebView paints a native textarea's own layer solid black after a
+            // Text Size change (SRS-FR-068) lands — taking it off the native widget path is what clears that.
+            className="block min-w-0 flex-1 resize-none appearance-none bg-transparent text-[13px] leading-5 outline-none placeholder:text-muted-foreground"
           />
         </div>
         {running ? (
