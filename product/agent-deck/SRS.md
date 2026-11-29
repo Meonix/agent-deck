@@ -2,7 +2,7 @@
 req-doc: srs
 slug: agent-deck
 scope: product
-status: Baselined v1.21 (2026-11-30)
+status: Baselined v1.22 (2026-11-30)
 source: product/agent-deck/BRD.md
 ---
 # SRS — agent-deck
@@ -1293,7 +1293,7 @@ If the conversation of a session cannot be read, then the system shall show "Kh�
 
 - Luồng chính: 1. Người dùng gõ prompt trong Composer, gõ "/" hoặc "@" để chọn gợi ý → SRS-FR-159, SRS-FR-160. 2. Người dùng gửi khi phiên Input Ready (RULE-12) → SRS-FR-154. 3. Phiên `Running`, người dùng bấm Stop nếu cần → SRS-FR-157.
 - Luồng thay thế: A1 dán hoặc kéo thả file → SRS-FR-161. A2 bấm ↑ trong Composer trống → SRS-FR-158
-- Luồng ngoại lệ: E1 phiên không Input Ready → Composer khoá → SRS-FR-155. E2 Claude Code đang hiện hộp thoại lúc gửi → giữ prompt → SRS-FR-156. E3 file lớn hơn 50 MB → SRS-FR-162
+- Luồng ngoại lệ: E1 phiên không Input Ready → Composer khoá → SRS-FR-155. E2 Claude Code đang hiện hộp thoại lúc gửi → giữ prompt → SRS-FR-156. E3 file lớn hơn 50 MB → SRS-FR-162. E4 phiên `Running`, lệnh là /btw hoặc /usage → gửi được → SRS-FR-188
 
 ### SRS-FR-154 — Send a prompt
 When the user sends a prompt from the Composer while the session is Input Ready, the system shall deliver that prompt to the session as if it were typed and submitted in Term.
@@ -1305,7 +1305,7 @@ When the user sends a prompt from the Composer while the session is Input Ready,
 
 ### SRS-FR-155 — Lock the Composer
 While the session of a pane is not Input Ready, the system shall disable sending from the Composer and show why.
-- Giải thích: không chắc phiên đang chờ prompt thì khoá (RULE-12); người dùng vẫn gõ được ở Term.
+- Giải thích: không chắc phiên đang chờ prompt thì khoá (RULE-12); người dùng vẫn gõ được ở Term. Ngoại lệ: /btw và /usage lúc phiên `Running` → SRS-FR-188.
 - Ví dụ: đang chờ duyệt → "Claude Code đang chờ duyệt".
 - Ví dụ: màn hình không khớp mẫu → "Không nhận ra màn hình Claude Code — gõ ở Term".
 - Ví dụ âm: Composer đang khoá, bấm Enter → không có gì tới phiên, prompt còn trong Composer.
@@ -1325,6 +1325,17 @@ If a Claude Code dialog is showing when a prompt is about to be delivered, then 
 While the session is `Running`, the system shall show a Stop button in the Composer that interrupts the current turn as Esc does in Term.
 - Ví dụ: phiên đang chạy `npm test` lâu, bấm Stop → Claude Code dừng lượt như bấm Esc trong Term.
 - Ví dụ âm: phiên `Idle` → Composer không có nút Stop.
+- Kiểm chứng: Test
+- Ưu tiên: Should
+- Nguồn: BR-12
+
+### SRS-FR-188 — Side commands while Running
+While the session of a pane is `Running`, shows no Claude Code dialog and its input box is empty, the system shall let the user send a `/btw` or `/usage` command from the Composer.
+- Giải thích: Enter gửi như SRS-FR-154; nút Stop vẫn ở chỗ nút Gửi (SRS-FR-157). /btw phải có câu hỏi phía sau. Mọi prompt khác lúc `Running` vẫn khoá theo SRS-FR-155. Có hộp thoại → giữ lệnh trong Composer (SRS-FR-156). Ô nhập của Claude Code đang có chữ gõ ở Term → khoá, như RULE-12.
+- Ví dụ: phiên đang chạy `npm test`, gõ "/btw 2+2 bằng mấy" rồi Enter → Term nhận đúng chuỗi đó, panel /btw hiện, lượt vẫn chạy, Composer trống.
+- Ví dụ: phiên đang chạy, gõ "/usage" rồi Enter → panel /usage hiện.
+- Ví dụ âm: phiên đang chạy, gõ "chạy lại test" hoặc "/compact" rồi Enter → không có gì tới phiên, chữ còn trong Composer.
+- Ví dụ âm: phiên đang chạy và Claude Code hiện hộp xin phép, gõ "/usage" rồi Enter → không phím nào tới phiên.
 - Kiểm chứng: Test
 - Ưu tiên: Should
 - Nguồn: BR-12
@@ -1695,7 +1706,7 @@ Sự kiện: `Prompt sent` người dùng gửi yêu cầu · `Approval requeste
 | --- | --- | --- |
 | Cửa sổ chính · Sidebar | Tiêu đề Agent Deck, Folder Tree (workspace, Session Row, Other Folders, nhóm Để dành), Folder Menu, Thêm folder, nút Cài đặt | SRS-FR-001 đến SRS-FR-006, SRS-FR-032, SRS-FR-033, SRS-FR-034, SRS-FR-035, SRS-FR-037, SRS-FR-040, SRS-FR-051, SRS-FR-052, SRS-FR-099, SRS-FR-106 đến SRS-FR-112, SRS-FR-141 đến SRS-FR-145, SRS-NFR-014 |
 | Session Chooser | Phiên mới, phiên cũ của workspace, nhãn Đang mở, xoá một hoặc nhiều phiên | SRS-FR-007 đến SRS-FR-013, SRS-FR-016, SRS-FR-018, SRS-FR-019, SRS-FR-020, SRS-FR-047 đến SRS-FR-050, SRS-FR-054, SRS-FR-073 đến SRS-FR-079, SRS-NFR-003 |
-| Cửa sổ chính · Pane Grid | Làm việc với các phiên, kéo thả ô, đóng ô qua Close Dialog (có thể chuyển phiên vào Thùng rác), ô tự đóng khi phiên thoát bình thường, mở lại các ô khi mở app, phóng to/thu về (nút hoặc nhấp đúp tiêu đề), badge của ô phóng to, View Switch, Chat, Composer, Approval Strip, Question Card, Activity Bar, Plan, Shell, Focus Outline của ô đang focus, nút Stash và Stash Dialog | SRS-FR-014, SRS-FR-015, SRS-FR-017, SRS-FR-021, SRS-FR-023, SRS-FR-024, SRS-FR-025, SRS-FR-026, SRS-FR-027, SRS-FR-028, SRS-FR-029, SRS-FR-030, SRS-FR-036, SRS-FR-041, SRS-FR-042, SRS-FR-043, SRS-FR-044, SRS-FR-045, SRS-FR-046, SRS-FR-055, SRS-FR-056, SRS-FR-057, SRS-FR-058, SRS-FR-060, SRS-FR-061, SRS-FR-062, SRS-FR-063, SRS-FR-064, SRS-FR-065, SRS-FR-066, SRS-FR-067, SRS-FR-072, SRS-FR-080, SRS-FR-081, SRS-FR-082, SRS-FR-083, SRS-FR-084, SRS-FR-085, SRS-FR-086, SRS-FR-087, SRS-FR-100, SRS-FR-101, SRS-FR-102, SRS-FR-103, SRS-FR-104, SRS-FR-105, SRS-FR-146 đến SRS-FR-173, SRS-FR-182 |
+| Cửa sổ chính · Pane Grid | Làm việc với các phiên, kéo thả ô, đóng ô qua Close Dialog (có thể chuyển phiên vào Thùng rác), ô tự đóng khi phiên thoát bình thường, mở lại các ô khi mở app, phóng to/thu về (nút hoặc nhấp đúp tiêu đề), badge của ô phóng to, View Switch, Chat, Composer, Approval Strip, Question Card, Activity Bar, Plan, Shell, Focus Outline của ô đang focus, nút Stash và Stash Dialog | SRS-FR-014, SRS-FR-015, SRS-FR-017, SRS-FR-021, SRS-FR-023, SRS-FR-024, SRS-FR-025, SRS-FR-026, SRS-FR-027, SRS-FR-028, SRS-FR-029, SRS-FR-030, SRS-FR-036, SRS-FR-041, SRS-FR-042, SRS-FR-043, SRS-FR-044, SRS-FR-045, SRS-FR-046, SRS-FR-055, SRS-FR-056, SRS-FR-057, SRS-FR-058, SRS-FR-060, SRS-FR-061, SRS-FR-062, SRS-FR-063, SRS-FR-064, SRS-FR-065, SRS-FR-066, SRS-FR-067, SRS-FR-072, SRS-FR-080, SRS-FR-081, SRS-FR-082, SRS-FR-083, SRS-FR-084, SRS-FR-085, SRS-FR-086, SRS-FR-087, SRS-FR-100, SRS-FR-101, SRS-FR-102, SRS-FR-103, SRS-FR-104, SRS-FR-105, SRS-FR-146 đến SRS-FR-173, SRS-FR-182, SRS-FR-188 |
 | Files View | Folder con và file của một workspace, đường dẫn từ gốc, Chép đường dẫn | SRS-FR-174, SRS-FR-175, SRS-FR-176 |
 | Settings Page | Chế độ quyền mặc định, Code Mode, phiên bản Claude Code đang dùng và mới nhất, Update ngay, Dọn file đính kèm | SRS-FR-145, SRS-FR-177 đến SRS-FR-181, SRS-FR-183 đến SRS-FR-187 |
 | Cửa sổ chính · toàn cửa sổ | Phóng to, thu nhỏ, về mặc định cỡ chữ của mọi chữ trong cửa sổ; ẩn/hiện Sidebar bằng Sidebar Toggle hoặc Sidebar shortcut | SRS-FR-068, SRS-FR-069, SRS-FR-070, SRS-FR-071, SRS-FR-088, SRS-FR-089, SRS-FR-090 |
@@ -2065,6 +2076,7 @@ The system shall show every status word and status-tinted row with a text contra
 | SRS-FR-185 | BR-16 | | Test | Baselined |
 | SRS-FR-186 | BR-16 | | Inspection | Baselined |
 | SRS-FR-187 | BR-16 | | Test | Baselined |
+| SRS-FR-188 | BR-12 | | Test | Baselined |
 | SRS-NFR-001 | BR-05 | | Test | Baselined |
 | SRS-NFR-002 | BR-05 | | Test | Baselined |
 | SRS-NFR-003 | BR-02 | | Test | Baselined |
@@ -2116,3 +2128,4 @@ The system shall show every status word and status-tinted row with a text contra
 | v1.19 | 2026-11-28 | PO | CR-022: Plan lấy file đã đổi bằng git, tính từ lúc ô mở (SRS-FR-171, SRS-FR-172) |
 | v1.20 | 2026-11-29 | PO | CR-023: trần Text Size 200% → 150% (SRS-FR-068) |
 | v1.21 | 2026-11-30 | PO | CR-024: chế độ quyền mặc định auto (SRS-FR-177); thêm Code Mode, cảnh báo mở lại phiên Code Mode, bản mới nhất, Update ngay, lỗi cập nhật, không tự cập nhật, chip lệch bản đã kiểm (SRS-FR-181 đến SRS-FR-187), A-16; theo BRD v7.2 |
+| v1.22 | 2026-11-30 | PO | CR-025: thêm SRS-FR-188 (gửi /btw, /usage khi `Running`), Giải thích SRS-FR-155; theo BRD v7.3 |

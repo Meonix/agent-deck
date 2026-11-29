@@ -1164,3 +1164,34 @@ Phiên bản: BRD v7.1 → v7.2; SRS v1.20 → v1.21.
 - SRS mục 14: v1.21 · 2026-11-30 · PO · CR-024: chế độ quyền mặc định auto (SRS-FR-177); thêm Code Mode, cảnh báo mở lại phiên Code Mode, bản mới nhất, Update ngay, lỗi cập nhật, không tự cập nhật, chip lệch bản đã kiểm (SRS-FR-181 đến SRS-FR-187), A-16; theo BRD v7.2.
 - Backlog: dòng Nguồn thêm "CR-024 sửa SRS-FR-177, thêm SRS-FR-181 đến SRS-FR-187 vào mục 45 (SRS v1.21)"; mục 45 cột SRS-ID thêm SRS-FR-181, SRS-FR-182, SRS-FR-183, SRS-FR-184, SRS-FR-185, SRS-FR-186, SRS-FR-187; cột Lý do thêm "CR-024".
 Việc tiếp theo: /dev-feature add-settings-page (mục 45).
+
+## CR-025 — Composer gửi được /btw và /usage khi phiên đang chạy
+Ngày: 2026-11-30
+Yêu cầu: "SRS-FR-155: cho gửi /btw và /usage khi phiên `Running` (vẫn chặn khi đang có hộp thoại), rồi sửa inputReady.ts theo SRS mới, có test đi kèm" — PO, sau /dev-bug (2026-11-30). Lý do: Claude Code nhận /btw (hỏi phụ, không cắt lượt) và /usage cả khi đang chạy lượt, nhưng Composer khoá mọi thứ lúc `Running` nên người dùng phải chuyển sang Term.
+Status: Approved (2026-11-30)
+Ảnh hưởng:
+- BR-12: "prompt không bao giờ được gửi khi Claude Code đang không chờ prompt" — thêm ngoại lệ cho /btw và /usage. BO-05 không đổi.
+- SRS-FR-155 (Lock the Composer): câu EARS giữ nguyên; Giải thích thêm ngoại lệ trỏ sang SRS-FR-188.
+- SRS-FR-188 (mới): gửi /btw, /usage khi `Running`.
+- SRS mục 2.x Composer: luồng ngoại lệ E1 trỏ thêm SRS-FR-188. SRS mục 7 Pane Grid, mục 12 Bảng truy vết, mục 14 Duyệt.
+- SRS-FR-154, SRS-FR-156, SRS-FR-157, RULE-12: giữ nguyên. SRS-FR-156 vẫn chặn khi có hộp thoại.
+- Backlog mục 39 add-composer `archived`; `openspec/specs/composer/spec.md` (SRS-FR-155); code `src/components/inputReady.ts`, `src/components/useComposer.ts`, `src/components/Composer.tsx` → /dev-update add-composer.
+Diff đề xuất:
+Phiên bản: BRD v7.2 → v7.3; SRS v1.21 → v1.22.
+- BR-12 trước: "…; prompt không bao giờ được gửi khi Claude Code đang không chờ prompt"
+  BR-12 sau: "…; prompt không bao giờ được gửi khi Claude Code đang không chờ prompt, trừ /btw và /usage — hai lệnh Claude Code nhận cả khi đang chạy lượt"
+- BRD mục 14: v7.3 · 2026-11-30 · PO · CR-025: BR-12 cho gửi /btw và /usage khi Claude Code đang chạy lượt.
+- SRS-FR-155, thêm Giải thích: "ngoại lệ: /btw và /usage lúc phiên `Running` → SRS-FR-188."
+- SRS-FR-188 — Side commands while Running (mới): "While the session of a pane is `Running`, shows no Claude Code dialog and its input box is empty, the system shall let the user send a `/btw` or `/usage` command from the Composer."
+  - Giải thích: Enter gửi như SRS-FR-154; nút Stop vẫn ở chỗ nút Gửi (SRS-FR-157). /btw phải có câu hỏi phía sau. Mọi prompt khác lúc `Running` vẫn khoá theo SRS-FR-155. Có hộp thoại → giữ lệnh trong Composer (SRS-FR-156). Ô nhập của Claude Code đang có chữ gõ ở Term → khoá, như RULE-12.
+  - Ví dụ: phiên đang chạy `npm test`, gõ "/btw 2+2 bằng mấy" rồi Enter → Term nhận đúng chuỗi đó, panel /btw hiện, lượt vẫn chạy, Composer trống.
+  - Ví dụ: phiên đang chạy, gõ "/usage" rồi Enter → panel /usage hiện.
+  - Ví dụ âm: phiên đang chạy, gõ "chạy lại test" hoặc "/compact" rồi Enter → không có gì tới phiên, chữ còn trong Composer.
+  - Ví dụ âm: phiên đang chạy và Claude Code hiện hộp xin phép, gõ "/usage" rồi Enter → không phím nào tới phiên.
+  - Kiểm chứng: Test · Ưu tiên: Should · Nguồn: BR-12
+- SRS mục Composer, luồng ngoại lệ thêm: "E4 phiên `Running`, lệnh là /btw hoặc /usage → gửi được → SRS-FR-188."
+- SRS mục 7, Pane Grid: thêm SRS-FR-188.
+- SRS mục 12, thêm dòng: SRS-FR-188 · BR-12 · · Test · Baselined.
+- SRS mục 14: v1.22 · 2026-11-30 · PO · CR-025: thêm SRS-FR-188 (gửi /btw, /usage khi `Running`), Giải thích SRS-FR-155; theo BRD v7.3.
+- Backlog: dòng Nguồn thêm "CR-025 thêm SRS-FR-188 vào mục 39 (SRS v1.22)"; mục 39 cột SRS-ID thêm SRS-FR-188; cột Lý do thêm "CR-025 thêm SRS-FR-188 → /dev-update add-composer".
+Việc tiếp theo: /dev-update add-composer — sửa openspec/specs/composer, inputReady.ts (+ test).

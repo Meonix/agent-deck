@@ -2,7 +2,7 @@
 req-doc: brd
 slug: agent-deck
 scope: product
-status: Approved v7.2 (2026-11-30)
+status: Approved v7.3 (2026-11-30)
 ---
 # BRD — agent-deck
 
@@ -84,7 +84,7 @@ PO chọn "không sót phiên chờ" làm mục tiêu chính (Q-01), xác nhận
 | BR-09 | Deleted (CR-015) | BO-03 | Should |
 | BR-10 | Deleted (CR-015) | BO-04 | Should |
 | BR-11 | Người dùng xem phiên dạng hội thoại gồm prompt, trả lời, việc Claude Code làm bằng công cụ và kết quả, cùng công cụ đang chạy và phần context đã dùng | BO-05 | Must |
-| BR-12 | Người dùng gửi prompt từ ô nhập riêng của ô, có gợi ý lệnh khi gõ "/", gợi ý file khi gõ "@", đính kèm file bằng dán hoặc kéo thả; prompt không bao giờ được gửi khi Claude Code đang không chờ prompt | BO-05 | Must |
+| BR-12 | Người dùng gửi prompt từ ô nhập riêng của ô, có gợi ý lệnh khi gõ "/", gợi ý file khi gõ "@", đính kèm file bằng dán hoặc kéo thả; prompt không bao giờ được gửi khi Claude Code đang không chờ prompt, trừ /btw và /usage — hai lệnh Claude Code nhận cả khi đang chạy lượt | BO-05 | Must |
 | BR-13 | Người dùng duyệt hoặc từ chối một yêu cầu quyền và trả lời câu hỏi chọn phương án của Claude Code bằng nút, sau khi thấy rõ công cụ và lệnh đang xin | BO-05 | Must |
 | BR-14 | Người dùng xem kế hoạch của phiên: các bước, bước đang làm, file đã đổi và phần thay đổi của từng file | BO-05 | Should |
 | BR-15 | Người dùng xem folder con và file trong một folder làm việc và chép được đường dẫn; chỉ xem | BO-05 | Could |
@@ -197,3 +197,4 @@ Luật nghiệp vụ:
 | v7.0 | 2026-11-24 | PO | CR-016: thêm BO-05 và BR-11 đến BR-16; BR-05 terminal thường thành một chế độ của ô; giao diện theo agent-deck-remote, tiếng Việt |
 | v7.1 | 2026-11-27 | PO | CR-020: hình dáng giao diện theo One UI, chức năng giữ theo agent-deck-remote |
 | v7.2 | 2026-11-30 | PO | CR-024: BR-16 thêm bật/tắt Code Mode và cập nhật Claude Code bằng nút |
+| v7.3 | 2026-11-30 | PO | CR-025: BR-12 cho gửi /btw và /usage khi Claude Code đang chạy lượt |
