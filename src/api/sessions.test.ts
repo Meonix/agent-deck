@@ -259,7 +259,7 @@ describe("no status latency recording (CR-015)", () => {
 
 describe("chat and activity messages (5.1)", () => {
   const items = [{ kind: "prompt", key: "k1", text: "hi" }];
-  const activity = { tool: "Bash", arg: "npm test", context: 42, shells: 1, subagents: 2 };
+  const activity = { tool: "Bash", arg: "npm test", context: 42, shells: 1, subagents: 2, monitors: 0, workflows: 0 };
 
   it("queues chat and activity sent before a listener exists, then delivers later ones live", async () => {
     tauri.invoke.mockImplementation(async () => {
@@ -308,8 +308,10 @@ describe("chat and activity messages (5.1)", () => {
     stream.onActivity(seen);
     send({ chat: "x" });
     send({ chat: null });
-    send({ activity: { tool: 1, arg: null, context: null, shells: 0, subagents: 0 } });
-    send({ activity: { tool: null, arg: null, context: null, shells: "0", subagents: 0 } });
+    send({ activity: { tool: 1, arg: null, context: null, shells: 0, subagents: 0, monitors: 0, workflows: 0 } });
+    send({ activity: { tool: null, arg: null, context: null, shells: "0", subagents: 0, monitors: 0, workflows: 0 } });
+    send({ activity: { tool: null, arg: null, context: null, shells: 0, subagents: 0 } });
+    send({ activity: { tool: null, arg: null, context: null, shells: 0, subagents: 0, monitors: 0, workflows: "1" } });
     expect(seen).not.toHaveBeenCalled();
   });
 });

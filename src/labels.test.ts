@@ -66,6 +66,8 @@ describe("Activity Bar labels (SRS-FR-152)", () => {
     expect(labels.activity.context(42)).toBe("42% context");
     expect(labels.activity.shells(1)).toBe("1 shell");
     expect(labels.activity.subagents(2)).toBe("2 subagent");
+    expect(labels.activity.monitors(1)).toBe("1 monitor");
+    expect(labels.activity.workflows(1)).toBe("1 workflow");
   });
 });
 

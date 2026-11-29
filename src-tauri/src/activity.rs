@@ -24,6 +24,8 @@ pub struct Activity {
     context: Option<u8>,
     shells: BTreeSet<String>,
     subagents: BTreeSet<String>,
+    monitors: BTreeSet<String>,
+    workflows: BTreeSet<String>,
 }
 
 impl Activity {
@@ -34,6 +36,8 @@ impl Activity {
             context: None,
             shells: BTreeSet::new(),
             subagents: BTreeSet::new(),
+            monitors: BTreeSet::new(),
+            workflows: BTreeSet::new(),
         }
     }
 
@@ -52,6 +56,8 @@ impl Activity {
                     for key in ["shell_id", "bash_id", "task_id"] {
                         if let Some(id) = input[key].as_str() {
                             self.shells.remove(id);
+                            self.monitors.remove(id);
+                            self.workflows.remove(id);
                         }
                     }
                 }
@@ -65,15 +71,23 @@ impl Activity {
                 }
             }
             "PostToolUse" | "PostToolUseFailure" | "PermissionDenied" => {
-                if let Some(id) = event["tool_response"]["backgroundTaskId"].as_str() {
+                let response = &event["tool_response"];
+                if let Some(id) = response["backgroundTaskId"].as_str() {
                     self.shells.insert(id.to_string());
+                }
+                if let Some(id) = response["taskId"].as_str() {
+                    match event["tool_name"].as_str() {
+                        Some("Monitor") => self.monitors.insert(id.to_string()),
+                        Some("Workflow") => self.workflows.insert(id.to_string()),
+                        _ => false,
+                    };
                 }
                 self.tools.retain(|t| t.id != tool_use_id);
             }
             "UserPromptSubmit" | "StopFailure" => self.tools.clear(),
             "Stop" => {
                 self.tools.clear();
-                self.set_shells(event);
+                self.set_background(event, true);
             }
             "SubagentStart" => {
                 if let Some(id) = event["agent_id"].as_str() {
@@ -84,7 +98,8 @@ impl Activity {
                 if let Some(id) = event["agent_id"].as_str() {
                     self.subagents.remove(id);
                 }
-                self.set_shells(event);
+                // Its list still holds the subagent that is stopping, so its subagents are not read.
+                self.set_background(event, false);
             }
             "SessionStart" if event["source"] == "clear" => {
                 self.tools.clear();
@@ -105,14 +120,23 @@ impl Activity {
         self.changed_from(before)
     }
 
-    /// A shell that ended by itself is only dropped here: no hook fires for it.
-    fn set_shells(&mut self, event: &Value) {
-        if let Some(tasks) = event["background_tasks"].as_array() {
-            self.shells = tasks
+    /// A task that ended by itself is only dropped here: no hook fires for it (SRS A-17).
+    fn set_background(&mut self, event: &Value, with_subagents: bool) {
+        let Some(tasks) = event["background_tasks"].as_array() else {
+            return;
+        };
+        let running = |kind: &str| -> BTreeSet<String> {
+            tasks
                 .iter()
-                .filter(|t| t["type"] == "shell" && t["status"] == "running")
+                .filter(|t| t["type"] == kind && t["status"] == "running")
                 .filter_map(|t| t["id"].as_str().map(str::to_string))
-                .collect();
+                .collect()
+        };
+        self.shells = running("shell");
+        self.monitors = running("monitor");
+        self.workflows = running("workflow");
+        if with_subagents {
+            self.subagents = running("subagent");
         }
     }
 
@@ -129,6 +153,8 @@ impl Activity {
             "context": self.context,
             "shells": self.shells.len(),
             "subagents": self.subagents.len(),
+            "monitors": self.monitors.len(),
+            "workflows": self.workflows.len(),
         }})
     }
 }
@@ -188,8 +214,13 @@ mod tests {
     ) -> Option<Value> {
         Some(json!({"activity": {
             "tool": tool, "arg": arg, "context": context,
-            "shells": shells, "subagents": subagents,
+            "shells": shells, "subagents": subagents, "monitors": 0, "workflows": 0,
         }}))
+    }
+
+    fn counts(a: &Activity) -> [u64; 4] {
+        let s = a.snapshot();
+        ["shells", "subagents", "monitors", "workflows"].map(|k| s["activity"][k].as_u64().unwrap())
     }
 
     fn pre(id: &str, name: &str, input: Value) -> Value {
@@ -426,6 +457,54 @@ mod tests {
             ]}),
         );
         assert_eq!(a.apply_hook(&stop), snap(None, None, None, 1, 1));
+    }
+
+    // Measured on 2.1.332: a Monitor posts its taskId and Stop lists it with type "monitor";
+    // a workflow is "workflow" (local_workflow in Claude Code's task-type table).
+    #[test]
+    fn stop_sets_every_background_count_from_its_running_tasks() {
+        let mut a = activity();
+        let stop = event(
+            "Stop",
+            json!({"background_tasks": [
+                {"id": "b1", "type": "shell", "status": "running"},
+                {"id": "a1", "type": "subagent", "status": "running"},
+                {"id": "a2", "type": "subagent", "status": "running"},
+                {"id": "m1", "type": "monitor", "status": "running"},
+                {"id": "w1", "type": "workflow", "status": "running"},
+                {"id": "w2", "type": "workflow", "status": "completed"},
+            ]}),
+        );
+        a.apply_hook(&stop);
+        assert_eq!(counts(&a), [1, 2, 1, 1]);
+        a.apply_hook(&event("Stop", json!({"background_tasks": []})));
+        assert_eq!(counts(&a), [0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn a_monitor_and_a_workflow_count_from_their_launch() {
+        let mut a = activity();
+        let mut monitor = post("toolu_m", json!({"taskId": "m1", "timeoutMs": 60000, "persistent": false}));
+        monitor["tool_name"] = json!("Monitor");
+        a.apply_hook(&monitor);
+        let mut workflow = post("toolu_w", json!({"status": "async_launched", "taskId": "w1", "taskType": "local_workflow"}));
+        workflow["tool_name"] = json!("Workflow");
+        a.apply_hook(&workflow);
+        assert_eq!(counts(&a), [0, 0, 1, 1]);
+        a.apply_hook(&pre("toolu_k", "TaskStop", json!({"task_id": "m1"})));
+        assert_eq!(counts(&a), [0, 0, 0, 1]);
+    }
+
+    #[test]
+    fn subagent_stop_keeps_the_subagent_count_its_own_list_still_holds() {
+        let mut a = activity();
+        a.apply_hook(&event("SubagentStart", json!({"agent_id": "a1"})));
+        let stop = event(
+            "SubagentStop",
+            json!({"agent_id": "a1", "background_tasks": [{"id": "a1", "type": "subagent", "status": "running"}]}),
+        );
+        a.apply_hook(&stop);
+        assert_eq!(counts(&a), [0, 0, 0, 0]);
     }
 
     #[test]

@@ -28,6 +28,8 @@ export type Activity = {
   context: number | null;
   shells: number;
   subagents: number;
+  monitors: number;
+  workflows: number;
 };
 
 export const initialChat: ChatState = { loading: true, unreadable: false, items: [], held: {} };
@@ -63,5 +65,7 @@ export function activityParts(activity: Activity): string[] {
   if (activity.context !== null) parts.push(labels.activity.context(activity.context));
   if (activity.shells > 0) parts.push(labels.activity.shells(activity.shells));
   if (activity.subagents > 0) parts.push(labels.activity.subagents(activity.subagents));
+  if (activity.monitors > 0) parts.push(labels.activity.monitors(activity.monitors));
+  if (activity.workflows > 0) parts.push(labels.activity.workflows(activity.workflows));
   return parts;
 }

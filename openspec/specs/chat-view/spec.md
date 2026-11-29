@@ -80,7 +80,7 @@ Traces: SRS-FR-151 ← BR-11 ← BO-05
 - **THEN** Chat still shows only the new conversation
 
 ### Requirement: Activity Bar (SRS-FR-152)
-While a session is `Running`, the system SHALL show in the Activity Bar the tool currently running, the share of context used and the number of background shells and subagents.
+While a session is `Running`, the system SHALL show in the Activity Bar the tool currently running, the share of context used and the number of background shells, subagents, monitors and workflows.
 
 Traces: SRS-FR-152 ← BR-11 ← BO-05
 
@@ -88,9 +88,9 @@ The strip at the bottom of the Chat view, laid out as `design.html` › `activit
 
 #### Scenario: Everything known
 - **GIVEN** a pane shows Chat and its session is `Running`
-- **AND** Claude Code is running Bash `npm test`, has used 42% of its context, has 1 background shell running and 2 subagents running
+- **AND** Claude Code is running Bash `npm test`, has used 42% of its context, has 1 background shell, 2 subagents, 1 monitor and 1 workflow running
 - **WHEN** the user looks at the Activity Bar
-- **THEN** it reads "Bash npm test · 42% context · 1 shell · 2 subagent"
+- **THEN** it reads "Bash npm test · 42% context · 1 shell · 2 subagent · 1 monitor · 1 workflow"
 
 #### Scenario: Zero counts are left out
 - **GIVEN** a `Running` session running Read `src/login.ts` with 12% context used and no background shell or subagent
@@ -108,7 +108,7 @@ The strip at the bottom of the Chat view, laid out as `design.html` › `activit
 - **THEN** the Activity Bar shows no shell count
 
 #### Scenario: Not Running
-- **GIVEN** a pane shows Chat and its session is `Idle`
+- **GIVEN** a pane shows Chat and its session is `Idle` with no background shell, subagent, monitor or workflow running
 - **WHEN** the user looks at the bottom of the Chat view
 - **THEN** no Activity Bar is shown
 
@@ -116,6 +116,11 @@ The strip at the bottom of the Chat view, laid out as `design.html` › `activit
 - **GIVEN** the Activity Bar shows "2 subagent"
 - **WHEN** one subagent stops
 - **THEN** the Activity Bar shows "1 subagent"
+
+#### Scenario: A monitor ends
+- **GIVEN** the Activity Bar shows "1 monitor"
+- **WHEN** Claude Code reports the monitor no longer running when its turn ends
+- **THEN** the Activity Bar shows no monitor count
 
 ### Requirement: Unreadable conversation (SRS-FR-153)
 If the conversation of a session cannot be read, then the system SHALL show "Không đọc được hội thoại, xem ở Term" in Chat.
@@ -139,3 +144,25 @@ The conversation cannot be read when its transcript file exists but cannot be op
 - **GIVEN** a transcript with a prompt, a line that is not valid JSON, and a reply
 - **WHEN** the pane shows Chat
 - **THEN** Chat shows the prompt and the reply and no error
+
+### Requirement: Activity Bar while Idle (SRS-FR-189)
+While a session is `Idle` and at least one background shell, subagent, monitor or workflow is still running, the system SHALL show the Activity Bar with the share of context used and those counts.
+
+Traces: SRS-FR-189 ← BR-11 ← BO-05
+
+No tool name is shown, and the dot follows `Idle`, not the busy dot. Counts refresh when Claude Code next reports its background tasks (SRS A-17).
+
+#### Scenario: A background shell outlives the turn
+- **GIVEN** a pane shows Chat, its session has used 42% of its context and `npm run dev` runs as a background shell
+- **WHEN** the turn ends and the session turns `Idle` with the shell still running
+- **THEN** the Activity Bar reads "42% context · 1 shell" with no tool name
+
+#### Scenario: The last background task ends
+- **GIVEN** a session is `Idle` and the Activity Bar shows "1 shell"
+- **WHEN** Claude Code reports no background task running when its next turn ends
+- **THEN** no Activity Bar is shown
+
+#### Scenario: Waiting for approval or ended
+- **GIVEN** a background shell is still running
+- **WHEN** the session is `Needs Approval` or has ended
+- **THEN** no Activity Bar is shown

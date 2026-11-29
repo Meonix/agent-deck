@@ -108,6 +108,8 @@ export const labels = {
     context: (n: number) => `${n}% context`,
     shells: (n: number) => `${n} shell`,
     subagents: (n: number) => `${n} subagent`,
+    monitors: (n: number) => `${n} monitor`,
+    workflows: (n: number) => `${n} workflow`,
   },
   composerLabel: "Nhắn cho Claude",
   composerPlaceholder: "Nhắn cho Claude…",

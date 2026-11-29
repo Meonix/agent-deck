@@ -3577,15 +3577,19 @@ describe("Chat view (CR-016)", () => {
     expect(sessions.write).toHaveBeenCalledWith("p1", "y");
   });
 
-  it("shows the Activity Bar while Running and drops it on Idle (SRS-FR-152)", async () => {
+  it("shows the Activity Bar while Running and keeps it on Idle only while background work runs (SRS-FR-152, SRS-FR-189)", async () => {
     const { user, stream } = await start();
     await user.click(viewItem(paneNamed("p1"), labels.views.chat));
     const bar = () => within(layerOf(chatLog("p1")) as HTMLElement).queryByRole("status");
-    act(() => stream.activity({ tool: "Bash", arg: "npm test", context: 42, shells: 1, subagents: 2 }));
+    const idle = { tool: null, arg: null, context: 42, shells: 0, subagents: 0, monitors: 0, workflows: 0 };
+    act(() => stream.activity(idle));
     expect(bar()).toBeNull();
     act(() => stream.status({ state: "Running" }));
+    act(() => stream.activity({ tool: "Bash", arg: "npm test", context: 42, shells: 1, subagents: 2, monitors: 0, workflows: 0 }));
     expect(bar()).toHaveTextContent("Bash npm test · 42% context · 1 shell · 2 subagent");
     act(() => stream.status({ state: "Idle" }));
+    expect(bar()).toHaveTextContent(/^42% context · 1 shell · 2 subagent$/);
+    act(() => stream.activity(idle));
     expect(bar()).toBeNull();
   });
 

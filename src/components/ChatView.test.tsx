@@ -149,7 +149,7 @@ describe("Chat follows new entries (SRS-FR-149)", () => {
 });
 
 describe("Activity Bar (SRS-FR-152)", () => {
-  const ALL: Activity = { tool: "Bash", arg: "npm test", context: 42, shells: 1, subagents: 2 };
+  const ALL: Activity = { tool: "Bash", arg: "npm test", context: 42, shells: 1, subagents: 2, monitors: 0, workflows: 0 };
 
   it("reads the activity with the busy dot while Running", () => {
     render(<ActivityBar state="Running" activity={ALL} />);
@@ -163,17 +163,17 @@ describe("Activity Bar (SRS-FR-152)", () => {
   });
 
   it("leaves out the parts not known yet", () => {
-    render(<ActivityBar state="Running" activity={{ tool: "Bash", arg: "npm install", context: null, shells: 0, subagents: 0 }} />);
+    render(<ActivityBar state="Running" activity={{ tool: "Bash", arg: "npm install", context: null, shells: 0, subagents: 0, monitors: 0, workflows: 0 }} />);
     expect(screen.getByRole("status").textContent).toBe("Bash npm install");
   });
 
   it("shows the tool alone when arg is null", () => {
-    render(<ActivityBar state="Running" activity={{ tool: "Read", arg: null, context: null, shells: 0, subagents: 0 }} />);
+    render(<ActivityBar state="Running" activity={{ tool: "Read", arg: null, context: null, shells: 0, subagents: 0, monitors: 0, workflows: 0 }} />);
     expect(screen.getByRole("status").textContent).toBe("Read");
   });
 
   it("reads the counts alone when no tool is running", () => {
-    render(<ActivityBar state="Running" activity={{ tool: null, arg: null, context: 12, shells: 0, subagents: 1 }} />);
+    render(<ActivityBar state="Running" activity={{ tool: null, arg: null, context: 12, shells: 0, subagents: 1, monitors: 0, workflows: 0 }} />);
     expect(screen.getByRole("status").textContent).toBe("12% context · 1 subagent");
   });
 
@@ -184,9 +184,29 @@ describe("Activity Bar (SRS-FR-152)", () => {
     expect(bar.querySelector(".dot.dot-busy")).not.toBeNull();
   });
 
-  it("renders nothing unless Running", () => {
-    for (const state of ["Idle", "Needs Approval", "Error", "Ended"] as const) {
-      const { container, unmount } = render(<ActivityBar state={state} activity={ALL} />);
+  it("adds the monitor and workflow counts after the subagents (SRS-FR-152)", () => {
+    render(<ActivityBar state="Running" activity={{ ...ALL, monitors: 1, workflows: 1 }} />);
+    expect(screen.getByRole("status").textContent).toBe("Bash npm test · 42% context · 1 shell · 2 subagent · 1 monitor · 1 workflow");
+  });
+
+  it("stays while Idle with background work, without the tool or the busy dot (SRS-FR-189)", () => {
+    render(<ActivityBar state="Idle" activity={ALL} />);
+    const bar = screen.getByRole("status");
+    expect(bar.textContent).toBe("42% context · 1 shell · 2 subagent");
+    expect(bar.querySelector(".dot.dot-busy")).toBeNull();
+    expect(bar.querySelector(".dot.dot-ready")).not.toBeNull();
+  });
+
+  it.each(["shells", "subagents", "monitors", "workflows"] as const)("stays while Idle with only %s running (SRS-FR-189)", (count) => {
+    const none = { tool: null, arg: null, context: 42, shells: 0, subagents: 0, monitors: 0, workflows: 0 };
+    render(<ActivityBar state="Idle" activity={{ ...none, [count]: 1 }} />);
+    expect(screen.getByRole("status")).toBeInTheDocument();
+  });
+
+  it("renders nothing while Idle with no background work, or in any other state (SRS-FR-189)", () => {
+    const idle = { tool: null, arg: null, context: 42, shells: 0, subagents: 0, monitors: 0, workflows: 0 };
+    for (const [state, activity] of [["Idle", idle], ["Idle", null], ["Needs Approval", ALL], ["Error", ALL], ["Ended", ALL]] as const) {
+      const { container, unmount } = render(<ActivityBar state={state} activity={activity} />);
       expect(container).toBeEmptyDOMElement();
       unmount();
     }

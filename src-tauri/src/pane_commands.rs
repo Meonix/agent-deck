@@ -1198,7 +1198,7 @@ mod tests {
             "tool_input": {"command": "npm test"}, "tool_use_id": "toolu_1"});
         post_url(&hooks, &pre.to_string());
         post_url(&status, r#"{"context_window":{"used_percentage":41.6}}"#);
-        let activity = |context: serde_json::Value| json!({"activity": {"tool": "Bash", "arg": "npm test", "context": context, "shells": 0, "subagents": 0}});
+        let activity = |context: serde_json::Value| json!({"activity": {"tool": "Bash", "arg": "npm test", "context": context, "shells": 0, "subagents": 0, "monitors": 0, "workflows": 0}});
         assert_eq!(
             activity_messages(&out, 2),
             [activity(serde_json::Value::Null), activity(json!(42))]

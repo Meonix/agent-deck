@@ -94,18 +94,19 @@ describe("applyChat (5.2)", () => {
 });
 
 describe("activityParts (5.2)", () => {
-  const base = { tool: null, arg: null, context: null, shells: 0, subagents: 0 };
+  const base = { tool: null, arg: null, context: null, shells: 0, subagents: 0, monitors: 0, workflows: 0 };
 
   it("lists the count parts in order", () => {
-    expect(activityParts({ tool: "Bash", arg: "npm test", context: 42, shells: 1, subagents: 2 })).toEqual([
+    expect(activityParts({ tool: "Bash", arg: "npm test", context: 42, shells: 1, subagents: 2, monitors: 0, workflows: 0 })).toEqual([
       "42% context",
       "1 shell",
       "2 subagent",
     ]);
+    expect(activityParts({ ...base, monitors: 1, workflows: 2 })).toEqual(["1 monitor", "2 workflow"]);
   });
 
   it("leaves out unknown parts and zero counts", () => {
-    expect(activityParts({ ...base, context: 7, subagents: 3 })).toEqual(["7% context", "3 subagent"]);
+    expect(activityParts({ ...base, context: 7, subagents: 3, monitors: 0, workflows: 0 })).toEqual(["7% context", "3 subagent"]);
     expect(activityParts({ ...base, tool: "Read" })).toEqual([]);
   });
 });

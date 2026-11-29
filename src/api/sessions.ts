@@ -144,7 +144,7 @@ function asActivity(value: unknown): Activity | null {
   const text = (v: unknown) => v === null || typeof v === "string";
   const valid =
     text(a.tool) && text(a.arg) && (a.context === null || typeof a.context === "number") &&
-    typeof a.shells === "number" && typeof a.subagents === "number";
+    [a.shells, a.subagents, a.monitors, a.workflows].every((n) => typeof n === "number");
   return valid ? (a as Activity) : null;
 }
 

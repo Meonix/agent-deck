@@ -1,16 +1,20 @@
 import type { SessionState } from "../api/sessions";
 import { type Activity, activityParts } from "./chatState";
 
-const NONE: Activity = { tool: null, arg: null, context: null, shells: 0, subagents: 0 };
+const NONE: Activity = { tool: null, arg: null, context: null, shells: 0, subagents: 0, monitors: 0, workflows: 0 };
 
-/** What a running session is doing, under the Chat log (SRS-FR-152). */
+const hasBackgroundWork = (a: Activity) => a.shells + a.subagents + a.monitors + a.workflows > 0;
+
+/** What a running session is doing, or the background work an Idle one still has, under the Chat log (SRS-FR-152, SRS-FR-189). */
 export function ActivityBar({ state, activity }: { state: SessionState; activity: Activity | null }) {
-  if (state !== "Running") return null;
-  const a = activity ?? NONE;
+  const running = state === "Running";
+  if (!running && !(state === "Idle" && activity && hasBackgroundWork(activity))) return null;
+  // No tool runs between turns, whatever the last snapshot said.
+  const a = running ? (activity ?? NONE) : { ...activity!, tool: null, arg: null };
   const counts = activityParts(a);
   return (
     <div role="status" className="sub flex h-7 shrink-0 items-center gap-3 px-3 text-[11px]">
-      <span className="dot dot-busy" />
+      <span className={running ? "dot dot-busy" : "dot dot-ready"} />
       {a.tool && (
         <span className="min-w-0 truncate">
           {a.tool}
