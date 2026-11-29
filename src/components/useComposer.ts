@@ -1,7 +1,7 @@
 import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import type { SessionState, SessionsClient } from "../api/sessions";
 import { type HistoryPosition, historyStep, normalisePrompt, sendPrompt } from "./composerLogic";
-import { inputReadiness, type Readiness } from "./inputReady";
+import { canSend, inputReadiness, type Readiness } from "./inputReady";
 import { stopTurn } from "./turnStop";
 import type { TerminalAdapter } from "./TerminalPane";
 import { useAttachments } from "./useAttachments";
@@ -76,7 +76,7 @@ export function useComposer({ paneId, adapter, state, client, sentPrompts, onSen
     if (sending.current) return;
     const now = readinessOf(adapter, state);
     showReadiness(now);
-    if (!now.ready || !adapter) return;
+    if (!canSend(now, draft) || !adapter) return;
     const delivery = sendPrompt(draft, adapter.bracketedPaste());
     if (!delivery.ok) {
       if (delivery.reason === "unrecognized") showReadiness({ ready: false, reason: "unrecognized" });
@@ -164,5 +164,6 @@ function readinessOf(adapter: TerminalAdapter | null, state: SessionState): Read
 }
 
 function sameReadiness(a: Readiness, b: Readiness) {
-  return a.ready ? b.ready : !b.ready && a.reason === b.reason;
+  if (a.ready || b.ready) return a.ready === b.ready;
+  return a.reason === b.reason && (a.reason !== "running" || b.reason !== "running" || a.sideCommands === b.sideCommands);
 }

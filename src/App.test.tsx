@@ -3666,6 +3666,41 @@ describe("Composer (CR-016)", () => {
     expect(stopOf()).not.toBeNull();
   });
 
+  it("sends /btw while a turn runs and keeps a normal prompt (SC-1, SC-3, SRS-FR-188)", async () => {
+    const { user, sessions, stream, adapters } = await ready();
+    act(() => adapters[0].showScreen(claude.running));
+    act(() => stream.status({ state: "Running" }));
+    await vi.waitFor(() => expect(stopOf()).not.toBeNull());
+    await user.type(composer(), "chạy lại test{Enter}");
+    expect(sessions.write).not.toHaveBeenCalled();
+    await user.clear(composer());
+    await user.type(composer(), "/btw 2+2 bằng mấy{Enter}");
+    expect(sessions.write).toHaveBeenCalledTimes(1);
+    expect(sessions.write).toHaveBeenCalledWith("p1", "\x1b[200~/btw 2+2 bằng mấy\x1b[201~\r");
+    await vi.waitFor(() => expect(composer()).toHaveValue(""));
+  });
+
+  it("sends /usage chosen from the menu while a turn runs (SC-2, SRS-FR-188)", async () => {
+    const { user, sessions, stream, adapters } = await ready();
+    act(() => adapters[0].showScreen(claude.running));
+    act(() => stream.status({ state: "Running" }));
+    await vi.waitFor(() => expect(stopOf()).not.toBeNull());
+    await user.type(composer(), "/usage{Enter}");
+    await vi.waitFor(() => expect(composer()).toHaveValue("/usage "));
+    await user.type(composer(), "{Enter}");
+    expect(sessions.write).toHaveBeenCalledWith("p1", "\x1b[200~/usage \x1b[201~\r");
+  });
+
+  it("keeps /usage while a turn runs under a permission dialog (SC-4, SRS-FR-188)", async () => {
+    const { user, sessions, stream, adapters } = await ready();
+    act(() => stream.status({ state: "Running" }));
+    act(() => adapters[0].showScreen(claude.permission));
+    await reads(labels.composerLockApproval);
+    await user.type(composer(), "/usage{Enter}{Enter}");
+    expect(sessions.write).not.toHaveBeenCalled();
+    expect(composer()).toHaveValue("/usage ");
+  });
+
   it("sends a single line without paste markers when bracketed paste is off", async () => {
     const { user, sessions, adapters } = await ready();
     vi.mocked(adapters[0].bracketedPaste).mockReturnValue(false);
@@ -3785,6 +3820,38 @@ describe("Composer (CR-016)", () => {
     act(() => adapters[0].showScreen(claude.afterEsc));
     await vi.waitFor(() => expect(composer()).toHaveValue("chạy lại\ntoàn bộ test"));
     expect(sessions.write).toHaveBeenCalledTimes(1);
+  });
+
+  it("brings the running prompt back, not a /btw sent during the turn (SRS-FR-188)", async () => {
+    const { user, sessions, stream, adapters } = await ready();
+    await user.type(composer(), "chạy lại test{Enter}");
+    await vi.waitFor(() => expect(composer()).toHaveValue(""));
+    act(() => stream.status({ state: "Running" }));
+    act(() => adapters[0].showScreen(claude.running));
+    await user.type(composer(), "/btw 2+2{Enter}");
+    await vi.waitFor(() => expect(sessions.write).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(composer()).toHaveValue(""));
+    await user.click(stopOf()!);
+    act(() => adapters[0].showScreen(claude.afterEsc));
+    await vi.waitFor(() => expect(composer()).toHaveValue("chạy lại test"));
+  });
+
+  it("brings Chat's last real prompt back, not a /usage the transcript shows after it (SRS-FR-188)", async () => {
+    const { user, stream, adapters } = await ready();
+    act(() =>
+      stream.chat({
+        reset: true,
+        items: [
+          { kind: "prompt", key: "u0", text: "chạy lại test" },
+          { kind: "prompt", key: "u1", text: "/usage" },
+        ],
+      }),
+    );
+    act(() => stream.status({ state: "Running" }));
+    act(() => adapters[0].showScreen(claude.running));
+    await user.click(stopOf()!);
+    act(() => adapters[0].showScreen(claude.afterEsc));
+    await vi.waitFor(() => expect(composer()).toHaveValue("chạy lại test"));
   });
 
   it("brings Chat's prompt back, not the folded paste Claude Code shows for it", async () => {

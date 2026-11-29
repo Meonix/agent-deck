@@ -147,7 +147,7 @@ describe("Composer (SRS-FR-154, SRS-FR-155, SRS-FR-157)", () => {
   });
 
   it("shows Dừng instead of Gửi while running, with the normal placeholder", async () => {
-    const { user, on } = renderComposer({ value: "tiếp", readiness: { ready: false, reason: "running" }, running: true });
+    const { user, on } = renderComposer({ value: "tiếp", readiness: { ready: false, reason: "running", sideCommands: true }, running: true });
     expect(screen.queryByRole("button", { name: labels.send })).toBeNull();
     const stop = screen.getByRole("button", { name: labels.stop });
     expect(stop).toHaveClass("stop");
@@ -158,6 +158,18 @@ describe("Composer (SRS-FR-154, SRS-FR-155, SRS-FR-157)", () => {
     expect(on.send).not.toHaveBeenCalled();
     await user.click(stop);
     expect(on.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends /btw on Enter while running on an empty box (SRS-FR-188)", async () => {
+    const { user, on } = renderComposer({ value: "/btw 2+2", readiness: { ready: false, reason: "running", sideCommands: true }, running: true });
+    await user.type(box(), "{Enter}");
+    expect(on.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps /btw while running when Claude Code's box is not empty (SRS-FR-188)", async () => {
+    const { user, on } = renderComposer({ value: "/btw 2+2", readiness: { ready: false, reason: "running", sideCommands: false }, running: true });
+    await user.type(box(), "{Enter}");
+    expect(on.send).not.toHaveBeenCalled();
   });
 
   it("sends on Enter and on Gửi", async () => {

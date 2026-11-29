@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as screens from "./fixtures/claude-screens";
-import { barText, inputReadiness } from "./inputReady";
+import { barText, canSend, inputReadiness } from "./inputReady";
 
 // The fixtures were captured at 120 columns.
 const COLS = 120;
@@ -28,8 +28,14 @@ describe("inputReadiness (RULE-12)", () => {
     expect(inputReadiness(bare, "Idle", COLS)).toEqual(locked("approval"));
   });
 
-  it("is running while a turn runs", () => {
-    expect(inputReadiness(screens.running, "Running", COLS)).toEqual(locked("running"));
+  // SRS-FR-188: while a turn runs, /btw and /usage may go when Claude Code's box is empty.
+  it("is running while a turn runs, allowing side commands on an empty box", () => {
+    expect(inputReadiness(screens.running, "Running", COLS)).toEqual({ ready: false, reason: "running", sideCommands: true });
+  });
+
+  it("allows no side commands while a turn runs and the box holds text or is not recognised", () => {
+    expect(inputReadiness(screens.typed, "Running", COLS)).toEqual({ ready: false, reason: "running", sideCommands: false });
+    expect(inputReadiness(screens.noBox, "Running", COLS)).toEqual({ ready: false, reason: "running", sideCommands: false });
   });
 
   it("is ready on the placeholder or on a bare ❯", () => {
@@ -94,5 +100,28 @@ describe("barText", () => {
     expect(barText(screens.permission, COLS)).toBeNull();
     expect(barText(screens.trust, COLS)).toBeNull();
     expect(barText(screens.noBox, COLS)).toBeNull();
+  });
+});
+
+describe("canSend (SRS-FR-154, SRS-FR-155, SRS-FR-188)", () => {
+  const running = (sideCommands: boolean) => ({ ready: false, reason: "running", sideCommands }) as const;
+
+  it("sends any text when ready", () => {
+    expect(canSend({ ready: true }, "chạy lại test")).toBe(true);
+  });
+
+  it.each(["/btw 2+2 bằng mấy", "/usage", " /usage ", "/btw  hỏi\nthêm"])("sends %j while a turn runs on an empty box", (text) => {
+    expect(canSend(running(true), text)).toBe(true);
+  });
+
+  // A control character is dropped on sending, so it does not count as the question.
+  it.each(["/btw", "/btw   ", "/btw \x01", "/btwx 2", "/usagex", "/usage now", "/compact", "chạy lại test"])("keeps %j while a turn runs", (text) => {
+    expect(canSend(running(true), text)).toBe(false);
+  });
+
+  it("keeps a side command when the box is not empty, or on any other lock", () => {
+    expect(canSend(running(false), "/usage")).toBe(false);
+    expect(canSend({ ready: false, reason: "approval" }, "/usage")).toBe(false);
+    expect(canSend({ ready: false, reason: "ended" }, "/usage")).toBe(false);
   });
 });

@@ -1,10 +1,25 @@
 import type { SessionState } from "../api/sessions";
 import { hasDialogWords } from "./claudeScreenText";
+import { normalisePrompt } from "./composerLogic";
 import type { ScreenLine } from "./TerminalPane";
 
 export type Readiness =
   | { ready: true }
-  | { ready: false; reason: "approval" | "unrecognized" | "running" | "ended" };
+  | { ready: false; reason: "approval" | "unrecognized" | "ended" }
+  /** sideCommands: Claude Code's box is empty, so /btw and /usage may still go (SRS-FR-188). */
+  | { ready: false; reason: "running"; sideCommands: boolean };
+
+// The commands Claude Code takes while a turn runs; /btw needs a question after it.
+const SIDE_COMMAND = /^\/btw\s+\S[\s\S]*$|^\/usage$/;
+
+/** `text` as it would be sent is /btw with a question or /usage, which Claude Code takes while a turn runs. */
+export const isSideCommand = (text: string) => SIDE_COMMAND.test(normalisePrompt(text).trim());
+
+/** Whether the Composer may send `text` now (SRS-FR-154, SRS-FR-155, SRS-FR-188). */
+export function canSend(readiness: Readiness, text: string): boolean {
+  if (readiness.ready) return true;
+  return readiness.reason === "running" && readiness.sideCommands && isSideCommand(text);
+}
 
 const PROMPT_ROW = /^❯(?:[  ]|$)/;
 const CHOICE_ROW = /^\s*❯ \d+\. /;
@@ -62,14 +77,17 @@ export function inputReadiness(screen: ScreenLine[], state: SessionState, cols: 
   const opened = prompt > 0 && isRule(screen[prompt - 1]);
 
   if ((opened ? screen.slice(prompt) : screen).some(isDialogRow)) return { ready: false, reason: "approval" };
-  if (state === "Running") return { ready: false, reason: "running" };
-  if (!opened) return { ready: false, reason: "unrecognized" };
+  const empty = opened && emptyBox(screen, prompt, isRule);
+  if (state === "Running") return { ready: false, reason: "running", sideCommands: empty };
+  return empty ? { ready: true } : { ready: false, reason: "unrecognized" };
+}
 
+/** The box opened at `prompt` closes under a rule and shows nothing but the dim placeholder. */
+function emptyBox(screen: ScreenLine[], prompt: number, isRule: (line: ScreenLine | undefined) => boolean) {
   let close = prompt + 1;
   while (close < screen.length && isContinuation(screen[close])) close++;
-  if (!isRule(screen[close])) return { ready: false, reason: "unrecognized" };
-
+  if (!isRule(screen[close])) return false;
   const row = screen[prompt];
   const input = [{ text: row.text.slice(1), dim: row.dim.slice(1) }, ...screen.slice(prompt + 1, close)];
-  return input.every(isEntirelyDim) ? { ready: true } : { ready: false, reason: "unrecognized" };
+  return input.every(isEntirelyDim);
 }

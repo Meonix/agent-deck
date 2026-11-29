@@ -3,7 +3,7 @@ import { type RefObject, useId, useLayoutEffect, useRef, useState } from "react"
 import { labels } from "../labels";
 import { AttachmentChips, type Chip } from "./AttachmentChips";
 import { ICON } from "./icon";
-import type { Readiness } from "./inputReady";
+import { canSend as allowed, type Readiness } from "./inputReady";
 import { SuggestionMenu } from "./SuggestionMenu";
 import { type SuggestSource, useSuggestionMenu } from "./useSuggestionMenu";
 
@@ -70,7 +70,7 @@ export function Composer({ paneId, value, onChange, readiness, running, onSend, 
   });
   // Running is not a lock: the Composer shows Stop instead of a reason.
   const lock = readiness.ready || readiness.reason === "running" ? null : LOCK[readiness.reason];
-  const canSend = readiness.ready;
+  const canSend = allowed(readiness, value);
 
   useLayoutEffect(() => {
     const el = area.current;

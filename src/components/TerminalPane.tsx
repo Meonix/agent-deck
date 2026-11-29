@@ -1,4 +1,5 @@
 import { Archive, Maximize2, Minimize2, X } from "lucide-react";
+import { isSideCommand } from "./inputReady";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { OpenedPane, PaneStatus, PaneStream, SessionsClient, ShellActivity, ShellStream } from "../api/sessions";
 import { labels } from "../labels";
@@ -249,12 +250,14 @@ export function TerminalPane({
   // An ended pane locks as ended even after an Error exit; an untracked one counts as Idle (SRS-FR-036).
   const state = ended ? "Ended" : knownState(status);
   runningRef.current = state === "Running";
+  // A /btw or /usage sent while the turn ran is not the prompt Esc stops (SRS-FR-188).
   const lastPrompt = useMemo(() => {
     for (let i = chat.items.length - 1; i >= 0; i--) {
       const item = chat.items[i];
-      if (item.kind === "prompt") return item.text;
+      if (item.kind === "prompt" && !isSideCommand(item.text)) return item.text;
     }
-    return sentPrompts[sentPrompts.length - 1] ?? null;
+    for (let i = sentPrompts.length - 1; i >= 0; i--) if (!isSideCommand(sentPrompts[i])) return sentPrompts[i];
+    return null;
   }, [chat.items, sentPrompts]);
   const composerState = useComposer({ paneId, adapter, state, client, sentPrompts, onSent: (prompt) => onSent(paneId, prompt), inputRef: composer, lastPrompt });
   const dialog = useDialog({ paneId, adapter, status, ended, chat, client });
