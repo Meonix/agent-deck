@@ -1093,3 +1093,74 @@ Phiên bản: SRS v1.19 → v1.20. BRD v7.1 giữ nguyên.
 - SRS mục 14: v1.20 · 2026-11-29 · PO · CR-023: trần Text Size 200% → 150% (SRS-FR-068).
 - Backlog: dòng Nguồn thêm "CR-023 sửa SRS-FR-068 (SRS v1.20)"; mục 15 cột Lý do thêm "CR-023".
 Việc tiếp theo: /dev-update add-text-zoom
+
+## CR-024 — Cài đặt: chế độ quyền mặc định Auto, bật/tắt Code Mode, nút Update ngay cho Claude Code
+Ngày: 2026-11-29
+Yêu cầu: "Trang Cài đặt gồm: dọn file đính kèm, bật/tắt Code Mode, chọn chế độ quyền (thủ công / acceptEdits / auto, mặc định Auto), nút Update ngay cho Claude Code (không tự động update); không sửa ~/.claude/settings.json." — PO chốt ở /brainstorm v2 (2026-11-29). Lý do: PO đang phải sửa tay `~/.claude/settings.json` để đổi chế độ quyền và Code Mode, và tự chạy lệnh update Claude Code. Thành công: phiên mới mở ra chạy đúng chế độ đã chọn. Không làm: sửa `~/.claude/settings.json`. Tự động update bị bỏ vì lên bản mới có thể làm hỏng mẫu đọc màn hình đo trên 2.1.332 (A-14).
+Status: Approved (2026-11-30)
+Ảnh hưởng:
+- BR-16: thêm bật/tắt Code Mode và cập nhật Claude Code bằng nút. Mở rộng BR-16 thay vì thêm BR mới để BO-05 ("6/6 việc của BR-11 đến BR-16") giữ nguyên số. BO-05 không đổi.
+- BRD mục 5 Ngoài phạm vi "Ghim hay tắt cập nhật phiên bản Claude Code": giữ nguyên; app chỉ cập nhật khi người dùng bấm, không ghim, không tắt bộ tự cập nhật của Claude Code.
+- SRS-FR-177 (Default permission mode): mặc định default → auto; thêm nhãn Thủ công cho default.
+- SRS mục 3 App settings: dòng Default permission mode đổi mặc định; thêm dòng Code Mode, Code Mode Sessions.
+- SRS mục 2.25 Cài đặt: luồng chính thêm bước Code Mode và Update ngay; thêm SRS-FR-181 đến SRS-FR-187.
+- SRS-FR-179 (Clear Prompt Files): thêm Giải thích cho file lưu trước khi app ghi được ô nào dùng; câu EARS giữ nguyên. SRS-FR-178, SRS-FR-180, SRS-FR-145 giữ nguyên.
+- SRS mục 1 Giả định: thêm A-16 (Code Mode là tính năng thử nghiệm của Claude Code).
+- SRS mục 2 Thuật ngữ, mục 6 Giao diện ngoài, mục 7 Màn hình và Bảng nhãn, mục 12 Bảng truy vết, mục 14 Duyệt.
+- SRS-NFR-006 (không đổi cấu hình chung của Claude Code): giữ nguyên, là ràng buộc cho SRS-FR-177 và SRS-FR-181 — chế độ quyền và Code Mode chỉ truyền khi chạy phiên.
+- Backlog mục 45 add-settings-page `todo`, chưa có change, spec hay code → chỉ sửa tài liệu ở bước áp. `openspec/changes/archive/2026-11-27-add-prompt-files/proposal.md:15` chỉ nhắc SRS-FR-179, không phải requirement → không đổi.
+Diff đề xuất:
+Phiên bản: BRD v7.1 → v7.2; SRS v1.20 → v1.21.
+- BR-16 trước: "Người dùng chọn chế độ quyền mặc định cho phiên, xem phiên bản Claude Code đang dùng và xoá file đính kèm prompt do app giữ"
+  BR-16 sau: "Người dùng chọn chế độ quyền mặc định và bật/tắt Code Mode cho phiên, xem phiên bản Claude Code đang dùng và cập nhật Claude Code bằng nút, xoá file đính kèm prompt do app giữ"
+- BRD mục 14: v7.2 · 2026-11-30 · PO · CR-024: BR-16 thêm bật/tắt Code Mode và cập nhật Claude Code bằng nút.
+- SRS-FR-177 câu EARS giữ nguyên. Giải thích trước: "mặc định là default (mục 3); …" → sau: "mặc định là auto (mục 3); default hiện là Thủ công, acceptEdits là Tự sửa file, auto là Auto; chế độ chỉ truyền khi chạy phiên, không sửa cấu hình chung (SRS-NFR-006); auto không dùng được với tài khoản hay model thì Claude Code tự chạy phiên ở default."
+  - Thêm Ví dụ: mở app lần đầu, chưa chọn gì, bấm Phiên mới → phiên chạy ở chế độ auto dù `~/.claude/settings.json` ghi gì.
+- SRS mục 3 App settings, Default permission mode: "mặc định default" → "mặc định auto".
+- SRS mục 3 App settings, thêm: Code Mode · Code Mode của phiên mới hoặc mở lại · Có · Bật · Tắt, mặc định Bật; giữ lại giữa các lần mở app (SRS-FR-181).
+- SRS mục 3 App settings, thêm: Code Mode Sessions · Mã các phiên app đã chạy với Code Mode bật · Không · Dùng cho SRS-FR-182; không ghi vào dữ liệu phiên của Claude Code (SRS-NFR-005).
+- SRS-FR-181 — Code Mode setting (mới): "When the user turns Code Mode on or off, the system shall start every later new or resumed session with Code Mode in that state and keep the choice across launches."
+  - Giải thích: mặc định Bật (mục 3); chỉ truyền khi chạy phiên, không sửa cấu hình chung (SRS-NFR-006); Tắt thắng cả khi cấu hình chung của Claude Code bật Code Mode.
+  - Ví dụ: tắt Code Mode, thoát app, mở lại, bấm Phiên mới → phiên chạy không có Code Mode, `~/.claude/settings.json` giữ nguyên.
+  - Ví dụ âm: ô đã mở trước khi đổi → giữ trạng thái Code Mode cũ.
+  - Kiểm chứng: Test · Ưu tiên: Should · Nguồn: BR-16
+- SRS-FR-182 — Resume a Code Mode session with Code Mode off (mới): "If the user resumes a session that the system last ran with Code Mode on while Code Mode is off, then the system shall show "Bật Code Mode để mở lại" in the pane instead of starting the session."
+  - Giải thích: Claude Code từ chối mở lại phiên Code Mode khi Code Mode tắt; app báo trước thay vì để phiên lỗi. Chỉ biết các phiên app đã chạy (Code Mode Sessions); phiên chạy ngoài app → để Claude Code tự báo (SRS-FR-017).
+  - Ví dụ: phiên "Sửa Composer" chạy với Code Mode bật; tắt Code Mode; mở lại phiên đó → ô hiện "Bật Code Mode để mở lại", phiên không chạy.
+  - Ví dụ âm: phiên chạy với Code Mode tắt → mở lại bình thường.
+  - Kiểm chứng: Test · Ưu tiên: Should · Nguồn: BR-16
+- SRS-FR-183 — Latest Claude Code version (mới): "The system shall show the latest released version of Claude Code next to the version in use on the Settings Page."
+  - Giải thích: kênh latest của bản phát hành Claude Code; không lấy được → hiện "Không lấy được bản mới nhất".
+  - Ví dụ: đang dùng 2.1.332, bản mới nhất 2.1.340 → "Đang dùng 2.1.332 · Mới nhất 2.1.340".
+  - Kiểm chứng: Test · Ưu tiên: Should · Nguồn: BR-16
+- SRS-FR-184 — Update Claude Code (mới): "When the user chooses Update ngay, the system shall update Claude Code to the latest released version and show the version in use afterwards."
+  - Giải thích: ô đang mở chạy tiếp bản cũ; phiên mở sau đó dùng bản mới.
+  - Ví dụ: đang dùng 2.1.332, mới nhất 2.1.340, bấm Update ngay → xong hiện "Đang dùng 2.1.340".
+  - Ví dụ âm: đã là bản mới nhất → hiện "Đã là bản mới nhất", không đổi gì.
+  - Kiểm chứng: Test · Ưu tiên: Should · Nguồn: BR-16
+- SRS-FR-185 — Update failure (mới): "If updating Claude Code fails, then the system shall show the reason on the Settings Page and leave the version in use unchanged."
+  - Giải thích: không tự thử lại; người dùng bấm Update ngay lần nữa nếu muốn.
+  - Ví dụ: mất mạng, bấm Update ngay → hiện lý do lỗi, "Đang dùng 2.1.332" giữ nguyên.
+  - Kiểm chứng: Test · Ưu tiên: Should · Nguồn: BR-16
+- SRS-FR-186 — No automatic update by the app (mới): "The system shall not update Claude Code unless the user chooses Update ngay."
+  - Giải thích: bộ tự cập nhật riêng của Claude Code không do app quản; tắt nó cần sửa cấu hình chung, trái SRS-NFR-006.
+  - Ví dụ âm: mở app khi có bản mới → app không cập nhật, chỉ hiện "Mới nhất <bản>".
+  - Kiểm chứng: Inspection · Ưu tiên: Must · Nguồn: BR-16
+- SRS-FR-187 — Version differs from the checked version (mới): "While the Claude Code version in use differs from the version the screen patterns were checked on, the system shall show "Khác bản đã kiểm <version>" on the Settings Page."
+  - Giải thích: theo A-14; hiện tại bản đã kiểm là 2.1.332; chỉ để báo, không chặn mở phiên hay Update ngay.
+  - Ví dụ: đang dùng 2.1.340 → hiện "Khác bản đã kiểm 2.1.332".
+  - Ví dụ âm: đang dùng 2.1.332 → không hiện.
+  - Kiểm chứng: Test · Ưu tiên: Should · Nguồn: BR-16
+- SRS-FR-179, thêm Giải thích: "app ghi ô nào dùng mỗi Prompt File lúc dán hoặc kéo vào; file lưu trước khi có ghi nhận này coi như không ô nào dùng."
+- SRS mục 2.25 luồng chính sau: "1. Người dùng bấm nút Cài đặt ở chân Sidebar → Settings Page (SRS-FR-145). 2. Chọn chế độ quyền mặc định → SRS-FR-177. 3. Bật/tắt Code Mode → SRS-FR-181, SRS-FR-182. 4. Xem phiên bản Claude Code đang dùng và mới nhất → SRS-FR-178, SRS-FR-183, SRS-FR-187. 5. Bấm Update ngay → SRS-FR-184, SRS-FR-185, SRS-FR-186. 6. Bấm Dọn file đính kèm → SRS-FR-179, SRS-FR-180."
+- SRS mục 1 Giả định, thêm: A-16 · Code Mode là tính năng thử nghiệm của Claude Code, bật bằng biến môi trường `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE`, có thể đổi hay bị gỡ ở bản sau · PO.
+- SRS mục 2 Thuật ngữ, thêm: Code Mode · Chế độ thử nghiệm của Claude Code: Claude chạy nhiều công cụ trong một bước JavaScript (A-16).
+- SRS mục 6, thêm: Claude Code (bản cài trên máy) · Phiên bản đang dùng; cập nhật · Khi mở Settings Page (SRS-FR-178), khi bấm Update ngay (SRS-FR-184) · Cập nhật lỗi → SRS-FR-185.
+- SRS mục 6, thêm: Bản phát hành Claude Code · Phiên bản mới nhất · Khi mở Settings Page (SRS-FR-183) · Không lấy được → "Không lấy được bản mới nhất".
+- SRS mục 7, Settings Page sau: "Chế độ quyền mặc định, Code Mode, phiên bản Claude Code đang dùng và mới nhất, Update ngay, Dọn file đính kèm" · SRS-FR-145, SRS-FR-177 đến SRS-FR-181, SRS-FR-183 đến SRS-FR-187.
+- SRS mục 7, Pane Grid: thêm SRS-FR-182.
+- SRS mục 7 Bảng nhãn, thêm: "Manual" → "Thủ công"; "Accept edits" → "Tự sửa file"; "Turn on Code Mode to reopen" → "Bật Code Mode để mở lại"; "Update now" → "Update ngay"; "Already the latest version" → "Đã là bản mới nhất"; "Could not check the latest version" → "Không lấy được bản mới nhất"; "In use <v> · Latest <v>" → "Đang dùng <v> · Mới nhất <v>"; "Differs from checked version <v>" → "Khác bản đã kiểm <v>".
+- SRS mục 12, thêm dòng: SRS-FR-181 đến SRS-FR-187 · BR-16 · · (Test, Test, Test, Test, Test, Inspection, Test) · Baselined.
+- SRS mục 14: v1.21 · 2026-11-30 · PO · CR-024: chế độ quyền mặc định auto (SRS-FR-177); thêm Code Mode, cảnh báo mở lại phiên Code Mode, bản mới nhất, Update ngay, lỗi cập nhật, không tự cập nhật, chip lệch bản đã kiểm (SRS-FR-181 đến SRS-FR-187), A-16; theo BRD v7.2.
+- Backlog: dòng Nguồn thêm "CR-024 sửa SRS-FR-177, thêm SRS-FR-181 đến SRS-FR-187 vào mục 45 (SRS v1.21)"; mục 45 cột SRS-ID thêm SRS-FR-181, SRS-FR-182, SRS-FR-183, SRS-FR-184, SRS-FR-185, SRS-FR-186, SRS-FR-187; cột Lý do thêm "CR-024".
+Việc tiếp theo: /dev-feature add-settings-page (mục 45).

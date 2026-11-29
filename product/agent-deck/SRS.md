@@ -2,7 +2,7 @@
 req-doc: srs
 slug: agent-deck
 scope: product
-status: Baselined v1.20 (2026-11-29)
+status: Baselined v1.21 (2026-11-30)
 source: product/agent-deck/BRD.md
 ---
 # SRS — agent-deck
@@ -46,6 +46,7 @@ Một người dùng duy nhất, cũng là PO. Người dùng quen terminal và 
 | A-13 | Ô mở ở Chat | PO |
 | A-14 | Mẫu nhận ra Input Ready lấy theo bản Claude Code đang cài lúc làm, kiểm lại mỗi khi lên phiên bản | PO |
 | A-15 | Dọn file đính kèm chỉ xoá file cũ hơn 1 giờ mà không ô nào đang dùng | PO |
+| A-16 | Code Mode là tính năng thử nghiệm của Claude Code, bật bằng biến môi trường `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE`, có thể đổi hay bị gỡ ở bản sau | PO |
 
 ### Thuật ngữ
 
@@ -111,6 +112,7 @@ Một người dùng duy nhất, cũng là PO. Người dùng quen terminal và 
 | Prompt File | Bản sao file đính kèm trong thư mục dữ liệu của app |
 | Files View | Màn xem folder con và file của một workspace |
 | Settings Page | Trang Cài đặt |
+| Code Mode | Chế độ thử nghiệm của Claude Code: Claude chạy nhiều công cụ trong một bước JavaScript (A-16) |
 | Bảng nhãn | Bảng ở mục 7, chữ tiếng Việt của từng nhãn gốc |
 
 ## 2. Yêu cầu chức năng
@@ -1491,11 +1493,12 @@ When the user chooses Chép đường dẫn on the Files View or on a file, the 
 
 ## 2.25 Cài đặt
 
-- Luồng chính: 1. Người dùng bấm nút Cài đặt ở chân Sidebar → Settings Page (SRS-FR-145). 2. Chọn chế độ quyền mặc định → SRS-FR-177. 3. Xem phiên bản Claude Code → SRS-FR-178. 4. Bấm Dọn file đính kèm → SRS-FR-179, SRS-FR-180.
+- Luồng chính: 1. Người dùng bấm nút Cài đặt ở chân Sidebar → Settings Page (SRS-FR-145). 2. Chọn chế độ quyền mặc định → SRS-FR-177. 3. Bật/tắt Code Mode → SRS-FR-181, SRS-FR-182. 4. Xem phiên bản Claude Code đang dùng và mới nhất → SRS-FR-178, SRS-FR-183, SRS-FR-187. 5. Bấm Update ngay → SRS-FR-184, SRS-FR-185, SRS-FR-186. 6. Bấm Dọn file đính kèm → SRS-FR-179, SRS-FR-180.
 
 ### SRS-FR-177 — Default permission mode
 When the user chooses default, auto or acceptEdits as the default permission mode, the system shall start every later new or resumed session with that mode and keep the choice across launches.
-- Giải thích: mặc định là default (mục 3); chế độ chỉ truyền khi chạy phiên, không sửa cấu hình chung (SRS-NFR-006).
+- Giải thích: mặc định là auto (mục 3); default hiện là Thủ công, acceptEdits là Tự sửa file, auto là Auto; chế độ chỉ truyền khi chạy phiên, không sửa cấu hình chung (SRS-NFR-006); auto không dùng được với tài khoản hay model thì Claude Code tự chạy phiên ở default.
+- Ví dụ: mở app lần đầu, chưa chọn gì, bấm Phiên mới → phiên chạy ở chế độ auto dù `~/.claude/settings.json` ghi gì.
 - Ví dụ: chọn acceptEdits, thoát app, mở lại, bấm Phiên mới trên `agent-deck` → phiên chạy ở chế độ acceptEdits.
 - Ví dụ âm: ô đã mở trước khi đổi → giữ chế độ cũ.
 - Kiểm chứng: Test
@@ -1511,7 +1514,7 @@ The system shall show the version of Claude Code in use on the Settings Page.
 
 ### SRS-FR-179 — Clear Prompt Files
 When the user chooses Dọn file đính kèm, the system shall delete every Prompt File older than 1 hour that no open pane uses and show the size freed.
-- Giải thích: theo A-15.
+- Giải thích: theo A-15; app ghi ô nào dùng mỗi Prompt File lúc dán hoặc kéo vào; file lưu trước khi có ghi nhận này coi như không ô nào dùng.
 - Ví dụ: có 30 Prompt File, 25 file cũ hơn 1 giờ và không ô nào dùng → xoá 25 file, hiện dung lượng đã giải phóng, ví dụ 84 MB.
 - Ví dụ âm: ảnh vừa dán vào Composer 10 phút trước → giữ lại.
 - Kiểm chứng: Test
@@ -1523,6 +1526,66 @@ The system shall not delete anything other than Prompt Files when clearing.
 - Ví dụ âm: Thùng rác, lịch sử phiên, `~/.claude` giữ nguyên.
 - Kiểm chứng: Inspection
 - Ưu tiên: Must
+- Nguồn: BR-16
+
+### SRS-FR-181 — Code Mode setting
+When the user turns Code Mode on or off, the system shall start every later new or resumed session with Code Mode in that state and keep the choice across launches.
+- Giải thích: mặc định Bật (mục 3); chỉ truyền khi chạy phiên, không sửa cấu hình chung (SRS-NFR-006); Tắt thắng cả khi cấu hình chung của Claude Code bật Code Mode.
+- Ví dụ: tắt Code Mode, thoát app, mở lại, bấm Phiên mới → phiên chạy không có Code Mode, `~/.claude/settings.json` giữ nguyên.
+- Ví dụ âm: ô đã mở trước khi đổi → giữ trạng thái Code Mode cũ.
+- Kiểm chứng: Test
+- Ưu tiên: Should
+- Nguồn: BR-16
+
+### SRS-FR-182 — Resume a Code Mode session with Code Mode off
+If the user resumes a session that the system last ran with Code Mode on while Code Mode is off, then the system shall show "Bật Code Mode để mở lại" in the pane instead of starting the session.
+- Giải thích: Claude Code từ chối mở lại phiên Code Mode khi Code Mode tắt; app báo trước thay vì để phiên lỗi. Chỉ biết các phiên app đã chạy (Code Mode Sessions); phiên chạy ngoài app → để Claude Code tự báo (SRS-FR-017).
+- Ví dụ: phiên "Sửa Composer" chạy với Code Mode bật; tắt Code Mode; mở lại phiên đó → ô hiện "Bật Code Mode để mở lại", phiên không chạy.
+- Ví dụ âm: phiên chạy với Code Mode tắt → mở lại bình thường.
+- Kiểm chứng: Test
+- Ưu tiên: Should
+- Nguồn: BR-16
+
+### SRS-FR-183 — Latest Claude Code version
+The system shall show the latest released version of Claude Code next to the version in use on the Settings Page.
+- Giải thích: kênh latest của bản phát hành Claude Code; không lấy được → hiện "Không lấy được bản mới nhất".
+- Ví dụ: đang dùng 2.1.332, bản mới nhất 2.1.340 → "Đang dùng 2.1.332 · Mới nhất 2.1.340".
+- Kiểm chứng: Test
+- Ưu tiên: Should
+- Nguồn: BR-16
+
+### SRS-FR-184 — Update Claude Code
+When the user chooses Update ngay, the system shall update Claude Code to the latest released version and show the version in use afterwards.
+- Giải thích: ô đang mở chạy tiếp bản cũ; phiên mở sau đó dùng bản mới.
+- Ví dụ: đang dùng 2.1.332, mới nhất 2.1.340, bấm Update ngay → xong hiện "Đang dùng 2.1.340".
+- Ví dụ âm: đã là bản mới nhất → hiện "Đã là bản mới nhất", không đổi gì.
+- Kiểm chứng: Test
+- Ưu tiên: Should
+- Nguồn: BR-16
+
+### SRS-FR-185 — Update failure
+If updating Claude Code fails, then the system shall show the reason on the Settings Page and leave the version in use unchanged.
+- Giải thích: không tự thử lại; người dùng bấm Update ngay lần nữa nếu muốn.
+- Ví dụ: mất mạng, bấm Update ngay → hiện lý do lỗi, "Đang dùng 2.1.332" giữ nguyên.
+- Kiểm chứng: Test
+- Ưu tiên: Should
+- Nguồn: BR-16
+
+### SRS-FR-186 — No automatic update by the app
+The system shall not update Claude Code unless the user chooses Update ngay.
+- Giải thích: bộ tự cập nhật riêng của Claude Code không do app quản; tắt nó cần sửa cấu hình chung, trái SRS-NFR-006.
+- Ví dụ âm: mở app khi có bản mới → app không cập nhật, chỉ hiện "Mới nhất <bản>".
+- Kiểm chứng: Inspection
+- Ưu tiên: Must
+- Nguồn: BR-16
+
+### SRS-FR-187 — Version differs from the checked version
+While the Claude Code version in use differs from the version the screen patterns were checked on, the system shall show "Khác bản đã kiểm <version>" on the Settings Page.
+- Giải thích: theo A-14; hiện tại bản đã kiểm là 2.1.332; chỉ để báo, không chặn mở phiên hay Update ngay.
+- Ví dụ: đang dùng 2.1.340 → hiện "Khác bản đã kiểm 2.1.332".
+- Ví dụ âm: đang dùng 2.1.332 → không hiện.
+- Kiểm chứng: Test
+- Ưu tiên: Should
 - Nguồn: BR-16
 
 ## 3. Dữ liệu
@@ -1565,7 +1628,9 @@ Không còn Progress Tracking.
 | Text Size | Cỡ chữ của cả cửa sổ | Có | 50%–150%, bước 10%, mặc định 100%; giữ lại giữa các lần mở app (SRS-FR-071) |
 | Open Panes | Phiên của từng ô và bố cục (vị trí, tỉ lệ) | Không | Giữ lại giữa các lần mở app (SRS-FR-084); không gồm phóng to, Pane Shell |
 | Stashed Sessions | Mã phiên, workspace, thời điểm stash của từng phiên để dành | Không | Giữ lại giữa các lần mở app (SRS-FR-111); không ghi vào dữ liệu phiên của Claude Code (SRS-NFR-005) |
-| Default permission mode | Chế độ quyền của phiên mới hoặc mở lại | Có | default · auto · acceptEdits, mặc định default; giữ lại giữa các lần mở app (SRS-FR-177) |
+| Default permission mode | Chế độ quyền của phiên mới hoặc mở lại | Có | default · auto · acceptEdits, mặc định auto; giữ lại giữa các lần mở app (SRS-FR-177) |
+| Code Mode | Code Mode của phiên mới hoặc mở lại | Có | Bật · Tắt, mặc định Bật; giữ lại giữa các lần mở app (SRS-FR-181) |
+| Code Mode Sessions | Mã các phiên app đã chạy với Code Mode bật | Không | Dùng cho SRS-FR-182; không ghi vào dữ liệu phiên của Claude Code (SRS-NFR-005) |
 
 ### Prompt File
 | Trường | Nghĩa | Bắt buộc | Ràng buộc nghiệp vụ |
@@ -1621,6 +1686,8 @@ Sự kiện: `Prompt sent` người dùng gửi yêu cầu · `Approval requeste
 | git của workspace | Danh sách file không bị bỏ qua | Khi gõ "@" (SRS-FR-160) | Không có git → duyệt folder, bỏ file ẩn |
 | git của workspace | Thay đổi của file so với lúc ô mở | Khi ô ở Plan (SRS-FR-171, SRS-FR-172) | Không có git → không có danh sách file |
 | Clipboard của hệ điều hành | Đường dẫn | Khi Chép đường dẫn (SRS-FR-144, SRS-FR-176) | |
+| Claude Code (bản cài trên máy) | Phiên bản đang dùng; cập nhật | Khi mở Settings Page (SRS-FR-178), khi bấm Update ngay (SRS-FR-184) | Cập nhật lỗi → SRS-FR-185 |
+| Bản phát hành Claude Code | Phiên bản mới nhất | Khi mở Settings Page (SRS-FR-183) | Không lấy được → "Không lấy được bản mới nhất" |
 
 ## 7. Màn hình
 
@@ -1628,9 +1695,9 @@ Sự kiện: `Prompt sent` người dùng gửi yêu cầu · `Approval requeste
 | --- | --- | --- |
 | Cửa sổ chính · Sidebar | Tiêu đề Agent Deck, Folder Tree (workspace, Session Row, Other Folders, nhóm Để dành), Folder Menu, Thêm folder, nút Cài đặt | SRS-FR-001 đến SRS-FR-006, SRS-FR-032, SRS-FR-033, SRS-FR-034, SRS-FR-035, SRS-FR-037, SRS-FR-040, SRS-FR-051, SRS-FR-052, SRS-FR-099, SRS-FR-106 đến SRS-FR-112, SRS-FR-141 đến SRS-FR-145, SRS-NFR-014 |
 | Session Chooser | Phiên mới, phiên cũ của workspace, nhãn Đang mở, xoá một hoặc nhiều phiên | SRS-FR-007 đến SRS-FR-013, SRS-FR-016, SRS-FR-018, SRS-FR-019, SRS-FR-020, SRS-FR-047 đến SRS-FR-050, SRS-FR-054, SRS-FR-073 đến SRS-FR-079, SRS-NFR-003 |
-| Cửa sổ chính · Pane Grid | Làm việc với các phiên, kéo thả ô, đóng ô qua Close Dialog (có thể chuyển phiên vào Thùng rác), ô tự đóng khi phiên thoát bình thường, mở lại các ô khi mở app, phóng to/thu về (nút hoặc nhấp đúp tiêu đề), badge của ô phóng to, View Switch, Chat, Composer, Approval Strip, Question Card, Activity Bar, Plan, Shell, Focus Outline của ô đang focus, nút Stash và Stash Dialog | SRS-FR-014, SRS-FR-015, SRS-FR-017, SRS-FR-021, SRS-FR-023, SRS-FR-024, SRS-FR-025, SRS-FR-026, SRS-FR-027, SRS-FR-028, SRS-FR-029, SRS-FR-030, SRS-FR-036, SRS-FR-041, SRS-FR-042, SRS-FR-043, SRS-FR-044, SRS-FR-045, SRS-FR-046, SRS-FR-055, SRS-FR-056, SRS-FR-057, SRS-FR-058, SRS-FR-060, SRS-FR-061, SRS-FR-062, SRS-FR-063, SRS-FR-064, SRS-FR-065, SRS-FR-066, SRS-FR-067, SRS-FR-072, SRS-FR-080, SRS-FR-081, SRS-FR-082, SRS-FR-083, SRS-FR-084, SRS-FR-085, SRS-FR-086, SRS-FR-087, SRS-FR-100, SRS-FR-101, SRS-FR-102, SRS-FR-103, SRS-FR-104, SRS-FR-105, SRS-FR-146 đến SRS-FR-173 |
+| Cửa sổ chính · Pane Grid | Làm việc với các phiên, kéo thả ô, đóng ô qua Close Dialog (có thể chuyển phiên vào Thùng rác), ô tự đóng khi phiên thoát bình thường, mở lại các ô khi mở app, phóng to/thu về (nút hoặc nhấp đúp tiêu đề), badge của ô phóng to, View Switch, Chat, Composer, Approval Strip, Question Card, Activity Bar, Plan, Shell, Focus Outline của ô đang focus, nút Stash và Stash Dialog | SRS-FR-014, SRS-FR-015, SRS-FR-017, SRS-FR-021, SRS-FR-023, SRS-FR-024, SRS-FR-025, SRS-FR-026, SRS-FR-027, SRS-FR-028, SRS-FR-029, SRS-FR-030, SRS-FR-036, SRS-FR-041, SRS-FR-042, SRS-FR-043, SRS-FR-044, SRS-FR-045, SRS-FR-046, SRS-FR-055, SRS-FR-056, SRS-FR-057, SRS-FR-058, SRS-FR-060, SRS-FR-061, SRS-FR-062, SRS-FR-063, SRS-FR-064, SRS-FR-065, SRS-FR-066, SRS-FR-067, SRS-FR-072, SRS-FR-080, SRS-FR-081, SRS-FR-082, SRS-FR-083, SRS-FR-084, SRS-FR-085, SRS-FR-086, SRS-FR-087, SRS-FR-100, SRS-FR-101, SRS-FR-102, SRS-FR-103, SRS-FR-104, SRS-FR-105, SRS-FR-146 đến SRS-FR-173, SRS-FR-182 |
 | Files View | Folder con và file của một workspace, đường dẫn từ gốc, Chép đường dẫn | SRS-FR-174, SRS-FR-175, SRS-FR-176 |
-| Settings Page | Chế độ quyền mặc định, phiên bản Claude Code, Dọn file đính kèm | SRS-FR-145, SRS-FR-177 đến SRS-FR-180 |
+| Settings Page | Chế độ quyền mặc định, Code Mode, phiên bản Claude Code đang dùng và mới nhất, Update ngay, Dọn file đính kèm | SRS-FR-145, SRS-FR-177 đến SRS-FR-181, SRS-FR-183 đến SRS-FR-187 |
 | Cửa sổ chính · toàn cửa sổ | Phóng to, thu nhỏ, về mặc định cỡ chữ của mọi chữ trong cửa sổ; ẩn/hiện Sidebar bằng Sidebar Toggle hoặc Sidebar shortcut | SRS-FR-068, SRS-FR-069, SRS-FR-070, SRS-FR-071, SRS-FR-088, SRS-FR-089, SRS-FR-090 |
 
 ### Bảng nhãn
@@ -1678,6 +1745,14 @@ Sự kiện: `Prompt sent` người dùng gửi yêu cầu · `Approval requeste
 | "<k> sessions could not be reopened" | "<k> phiên không mở lại được" |
 | "Close "<title>"?" | "Đóng "<title>"?" |
 | "Stash "<title>"?" | "Để dành "<title>"?" |
+| "Manual" | "Thủ công" |
+| "Accept edits" | "Tự sửa file" |
+| "Turn on Code Mode to reopen" | "Bật Code Mode để mở lại" |
+| "Update now" | "Update ngay" |
+| "Already the latest version" | "Đã là bản mới nhất" |
+| "Could not check the latest version" | "Không lấy được bản mới nhất" |
+| "In use <v> · Latest <v>" | "Đang dùng <v> · Mới nhất <v>" |
+| "Differs from checked version <v>" | "Khác bản đã kiểm <v>" |
 
 Chuỗi trong ngoặc kép ở FR là nhãn gốc; chữ hiện ra theo bảng này.
 
@@ -1983,6 +2058,13 @@ The system shall show every status word and status-tinted row with a text contra
 | SRS-FR-178 | BR-16 | | Test | Baselined |
 | SRS-FR-179 | BR-16 | | Test | Baselined |
 | SRS-FR-180 | BR-16 | | Inspection | Baselined |
+| SRS-FR-181 | BR-16 | | Test | Baselined |
+| SRS-FR-182 | BR-16 | | Test | Baselined |
+| SRS-FR-183 | BR-16 | | Test | Baselined |
+| SRS-FR-184 | BR-16 | | Test | Baselined |
+| SRS-FR-185 | BR-16 | | Test | Baselined |
+| SRS-FR-186 | BR-16 | | Inspection | Baselined |
+| SRS-FR-187 | BR-16 | | Test | Baselined |
 | SRS-NFR-001 | BR-05 | | Test | Baselined |
 | SRS-NFR-002 | BR-05 | | Test | Baselined |
 | SRS-NFR-003 | BR-02 | | Test | Baselined |
@@ -2033,3 +2115,4 @@ The system shall show every status word and status-tinted row with a text contra
 | v1.18 | 2026-11-27 | PO | CR-021: chấm trạng thái của Session Row thành icon tròn 28px (One UI, CR-020) |
 | v1.19 | 2026-11-28 | PO | CR-022: Plan lấy file đã đổi bằng git, tính từ lúc ô mở (SRS-FR-171, SRS-FR-172) |
 | v1.20 | 2026-11-29 | PO | CR-023: trần Text Size 200% → 150% (SRS-FR-068) |
+| v1.21 | 2026-11-30 | PO | CR-024: chế độ quyền mặc định auto (SRS-FR-177); thêm Code Mode, cảnh báo mở lại phiên Code Mode, bản mới nhất, Update ngay, lỗi cập nhật, không tự cập nhật, chip lệch bản đã kiểm (SRS-FR-181 đến SRS-FR-187), A-16; theo BRD v7.2 |

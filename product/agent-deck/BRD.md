@@ -2,7 +2,7 @@
 req-doc: brd
 slug: agent-deck
 scope: product
-status: Approved v7.1 (2026-11-27)
+status: Approved v7.2 (2026-11-30)
 ---
 # BRD — agent-deck
 
@@ -88,7 +88,7 @@ PO chọn "không sót phiên chờ" làm mục tiêu chính (Q-01), xác nhận
 | BR-13 | Người dùng duyệt hoặc từ chối một yêu cầu quyền và trả lời câu hỏi chọn phương án của Claude Code bằng nút, sau khi thấy rõ công cụ và lệnh đang xin | BO-05 | Must |
 | BR-14 | Người dùng xem kế hoạch của phiên: các bước, bước đang làm, file đã đổi và phần thay đổi của từng file | BO-05 | Should |
 | BR-15 | Người dùng xem folder con và file trong một folder làm việc và chép được đường dẫn; chỉ xem | BO-05 | Could |
-| BR-16 | Người dùng chọn chế độ quyền mặc định cho phiên, xem phiên bản Claude Code đang dùng và xoá file đính kèm prompt do app giữ | BO-05 | Should |
+| BR-16 | Người dùng chọn chế độ quyền mặc định và bật/tắt Code Mode cho phiên, xem phiên bản Claude Code đang dùng và cập nhật Claude Code bằng nút, xoá file đính kèm prompt do app giữ | BO-05 | Should |
 
 ## 7. Quy trình và luật nghiệp vụ
 
@@ -196,3 +196,4 @@ Luật nghiệp vụ:
 | v6.0 | 2026-11-23 | PO | CR-015: xoá BO-03, BO-04, BR-09, BR-10; BO-01 PO tự kiểm, app không ghi độ trễ; bỏ ràng buộc tóm tắt qua login Claude Code |
 | v7.0 | 2026-11-24 | PO | CR-016: thêm BO-05 và BR-11 đến BR-16; BR-05 terminal thường thành một chế độ của ô; giao diện theo agent-deck-remote, tiếng Việt |
 | v7.1 | 2026-11-27 | PO | CR-020: hình dáng giao diện theo One UI, chức năng giữ theo agent-deck-remote |
+| v7.2 | 2026-11-30 | PO | CR-024: BR-16 thêm bật/tắt Code Mode và cập nhật Claude Code bằng nút |
