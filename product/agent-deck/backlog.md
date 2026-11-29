@@ -52,5 +52,5 @@ Nguồn: `SRS.md` Baselined v1.22 (2026-11-30), CR-001 thêm mục 9, 10, 11; CR
 | 42 | Đính kèm file vào prompt | add-prompt-files | SRS-FR-161, SRS-FR-162 | 39 | Should; CR-016; → /dev-feature | archived |
 | 43 | Chế độ Plan | add-plan-view | SRS-FR-169, SRS-FR-170, SRS-FR-171, SRS-FR-172, SRS-FR-173 | 38 | Should; CR-016; CR-022; → /dev-feature | todo |
 | 44 | Files View | add-files-view | SRS-FR-174, SRS-FR-175, SRS-FR-176 | 35 | Could; CR-016; → /dev-feature | todo |
-| 45 | Trang Cài đặt | add-settings-page | SRS-FR-145, SRS-FR-177, SRS-FR-178, SRS-FR-179, SRS-FR-180, SRS-FR-181, SRS-FR-182, SRS-FR-183, SRS-FR-184, SRS-FR-185, SRS-FR-186, SRS-FR-187 | 42 | Should; CR-016; CR-024; → /dev-feature | todo |
+| 45 | Trang Cài đặt | add-settings-page | SRS-FR-145, SRS-FR-177, SRS-FR-178, SRS-FR-179, SRS-FR-180, SRS-FR-181, SRS-FR-182, SRS-FR-183, SRS-FR-184, SRS-FR-185, SRS-FR-186, SRS-FR-187 | 42 | Should; CR-016; CR-024; → /dev-feature | proposed |
 | 46 | Giao diện One UI, giữ chức năng | update-oneui-theme | (không SRS-ID; spec app-theme, session-history) | 34 | Should; CR-020; CR-021; đổi hình đã archived → /dev-update; làm trước 43, 44, 45 để các màn mới dựng thẳng trên One UI; trước đó /design-ui vẽ lại One UI trên bố cục hiện tại | proposed |
