@@ -82,6 +82,19 @@ export function Composer({ paneId, value, onChange, readiness, running, onSend, 
     // A line's rendered height changes with Text Size, so a zoom alone must regrow the field (SRS-FR-068).
   }, [area, value, textSize]);
 
+  // WKWebView keeps the placeholder's pre-zoom glyph metrics until something re-lays it out — typing does
+  // that for real text, but an empty field has nothing to retype, so a zoom alone leaves it painted wrong.
+  // Re-setting the attribute forces WebKit to lay the placeholder out again at the new Text Size.
+  useLayoutEffect(() => {
+    const el = area.current;
+    if (!el || value !== "") return;
+    const current = el.getAttribute("placeholder");
+    if (current === null) return;
+    el.removeAttribute("placeholder");
+    void el.offsetHeight;
+    el.setAttribute("placeholder", current);
+  }, [area, value, textSize]);
+
   const press = (action: () => void) => {
     action();
     area.current?.focus();

@@ -222,6 +222,26 @@ describe("Composer (SRS-FR-154, SRS-FR-155, SRS-FR-157)", () => {
       setTextSize(1.5);
       expect(box().style.height).toBe(`${zoomedLine}px`);
     });
+
+    it("re-lays the placeholder out after a zoom while the field is empty, so it can't keep its pre-zoom metrics", () => {
+      const { setTextSize } = renderComposer({ value: "", textSize: 1 });
+      expect(box()).toHaveAttribute("placeholder", labels.composerPlaceholder);
+      const remove = vi.spyOn(box(), "removeAttribute");
+
+      setTextSize(1.5);
+
+      expect(remove).toHaveBeenCalledWith("placeholder");
+      expect(box()).toHaveAttribute("placeholder", labels.composerPlaceholder);
+    });
+
+    it("leaves a typed draft's placeholder alone on zoom — there is no stale metrics to fix", () => {
+      const { setTextSize } = renderComposer({ value: "asd", textSize: 1 });
+      const remove = vi.spyOn(box(), "removeAttribute");
+
+      setTextSize(1.5);
+
+      expect(remove).not.toHaveBeenCalled();
+    });
   });
 });
 
