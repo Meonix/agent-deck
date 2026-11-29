@@ -34,14 +34,15 @@ export function storedTextSize(raw: string | null): number {
 }
 
 /**
- * The webview's own zoom (SRS-FR-068) can leave a pane's last-painted pixels frozen behind a stale GPU
- * layer — the chat frame stays covered until something else forces a relayout. A transform round trip
- * forces that flush right away, with no visible change of its own.
+ * The webview's own zoom (SRS-FR-068) can leave a pane's last-painted pixels frozen behind a stale
+ * compositing layer — most visibly a Composer textarea, whose native text layer keeps its pre-zoom
+ * raster. An ancestor-level style nudge does not reach that layer; tearing the whole body out of the
+ * render tree and back in does, since nothing is left to leave stale.
  */
 export function forceRepaint(doc: Document = document): void {
-  const root = doc.documentElement;
-  const prev = root.style.transform;
-  root.style.transform = "translateZ(0)";
-  void root.offsetHeight;
-  root.style.transform = prev;
+  const body = doc.body;
+  const prev = body.style.display;
+  body.style.display = "none";
+  void body.offsetHeight;
+  body.style.display = prev;
 }

@@ -2182,13 +2182,13 @@ describe("Text Size (2.1, 2.2)", () => {
   it("flushes layout right after the zoom lands, so WKWebView has no stale paint left over a pane", async () => {
     const { zoom } = zoomSetup();
     await vi.waitFor(() => expect(zooms(zoom)).toEqual([1]));
-    const before = document.documentElement.style.transform;
-    const flush = vi.spyOn(document.documentElement, "offsetHeight", "get");
+    const before = document.body.style.display;
+    const flush = vi.spyOn(document.body, "offsetHeight", "get");
 
     await press("=");
 
     expect(flush).toHaveBeenCalled();
-    expect(document.documentElement.style.transform).toBe(before);
+    expect(document.body.style.display).toBe(before);
   });
 
   it("fits every session terminal and Pane Shell after a change (SRS-FR-072)", async () => {
