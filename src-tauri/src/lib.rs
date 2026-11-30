@@ -15,6 +15,7 @@ mod session_commands;
 pub mod session_list;
 pub mod session_title;
 pub mod session_trash;
+pub mod settings;
 pub mod shell;
 pub mod status;
 pub mod status_line;
@@ -64,12 +65,14 @@ pub fn run() {
                 ),
             );
             let data_dir = app.path().app_data_dir()?;
+            let settings = settings::SettingsStore::load(data_dir.clone())?;
             let store = WorkspaceStore::new(data_dir);
             let list = store.load()?;
             let launch = Arc::new(LaunchLookup::start());
             app.manage(AppState {
                 list: Mutex::new(list),
                 store,
+                settings,
                 panes: Mutex::new(PaneRegistry::new()),
                 shells: Mutex::new(ShellRegistry::new()),
                 launch,
@@ -93,6 +96,9 @@ pub fn run() {
             commands::list_workspaces,
             commands::add_workspace,
             commands::remove_workspace,
+            settings::get_settings,
+            settings::set_permission_mode,
+            settings::set_code_mode,
             pane_commands::open_pane,
             pane_commands::pane_write,
             pane_commands::pane_resize,
