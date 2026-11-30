@@ -59,16 +59,14 @@ export type SessionPanes = PanesState & {
 };
 
 /** The pane of a resume the backend refused: no session, no stream, no backend pane id. */
-let blockedCount = 0;
 function blockedEntry(
   workspace: Workspace,
   resumed: { id: string; title: string },
   openedSize: TerminalSize,
 ): PaneEntry {
   const none = () => {};
-  blockedCount += 1;
   return {
-    pane: { paneId: `blocked-${blockedCount}`, sessionId: resumed.id, started: false },
+    pane: { paneId: `blocked-${crypto.randomUUID()}`, sessionId: resumed.id, started: false },
     workspaceId: workspace.id,
     workspaceName: workspace.name,
     openedAt: Date.now(),
@@ -278,8 +276,11 @@ export function useSessionPanes(
           return true;
         }
       }
+      // A pane left by an earlier refused resume of this session: reused while refused, replaced on success.
+      const stale = resumed && entries.current.find((e) => e.startError && e.pane.sessionId === resumed.id);
       if (opening.current) return false;
       opening.current = true;
+      if (stale) target = stale.pane.paneId;
       // Made before the session so the session starts at the size the pane will have.
       const measuring = terminal(createTerminal);
       let kept = false;
@@ -287,13 +288,16 @@ export function useSessionPanes(
         const openedSize = measureOpenSize(measuring, paneArea.current, current.current.layout, target);
         const entry = await startPane(workspace, measuring, openedSize, resumed);
         kept = entry.pane.started;
-        setLayout((l) => ({
-          entries: [...l.entries, entry],
-          layout: splitPane(l.layout, target, entry.pane.paneId, "right"),
-          focusedId: entry.pane.paneId,
-          // SRS-FR-046: the new pane takes its place in the restored layout.
-          maximizedId: null,
-        }));
+        setLayout((l) => {
+          const placed = splitPane(l.layout, target, entry.pane.paneId, "right");
+          return {
+            entries: [...l.entries.filter((e) => e !== stale), entry],
+            layout: stale ? removePane(placed, stale.pane.paneId) : placed,
+            focusedId: entry.pane.paneId,
+            // SRS-FR-046: the new pane takes its place in the restored layout.
+            maximizedId: null,
+          };
+        });
         wirePane(entry);
         return true;
       } catch (e) {
@@ -303,6 +307,9 @@ export function useSessionPanes(
           onFolderMissing();
         } else if (holder) {
           focusHolder(holder);
+          return true;
+        } else if (e === "code_mode_off" && resumed && stale) {
+          focusHolder(stale);
           return true;
         } else if (e === "code_mode_off" && resumed) {
           // Nothing started and the backend holds no pane, so the entry is made here (SRS-FR-182).
@@ -445,7 +452,8 @@ export function useSessionPanes(
   const chooseView = useCallback(
     async (paneId: string, view: PaneView) => {
       const entry = entries.current.find((e) => e.pane.paneId === paneId);
-      if (!entry) return;
+      // A refused pane has no session to give a shell a place.
+      if (!entry || (entry.startError && view === "shell")) return;
       // Another view chosen while the shell starts: the user no longer waits for it.
       const starting = shellOpening.current.get(paneId);
       if (starting && view !== "shell") starting.show = false;

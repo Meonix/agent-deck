@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Workspace, WorkspacesClient } from "./api/workspaces";
 import type { ZoomClient } from "./api/zoom";
 import App from "./App";
-import type { PaneStatus } from "./api/sessions";
+import type { PaneStatus, SessionsClient } from "./api/sessions";
 import type { ChatItem, ToolDetail } from "./components/chatState";
 import type { ScreenLine, TerminalSize } from "./components/TerminalPane";
 import { readSnapshot, writeSnapshot, type Snapshot } from "./components/paneSnapshot";
@@ -1416,6 +1416,29 @@ describe("Resume (2.1, 2.2)", () => {
     await closeVia(user);
     await vi.waitFor(() => expect(screen.queryByTestId("pane-grid")).not.toBeInTheDocument());
     expect(sessions.close).not.toHaveBeenCalled();
+  });
+
+  it("keeps one blocked pane when the same session is resumed again with Code Mode still off", async () => {
+    const sessions = fakeSessions({ list: list(), open: vi.fn(async () => Promise.reject("code_mode_off")) });
+    const { user } = setup([ws("a", "agent-deck")], sessions);
+    await resumeRow(user, "agent-deck", "Scaffold");
+    expect(await screen.findAllByText(labels.codeModeBlocked)).toHaveLength(2);
+    await resumeRow(user, "agent-deck", "Scaffold");
+    await vi.waitFor(() => expect(sessions.open).toHaveBeenCalledTimes(2));
+    expect(screen.getAllByRole("region")).toHaveLength(1);
+    expect(screen.getAllByText(labels.codeModeBlocked)).toHaveLength(2);
+  });
+
+  it("replaces the blocked pane with the real one once the resume succeeds", async () => {
+    const base = fakeSessions({ list: list() });
+    const open = vi.fn<SessionsClient["open"]>(base.open).mockRejectedValueOnce("code_mode_off");
+    const sessions = { ...base, open } as FakeSessions;
+    const { user } = setup([ws("a", "agent-deck")], sessions);
+    await resumeRow(user, "agent-deck", "Scaffold");
+    expect(await screen.findAllByText(labels.codeModeBlocked)).toHaveLength(2);
+    await resumeRow(user, "agent-deck", "Scaffold");
+    await vi.waitFor(() => expect(screen.queryByText(labels.codeModeBlocked)).not.toBeInTheDocument());
+    expect(screen.getAllByRole("region")).toHaveLength(1);
   });
 
   it("shows the generic message when the backend rejects the session id", async () => {
