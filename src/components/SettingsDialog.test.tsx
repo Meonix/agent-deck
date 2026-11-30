@@ -126,7 +126,10 @@ describe("Code Mode (SRS-FR-181)", () => {
 
   it("does not show off while the settings load", () => {
     renderDialog({ getSettings: vi.fn(() => new Promise<never>(() => {})) });
-    expect(screen.getByRole("switch", { name: labels.codeMode })).not.toHaveAttribute("aria-checked", "false");
+    const toggle = screen.getByRole("switch", { name: labels.codeMode });
+    expect(toggle).not.toHaveAttribute("aria-checked", "false");
+    expect(toggle).not.toHaveAttribute("aria-checked", "true");
+    expect(toggle).toHaveAttribute("aria-busy", "true");
   });
 
   it("turns back on", async () => {
@@ -246,6 +249,47 @@ describe("Update Claude Code (SRS-FR-184, SRS-FR-185, SRS-FR-186)", () => {
     expect(await screen.findByText(labels.updatedTo("2.1.340"))).toBeInTheDocument();
     expect(screen.getByText(labels.versionLine("2.1.340", "2.1.340"))).toBeInTheDocument();
     expect(client.updateClaudeCode).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a result that came while closed once, then the fresh version", async () => {
+    const user = userEvent.setup();
+    const pending = deferred<UpdateResult>();
+    const read = vi
+      .fn()
+      .mockResolvedValueOnce(info())
+      .mockResolvedValueOnce(info())
+      .mockResolvedValue(info({ installed: "2.1.400", latest: "2.1.400" }));
+    const client = fakeSessions({ claudeVersionInfo: read, updateClaudeCode: vi.fn(() => pending.promise) });
+    const first = render(<SettingsDialog client={client} onClose={vi.fn()} />);
+    await waitFor(() => expect(updateButton()).toBeEnabled());
+    await user.click(updateButton());
+    first.unmount();
+    pending.resolve({ kind: "updated", version: "2.1.340" });
+    await pending.promise;
+
+    const second = render(<SettingsDialog client={client} onClose={vi.fn()} />);
+    expect(await screen.findByText(labels.updatedTo("2.1.340"))).toBeInTheDocument();
+    second.unmount();
+
+    render(<SettingsDialog client={client} onClose={vi.fn()} />);
+    expect(await screen.findByText(labels.versionLine("2.1.400", "2.1.400"))).toBeInTheDocument();
+    expect(screen.queryByText(labels.updatedTo("2.1.340"))).toBeNull();
+  });
+
+  it("does not keep a result shown while open for the next opening", async () => {
+    const user = userEvent.setup();
+    const client = fakeSessions({
+      claudeVersionInfo: vi.fn(async () => info()),
+      updateClaudeCode: vi.fn(async () => ({ kind: "failed" as const, reason: "offline" })),
+    });
+    const first = render(<SettingsDialog client={client} onClose={vi.fn()} />);
+    await waitFor(() => expect(updateButton()).toBeEnabled());
+    await user.click(updateButton());
+    expect(await screen.findByText(labels.updateFailed("offline"))).toBeInTheDocument();
+    first.unmount();
+    render(<SettingsDialog client={client} onClose={vi.fn()} />);
+    await screen.findByText(labels.versionLine("2.1.332", "2.1.340"));
+    expect(screen.queryByText(labels.updateFailed("offline"))).toBeNull();
   });
 
   it("shows a rejected call as a failure", async () => {

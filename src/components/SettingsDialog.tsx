@@ -1,5 +1,5 @@
 import { X } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 import type { PermissionMode, SessionsClient, Settings, UpdateResult, VersionInfo } from "../api/sessions";
 import { labels } from "../labels";
 import { formatSize } from "./attachments";
@@ -155,7 +155,8 @@ function SessionSettings({ client }: { client: SessionsClient }) {
           </div>
           <button
             role="switch"
-            aria-checked={codeMode ?? true}
+            aria-checked={codeMode}
+            aria-busy={codeMode === undefined || undefined}
             aria-label={labels.codeMode}
             aria-describedby={hintId}
             disabled={!settings}
@@ -175,56 +176,65 @@ function SessionSettings({ client }: { client: SessionsClient }) {
   );
 }
 
-type Update = "running" | UpdateResult;
-type UpdateStore = { update: Update | null; listeners: Set<() => void> };
+/** `running` survives the dialog closing (SRS-FR-184); `unseen` is a result that came while no dialog was open. */
+type UpdateStore = { running: boolean; unseen: UpdateResult | null; listeners: Set<(result: UpdateResult | null) => void> };
 
-// An update outlives the dialog: reopened, it must still show the button locked and then the result (SRS-FR-184).
 const updates = new WeakMap<SessionsClient, UpdateStore>();
 
 function updateStore(client: SessionsClient): UpdateStore {
   let store = updates.get(client);
   if (!store) {
-    store = { update: null, listeners: new Set() };
+    store = { running: false, unseen: null, listeners: new Set() };
     updates.set(client, store);
   }
   return store;
 }
 
-function setUpdate(client: SessionsClient, update: Update) {
-  const store = updateStore(client);
-  store.update = update;
-  store.listeners.forEach((cb) => cb());
-}
-
 // Only the button's click ever starts an update (SRS-FR-186); a failure waits for the next click (SRS-FR-185).
 async function startUpdate(client: SessionsClient) {
-  if (updateStore(client).update === "running") return;
-  setUpdate(client, "running");
+  const store = updateStore(client);
+  if (store.running) return;
+  store.running = true;
+  store.unseen = null;
+  store.listeners.forEach((cb) => cb(null));
   let result: UpdateResult;
   try {
     result = await client.updateClaudeCode();
   } catch (e) {
     result = { kind: "failed", reason: String(e) };
   }
-  setUpdate(client, result);
+  store.running = false;
+  if (store.listeners.size === 0) store.unseen = result;
+  store.listeners.forEach((cb) => cb(result));
 }
 
-function useUpdate(client: SessionsClient): Update | null {
-  const subscribe = useCallback(
-    (cb: () => void) => {
-      const { listeners } = updateStore(client);
-      listeners.add(cb);
-      return () => void listeners.delete(cb);
-    },
-    [client],
-  );
-  return useSyncExternalStore(subscribe, () => updateStore(client).update);
+/**
+ * A result is shown once: by the dialog open when it comes, or by the next one opened. `live` marks a result that came
+ * while this dialog was open, so it is newer than this dialog's version read.
+ */
+function useUpdate(client: SessionsClient) {
+  const store = updateStore(client);
+  const [running, setRunning] = useState(store.running);
+  const [shown, setShown] = useState(() => (store.unseen ? { result: store.unseen, live: false } : null));
+  useEffect(() => {
+    const own = updateStore(client);
+    // Claimed here rather than in the state initializer, which StrictMode runs twice.
+    if (own.unseen === shown?.result) own.unseen = null;
+    setRunning(own.running);
+    const cb = (result: UpdateResult | null) => {
+      setRunning(own.running);
+      setShown(result ? { result, live: true } : null);
+    };
+    own.listeners.add(cb);
+    return () => void own.listeners.delete(cb);
+  }, [client]);
+  return { running, shown };
 }
 
 function ClaudeCodeCard({ client }: { client: SessionsClient }) {
   const alive = useAlive();
   const [info, setInfo] = useState<VersionInfo | null>(null);
-  const update = useUpdate(client);
+  const { running, shown } = useUpdate(client);
   useEffect(() => {
     client.claudeVersionInfo().then(
       (v) => alive.current && setInfo(v),
@@ -232,10 +242,9 @@ function ClaudeCodeCard({ client }: { client: SessionsClient }) {
     );
   }, [client, alive]);
 
-  const running = update === "running";
-  const finished = update !== null && update !== "running" && (update.kind === "updated" || update.kind === "alreadyLatest");
-  // The update's own answer is newer than a version read before it finished.
-  const installed = finished ? update.version : (info?.installed ?? null);
+  const update = shown?.result ?? null;
+  const fresh = shown?.live && (update?.kind === "updated" || update?.kind === "alreadyLatest") ? update.version : null;
+  const installed = fresh ?? info?.installed ?? null;
   const line = !info
     ? labels.versionLine("…")
     : installed
@@ -247,7 +256,7 @@ function ClaudeCodeCard({ client }: { client: SessionsClient }) {
       ? labels.readingLatest
       : info.latest === null
         ? labels.latestFailed
-        : update !== null && update.kind === "updated"
+        : update?.kind === "updated"
           ? labels.newPanesUseVersion
           : labels.openPanesKeepVersion;
   const upToDate = installed !== null && installed === info?.latest;
@@ -258,7 +267,7 @@ function ClaudeCodeCard({ client }: { client: SessionsClient }) {
         <div>
           <div className="text-[14px] text-foreground">{line}</div>
           <div className="text-[12px] text-muted-foreground">{sub}</div>
-          {update !== null && update !== "running" && <UpdateNote result={update} />}
+          {update && !running && <UpdateNote result={update} />}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
