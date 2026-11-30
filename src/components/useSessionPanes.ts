@@ -291,7 +291,7 @@ export function useSessionPanes(
         setLayout((l) => {
           const placed = splitPane(l.layout, target, entry.pane.paneId, "right");
           return {
-            entries: [...l.entries.filter((e) => e !== stale), entry],
+            entries: [...l.entries.filter((e) => e.pane.paneId !== stale?.pane.paneId), entry],
             layout: stale ? removePane(placed, stale.pane.paneId) : placed,
             focusedId: entry.pane.paneId,
             // SRS-FR-046: the new pane takes its place in the restored layout.
@@ -380,7 +380,15 @@ export function useSessionPanes(
               continue;
             }
             client.close(entry.pane.paneId).catch(() => {});
-          } catch {
+          } catch (e) {
+            if (e === "code_mode_off") {
+              // Kept as a blocked pane so the next launch with Code Mode on can resume it (SRS-FR-182).
+              const entry = blockedEntry(workspace, { id: saved.sessionId, title: saved.title }, FALLBACK_SIZE);
+              started.push(entry);
+              ids[old] = entry.pane.paneId;
+              measuring.dispose();
+              continue;
+            }
             // Counted below like a missing folder.
           }
           measuring.dispose();
@@ -393,7 +401,7 @@ export function useSessionPanes(
           focusedId: last?.pane.paneId ?? null,
           maximizedId: null,
         });
-        started.forEach(wirePane);
+        started.filter((e) => e.pane.started).forEach(wirePane);
         if (failed > 0) showToast(labels.reopenFailed(failed));
       } finally {
         opening.current = false;

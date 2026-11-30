@@ -1853,6 +1853,20 @@ describe("Reopen panes at launch (2.2 to 2.4)", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("keeps a session the backend refuses for Code Mode as a blocked pane at launch (SRS-FR-182)", async () => {
+    saved({ x1: "a" }, { pane: "x1" });
+    const sessions = titledSessions();
+    sessions.open = vi.fn(async () => Promise.reject("code_mode_off")) as typeof sessions.open;
+    relaunch([ws("a", "agent-deck")], sessions);
+
+    expect(await screen.findAllByText(labels.codeModeBlocked)).toHaveLength(2);
+    expect(screen.getAllByRole("region")).toHaveLength(1);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await vi.waitFor(() => expect(Object.values(readSnapshot()!.panes)).toEqual([
+      { workspaceId: "a", sessionId: "old-x1", title: "Saved x1" },
+    ]));
+  });
+
   it("leaves out the pane of a missing folder and reports it (SRS-FR-086)", async () => {
     saved({ x1: "a", x2: "b", x3: "a" }, row("x1", "x2", "x3"));
     const { sessions } = relaunch([ws("a", "agent-deck"), ws("b", "mokairo", true)]);

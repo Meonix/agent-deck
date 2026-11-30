@@ -14,11 +14,13 @@ export type SnapshotEntry = {
   title: string;
   ended: boolean;
   prompted: boolean;
+  startError?: string;
 };
 
 // A new session has no history file until its first prompt, so it could not be resumed (SRS-FR-084).
 function remembered(e: SnapshotEntry) {
-  return e.pane.started && !e.ended && (e.prompted || e.title !== UNTITLED);
+  // A pane blocked by Code Mode has no session yet but is kept so it can be resumed later (SRS-FR-182).
+  return (e.pane.started || e.startError !== undefined) && !e.ended && (e.prompted || e.title !== UNTITLED);
 }
 
 /** The panes worth reopening and the layout pruned to them; null when there are none. */
