@@ -206,6 +206,8 @@ export const labels = {
   freed: (size: string) => `Đã giải phóng ${size}`,
   clearFailed: "Không dọn được file đính kèm",
   saveSettingFailed: "Không lưu được lựa chọn",
+  loadSettingsFailed: "Không đọc được cài đặt",
+  countFilesFailed: "Không đếm được file đính kèm",
 
   folderNotFound: "Không tìm thấy folder",
   closeOpenSessionsFirst: "Đóng các phiên đang mở của folder này trước",

@@ -1,5 +1,5 @@
 import { X } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import type { PermissionMode, SessionsClient, Settings, UpdateResult, VersionInfo } from "../api/sessions";
 import { labels } from "../labels";
 import { formatSize } from "./attachments";
@@ -83,30 +83,33 @@ function Group({ heading, headingId, children }: { heading: string; headingId?: 
 function SessionSettings({ client }: { client: SessionsClient }) {
   const alive = useAlive();
   const [settings, setSettings] = useState<Settings | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
   useEffect(() => {
     client.getSettings().then(
       (s) => alive.current && setSettings(s),
-      () => {},
+      () => alive.current && setFailed(labels.loadSettingsFailed),
     );
   }, [client, alive]);
 
+  const latestSave = useRef(0);
   /** Shows the choice at once and goes back to what was saved if saving fails. */
   const choose = (next: Partial<Settings>, save: Promise<void>) => {
     if (!settings) return;
     const before = settings;
+    const ticket = ++latestSave.current;
     setSettings({ ...settings, ...next });
-    setFailed(false);
+    setFailed(null);
     save.catch(() => {
-      if (!alive.current) return;
+      // An older save failing late must not undo a newer choice.
+      if (!alive.current || ticket !== latestSave.current) return;
       setSettings(before);
-      setFailed(true);
+      setFailed(labels.saveSettingFailed);
     });
   };
 
   const headingId = useId();
   const hintId = useId();
-  const codeMode = settings?.codeMode ?? false;
+  const codeMode = settings?.codeMode;
   return (
     <>
       <Group heading={labels.permissionHeading} headingId={headingId}>
@@ -152,12 +155,12 @@ function SessionSettings({ client }: { client: SessionsClient }) {
           </div>
           <button
             role="switch"
-            aria-checked={codeMode}
+            aria-checked={codeMode ?? true}
             aria-label={labels.codeMode}
             aria-describedby={hintId}
             disabled={!settings}
             onClick={() => choose({ codeMode: !codeMode }, client.setCodeMode(!codeMode))}
-            className={`flex h-6 w-11 shrink-0 items-center rounded-full px-0.5 disabled:opacity-50 ${codeMode ? "justify-end bg-primary" : "justify-start bg-muted-foreground"} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2`}
+            className={`flex h-6 w-11 shrink-0 items-center rounded-full px-0.5 disabled:opacity-50 ${codeMode === undefined ? "justify-center bg-muted" : codeMode ? "justify-end bg-primary" : "justify-start bg-muted-foreground"} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2`}
           >
             <span className="size-5 rounded-full bg-white" />
           </button>
@@ -165,7 +168,7 @@ function SessionSettings({ client }: { client: SessionsClient }) {
       </Group>
       {failed && (
         <p role="alert" className="px-3 text-[12px] text-error-foreground">
-          {labels.saveSettingFailed}
+          {failed}
         </p>
       )}
     </>
@@ -173,11 +176,55 @@ function SessionSettings({ client }: { client: SessionsClient }) {
 }
 
 type Update = "running" | UpdateResult;
+type UpdateStore = { update: Update | null; listeners: Set<() => void> };
+
+// An update outlives the dialog: reopened, it must still show the button locked and then the result (SRS-FR-184).
+const updates = new WeakMap<SessionsClient, UpdateStore>();
+
+function updateStore(client: SessionsClient): UpdateStore {
+  let store = updates.get(client);
+  if (!store) {
+    store = { update: null, listeners: new Set() };
+    updates.set(client, store);
+  }
+  return store;
+}
+
+function setUpdate(client: SessionsClient, update: Update) {
+  const store = updateStore(client);
+  store.update = update;
+  store.listeners.forEach((cb) => cb());
+}
+
+// Only the button's click ever starts an update (SRS-FR-186); a failure waits for the next click (SRS-FR-185).
+async function startUpdate(client: SessionsClient) {
+  if (updateStore(client).update === "running") return;
+  setUpdate(client, "running");
+  let result: UpdateResult;
+  try {
+    result = await client.updateClaudeCode();
+  } catch (e) {
+    result = { kind: "failed", reason: String(e) };
+  }
+  setUpdate(client, result);
+}
+
+function useUpdate(client: SessionsClient): Update | null {
+  const subscribe = useCallback(
+    (cb: () => void) => {
+      const { listeners } = updateStore(client);
+      listeners.add(cb);
+      return () => void listeners.delete(cb);
+    },
+    [client],
+  );
+  return useSyncExternalStore(subscribe, () => updateStore(client).update);
+}
 
 function ClaudeCodeCard({ client }: { client: SessionsClient }) {
   const alive = useAlive();
   const [info, setInfo] = useState<VersionInfo | null>(null);
-  const [update, setUpdate] = useState<Update | null>(null);
+  const update = useUpdate(client);
   useEffect(() => {
     client.claudeVersionInfo().then(
       (v) => alive.current && setInfo(v),
@@ -186,25 +233,9 @@ function ClaudeCodeCard({ client }: { client: SessionsClient }) {
   }, [client, alive]);
 
   const running = update === "running";
-  // Only this click ever starts an update (SRS-FR-186); a failure waits for the next click (SRS-FR-185).
-  const runUpdate = async () => {
-    if (running) return;
-    setUpdate("running");
-    let result: UpdateResult;
-    try {
-      result = await client.updateClaudeCode();
-    } catch (e) {
-      result = { kind: "failed", reason: String(e) };
-    }
-    if (!alive.current) return;
-    setUpdate(result);
-    if (result.kind === "updated" || result.kind === "alreadyLatest") {
-      const version = result.version;
-      setInfo((prev) => prev && { ...prev, installed: version, installedError: null });
-    }
-  };
-
-  const installed = info?.installed ?? null;
+  const finished = update !== null && update !== "running" && (update.kind === "updated" || update.kind === "alreadyLatest");
+  // The update's own answer is newer than a version read before it finished.
+  const installed = finished ? update.version : (info?.installed ?? null);
   const line = !info
     ? labels.versionLine("…")
     : installed
@@ -231,7 +262,7 @@ function ClaudeCodeCard({ client }: { client: SessionsClient }) {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
-            onClick={() => void runUpdate()}
+            onClick={() => void startUpdate(client)}
             disabled={!info || running}
             className={`${PILL} ${upToDate ? "bg-muted text-foreground" : "bg-primary text-primary-foreground"} hover:opacity-80`}
           >
@@ -268,12 +299,21 @@ function PromptFilesCard({ client }: { client: SessionsClient }) {
   const [summary, setSummary] = useState<{ count: number; bytes: number } | null>(null);
   const [clearing, setClearing] = useState(false);
   const [freed, setFreed] = useState<number | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [clearFailed, setClearFailed] = useState(false);
+  const [countFailed, setCountFailed] = useState(false);
   const count = useCallback(
     () =>
       client.promptFilesSummary().then(
-        (s) => alive.current && setSummary(s),
-        () => alive.current && setSummary({ count: 0, bytes: 0 }),
+        (s) => {
+          if (!alive.current) return;
+          setSummary(s);
+          setCountFailed(false);
+        },
+        () => {
+          if (!alive.current) return;
+          setSummary(null);
+          setCountFailed(true);
+        },
       ),
     [client, alive],
   );
@@ -281,12 +321,13 @@ function PromptFilesCard({ client }: { client: SessionsClient }) {
 
   const clear = async () => {
     setClearing(true);
-    setFailed(false);
+    setClearFailed(false);
+    setFreed(null);
     try {
       const bytes = await client.clearPromptFiles();
       if (alive.current) setFreed(bytes);
     } catch {
-      if (alive.current) setFailed(true);
+      if (alive.current) setClearFailed(true);
     }
     await count();
     if (alive.current) setClearing(false);
@@ -304,10 +345,16 @@ function PromptFilesCard({ client }: { client: SessionsClient }) {
     <Group heading={labels.clearFilesHeading}>
       <div className="space-y-2 px-3 py-3">
         <div className="flex items-center gap-3">
-          <div className="flex-1">
-            <div className="text-[14px] text-foreground">{title}</div>
-            <div className="text-[12px] text-muted-foreground">{hint}</div>
-          </div>
+          {countFailed ? (
+            <div role="alert" className="flex-1 text-[14px] text-error-foreground">
+              {labels.countFilesFailed}
+            </div>
+          ) : (
+            <div className="flex-1">
+              <div className="text-[14px] text-foreground">{title}</div>
+              <div className="text-[12px] text-muted-foreground">{hint}</div>
+            </div>
+          )}
           <button
             onClick={() => void clear()}
             disabled={!summary || summary.count === 0 || clearing}
@@ -317,7 +364,7 @@ function PromptFilesCard({ client }: { client: SessionsClient }) {
           </button>
         </div>
         {freed !== null && <div className="text-[12px] text-foreground">{labels.freed(formatSize(freed))}</div>}
-        {failed && (
+        {clearFailed && (
           <div role="alert" className="text-[12px] text-error-foreground">
             {labels.clearFailed}
           </div>

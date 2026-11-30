@@ -89,6 +89,27 @@ describe("Default permission mode (SRS-FR-177)", () => {
     const auto = await screen.findByRole("radio", { name: new RegExp(labels.permissionModes.auto) });
     await user.click(screen.getByRole("radio", { name: new RegExp(labels.permissionModes.default) }));
     await waitFor(() => expect(auto).toBeChecked());
+    expect(screen.getByRole("alert")).toHaveTextContent(labels.saveSettingFailed);
+  });
+
+  it("keeps a newer choice when an older save fails late", async () => {
+    const user = userEvent.setup();
+    const first = deferred<void>();
+    let call = 0;
+    const save = vi.fn(() => (++call === 1 ? first.promise.then(() => Promise.reject("io")) : Promise.resolve()));
+    renderDialog({ setPermissionMode: save });
+    await screen.findByRole("radio", { name: new RegExp(labels.permissionModes.auto) });
+    await user.click(screen.getByRole("radio", { name: new RegExp(labels.permissionModes.default) }));
+    const accept = screen.getByRole("radio", { name: new RegExp(labels.permissionModes.acceptEdits) });
+    await user.click(accept);
+    first.resolve();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(accept).toBeChecked();
+  });
+
+  it("says when the settings cannot be read", async () => {
+    renderDialog({ getSettings: vi.fn(async () => Promise.reject("io")) });
+    expect(await screen.findByRole("alert")).toHaveTextContent(labels.loadSettingsFailed);
   });
 });
 
@@ -101,6 +122,11 @@ describe("Code Mode (SRS-FR-181)", () => {
     await user.click(toggle);
     expect(client.setCodeMode).toHaveBeenCalledWith(false);
     expect(toggle).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("does not show off while the settings load", () => {
+    renderDialog({ getSettings: vi.fn(() => new Promise<never>(() => {})) });
+    expect(screen.getByRole("switch", { name: labels.codeMode })).not.toHaveAttribute("aria-checked", "false");
   });
 
   it("turns back on", async () => {
@@ -205,6 +231,23 @@ describe("Update Claude Code (SRS-FR-184, SRS-FR-185, SRS-FR-186)", () => {
     expect(updateButton()).toBeEnabled();
   });
 
+  it("stays locked after the dialog is closed and opened again, then shows the result", async () => {
+    const user = userEvent.setup();
+    const pending = deferred<UpdateResult>();
+    const client = fakeSessions({ claudeVersionInfo: vi.fn(async () => info()), updateClaudeCode: vi.fn(() => pending.promise) });
+    const first = render(<SettingsDialog client={client} onClose={vi.fn()} />);
+    await waitFor(() => expect(updateButton()).toBeEnabled());
+    await user.click(updateButton());
+    first.unmount();
+    render(<SettingsDialog client={client} onClose={vi.fn()} />);
+    await screen.findByText(labels.updateRunning);
+    expect(updateButton()).toBeDisabled();
+    pending.resolve({ kind: "updated", version: "2.1.340" });
+    expect(await screen.findByText(labels.updatedTo("2.1.340"))).toBeInTheDocument();
+    expect(screen.getByText(labels.versionLine("2.1.340", "2.1.340"))).toBeInTheDocument();
+    expect(client.updateClaudeCode).toHaveBeenCalledTimes(1);
+  });
+
   it("shows a rejected call as a failure", async () => {
     const user = userEvent.setup();
     renderDialog({ updateClaudeCode: vi.fn(async () => Promise.reject("boom")) });
@@ -219,6 +262,25 @@ describe("Clear Prompt Files (SRS-FR-179)", () => {
     renderDialog();
     expect(await screen.findByText(labels.nothingToClear)).toBeInTheDocument();
     expect(clearButton()).toBeDisabled();
+  });
+
+  it("says when the files cannot be counted and keeps Dọn disabled", async () => {
+    renderDialog({ promptFilesSummary: vi.fn(async () => Promise.reject("io")) });
+    expect(await screen.findByRole("alert")).toHaveTextContent(labels.countFilesFailed);
+    expect(screen.queryByText(labels.nothingToClear)).toBeNull();
+    expect(clearButton()).toBeDisabled();
+  });
+
+  it("drops the old space freed when a later clear fails", async () => {
+    const user = userEvent.setup();
+    const clear = vi.fn().mockResolvedValueOnce(2048).mockRejectedValue("io");
+    renderDialog({ promptFilesSummary: vi.fn(async () => ({ count: 3, bytes: 2048 })), clearPromptFiles: clear });
+    await waitFor(() => expect(clearButton()).toBeEnabled());
+    await user.click(clearButton());
+    expect(await screen.findByText(labels.freed(formatSize(2048)))).toBeInTheDocument();
+    await user.click(clearButton());
+    expect(await screen.findByText(labels.clearFailed)).toBeInTheDocument();
+    expect(screen.queryByText(labels.freed(formatSize(2048)))).toBeNull();
   });
 
   it("shows what qualifies, clears it and shows the space freed", async () => {
