@@ -72,7 +72,7 @@ pub fn run() {
             app.manage(AppState {
                 list: Mutex::new(list),
                 store,
-                settings,
+                settings: Arc::new(settings),
                 panes: Mutex::new(PaneRegistry::new()),
                 shells: Mutex::new(ShellRegistry::new()),
                 launch,

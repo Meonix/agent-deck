@@ -16,7 +16,7 @@ use crate::workspace::{
 pub struct AppState {
     pub list: Mutex<WorkspaceList>,
     pub store: WorkspaceStore,
-    pub settings: crate::settings::SettingsStore,
+    pub settings: Arc<crate::settings::SettingsStore>,
     pub panes: Mutex<PaneRegistry>,
     pub shells: Mutex<ShellRegistry>,
     pub launch: Arc<LaunchLookup>,

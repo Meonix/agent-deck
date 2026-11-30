@@ -313,6 +313,7 @@ mod tests {
         logs: RefCell<Vec<Log>>,
         /// The session id its processes report, as after a `/clear`.
         reports: RefCell<Option<String>>,
+        refuse: Option<OpenError>,
     }
 
     impl FakeSpawner {
@@ -324,6 +325,7 @@ mod tests {
                 sinks: RefCell::default(),
                 logs: RefCell::default(),
                 reports: RefCell::default(),
+                refuse: None,
             }
         }
 
@@ -337,6 +339,13 @@ mod tests {
     }
 
     impl Spawner for FakeSpawner {
+        fn preflight(&self, _session_id: &SessionId, resume: bool) -> Result<(), OpenError> {
+            match (&self.refuse, resume) {
+                (Some(e), true) => Err(e.clone()),
+                _ => Ok(()),
+            }
+        }
+
         fn spawn(
             &self,
             cwd: &Path,
@@ -365,6 +374,25 @@ mod tests {
             path: PathBuf::from(path),
             missing,
         }
+    }
+
+    #[test]
+    fn a_refused_resume_spawns_nothing_and_registers_no_pane() {
+        let mut reg = PaneRegistry::new();
+        let ws = workspace("/w", false);
+        let mut spawner = FakeSpawner::new(true);
+        spawner.refuse = Some(OpenError::CodeModeOff);
+
+        let result = reg.open(
+            &ws,
+            Start::Resume(SessionId("s1".into())),
+            &spawner,
+            Box::new(NullSink),
+        );
+
+        assert_eq!(result, Err(OpenError::CodeModeOff));
+        assert!(spawner.spawns.borrow().is_empty());
+        assert!(reg.panes.is_empty());
     }
 
     fn open(reg: &mut PaneRegistry, ws: &WorkspaceView, spawner: &FakeSpawner) -> Opened {

@@ -317,7 +317,7 @@ fn open_blocking(
         ));
         let spawner = PtySpawner {
             launch,
-            settings: &state.settings,
+            settings: state.settings.clone(),
             env,
             cols,
             rows,
@@ -485,7 +485,7 @@ struct PtySpawner<'a> {
     cols: u16,
     rows: u16,
     tracker: Arc<StatusTracker>,
-    settings: &'a SettingsStore,
+    settings: Arc<SettingsStore>,
     /// None when the listener could not start: spawn without hooks (D2, D5).
     hooks: Option<Arc<HookServer>>,
     session_out: Arc<dyn StatusOut>,
@@ -510,10 +510,11 @@ impl Spawner for PtySpawner<'_> {
         let program = self.launch.claude.clone()?;
         let settings = self.settings.snapshot();
         let mut hooks_json = None;
-        let follower = Arc::new(SessionFollower::new(
-            session_id.0.clone(),
-            self.session_out.clone(),
-        ));
+        let mut follower = SessionFollower::new(session_id.0.clone(), self.session_out.clone());
+        if settings.code_mode {
+            follower = follower.recording_code_mode(self.settings.clone());
+        }
+        let follower = Arc::new(follower);
         let chat = self.projects_dir.as_ref().map(|projects| {
             Arc::new(PaneChat::new(
                 projects,
@@ -572,14 +573,7 @@ impl Spawner for PtySpawner<'_> {
         match PtySession::spawn(spec, sink) {
             Ok(session) => {
                 let killer = session.killer();
-                let recorded = if settings.code_mode {
-                    self.settings.record_code_mode_session(&session_id.0)
-                } else {
-                    self.settings.forget_code_mode_session(&session_id.0)
-                };
-                if let Err(e) = recorded {
-                    crate::diag::warn("pane", &format!("Code Mode session not recorded: {e}"));
-                }
+                record_session(&self.settings, &session_id.0, settings.code_mode);
                 match &chat {
                     Some(chat) => chat.start(),
                     None => send_unreadable(self.session_out.as_ref()),
@@ -693,12 +687,28 @@ impl HookSink for PaneHooks {
     }
 }
 
+/// A failed write must not fail a session, so it is only logged.
+fn record_session(store: &SettingsStore, id: &str, code_mode: bool) {
+    let result = if code_mode {
+        store.record_code_mode_session(id)
+    } else if store.snapshot().code_mode_sessions.iter().any(|s| s == id) {
+        store.forget_code_mode_session(id)
+    } else {
+        Ok(())
+    };
+    if let Err(e) = result {
+        crate::diag::warn("pane", &format!("Code Mode session not recorded: {e}"));
+    }
+}
+
 /// The session a pane's Claude Code is in: `/clear` moves it to a new one, and the
 /// pane must remember and resume that one, not the session it was opened with
 /// (SRS-FR-084). The UI learns of a move from `{"session": id}`.
 struct SessionFollower {
     current: Mutex<String>,
     out: Arc<dyn StatusOut>,
+    /// Set when the pane runs with Code Mode on, so a `/clear` session is remembered too (SRS-FR-182).
+    code_mode: Option<Arc<SettingsStore>>,
 }
 
 impl SessionFollower {
@@ -706,7 +716,13 @@ impl SessionFollower {
         SessionFollower {
             current: Mutex::new(session_id),
             out,
+            code_mode: None,
         }
+    }
+
+    fn recording_code_mode(mut self, store: Arc<SettingsStore>) -> Self {
+        self.code_mode = Some(store);
+        self
     }
 
     fn follow(&self, event: &serde_json::Value) {
@@ -718,6 +734,9 @@ impl SessionFollower {
             *current = id.to_string();
             self.out
                 .send_json(serde_json::json!({ "session": id }).to_string());
+            if let Some(store) = &self.code_mode {
+                record_session(store, id, true);
+            }
         }
     }
 
@@ -969,6 +988,46 @@ mod tests {
         assert_eq!(sent, vec![json!({"session": "s2"})]);
     }
 
+    #[test]
+    fn follower_records_the_new_session_only_when_it_was_asked_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(SettingsStore::load(dir.path().to_path_buf()).unwrap());
+        let moved = json!({"hook_event_name": "SessionStart", "session_id": "s2", "source": "clear"});
+
+        let plain = SessionFollower::new("s1".into(), Arc::new(Outbox::default()));
+        plain.follow(&moved);
+        assert!(store.snapshot().code_mode_sessions.is_empty());
+
+        let on = SessionFollower::new("s1".into(), Arc::new(Outbox::default()))
+            .recording_code_mode(store.clone());
+        on.follow(&moved);
+        on.follow(&moved);
+        assert_eq!(store.snapshot().code_mode_sessions, ["s2"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pty_spawner_leaves_settings_alone_when_forgetting_an_unknown_session() {
+        let bin = tempfile::tempdir().unwrap();
+        let cwd = tempfile::tempdir().unwrap();
+        let launch = fake_claude(bin.path(), "printf ready", 0);
+        let dir = tempfile::tempdir().unwrap();
+        let mut spawner = spawner(&launch, inherited_env(), tracker(&Outbox::default()), None);
+        spawner.settings = Arc::new(SettingsStore::load(dir.path().to_path_buf()).unwrap());
+        spawner.settings.set_code_mode(false).unwrap();
+        let file = dir.path().join("settings.json");
+        std::fs::remove_file(&file).unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let sink = ExitSink(Arc::new(Mutex::new(Vec::new())), Mutex::new(tx));
+
+        let mut process = spawner
+            .spawn(cwd.path(), &SessionId("new".into()), false, Box::new(sink))
+            .expect("spawned");
+        process.close();
+
+        assert!(!file.exists(), "settings.json was rewritten");
+    }
+
     fn settings(mode: PermissionMode, code_mode: bool, sessions: &[&str]) -> Settings {
         Settings {
             permission_mode: mode,
@@ -1083,7 +1142,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap().keep();
         PtySpawner {
             launch,
-            settings: Box::leak(Box::new(SettingsStore::load(dir).unwrap())),
+            settings: Arc::new(SettingsStore::load(dir).unwrap()),
             env,
             cols: 200,
             rows: 24,
