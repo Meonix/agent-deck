@@ -1,0 +1,235 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import type { UpdateResult, VersionInfo } from "../api/sessions";
+import type { WorkspacesClient } from "../api/workspaces";
+import App from "../App";
+import { labels } from "../labels";
+import { fakeAdapter, fakeSessions } from "../test/fakes";
+import { formatSize } from "./attachments";
+import { CHECKED_VERSION } from "./claudeScreenText";
+import { SettingsDialog } from "./SettingsDialog";
+
+const info = (over: Partial<VersionInfo> = {}): VersionInfo => ({
+  installed: "2.1.332",
+  installedError: null,
+  latest: "2.1.340",
+  latestError: null,
+  ...over,
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => (resolve = r));
+  return { promise, resolve };
+}
+
+const dialog = () => screen.getByRole("dialog", { name: labels.settings });
+const updateButton = () => within(dialog()).getByRole("button", { name: /Update ngay|Đang update/ });
+const clearButton = () => within(dialog()).getByRole("button", { name: labels.clearFiles });
+
+function renderDialog(over: Parameters<typeof fakeSessions>[0] = {}) {
+  const client = fakeSessions({ claudeVersionInfo: vi.fn(async () => info()), ...over });
+  const onClose = vi.fn();
+  render(<SettingsDialog client={client} onClose={onClose} />);
+  return { client, onClose };
+}
+
+const workspaces = (): WorkspacesClient => ({
+  list: vi.fn(async () => []),
+  pickFolder: vi.fn(async () => null),
+  add: vi.fn(async () => ({ outcome: "added" as const, id: "w" })),
+  remove: vi.fn(async () => ({ ok: true as const })),
+});
+
+describe("Settings button and dialog (SRS-FR-145)", () => {
+  it("opens from Cài đặt at the Sidebar foot and closes with Esc, focus back on the button", async () => {
+    const user = userEvent.setup();
+    const sessions = fakeSessions();
+    render(<App workspaces={workspaces()} sessions={sessions} createTerminal={() => fakeAdapter()} />);
+    const sidebar = screen.getByRole("complementary", { name: labels.sidebar });
+    const button = within(sidebar).getByRole("button", { name: labels.settings });
+    expect(screen.queryByRole("dialog", { name: labels.settings })).toBeNull();
+
+    await user.click(button);
+    expect(dialog()).toBeInTheDocument();
+    expect(within(dialog()).getByText(labels.settingsApplyLater)).toBeInTheDocument();
+    expect(await within(dialog()).findByRole("radio", { name: /Auto/ })).toBeChecked();
+    expect(within(dialog()).getByRole("switch", { name: labels.codeMode })).toBeInTheDocument();
+    expect(within(dialog()).getByText(labels.clearFilesHeading)).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: labels.settings })).toBeNull();
+    expect(button).toHaveFocus();
+  });
+
+  it("closes with ×", async () => {
+    const user = userEvent.setup();
+    const { onClose } = renderDialog();
+    await user.click(within(dialog()).getByRole("button", { name: labels.close }));
+    expect(onClose).toHaveBeenCalled();
+  });
+});
+
+describe("Default permission mode (SRS-FR-177)", () => {
+  it("shows the saved mode and saves a new choice at once", async () => {
+    const user = userEvent.setup();
+    const { client } = renderDialog({
+      getSettings: vi.fn(async () => ({ version: 1, permissionMode: "default" as const, codeMode: true, codeModeSessions: [] })),
+    });
+    expect(await screen.findByRole("radio", { name: new RegExp(labels.permissionModes.default) })).toBeChecked();
+    await user.click(screen.getByRole("radio", { name: new RegExp(labels.permissionModes.acceptEdits) }));
+    expect(client.setPermissionMode).toHaveBeenCalledWith("acceptEdits");
+    expect(screen.getByRole("radio", { name: new RegExp(labels.permissionModes.acceptEdits) })).toBeChecked();
+  });
+
+  it("goes back to the saved mode when saving fails", async () => {
+    const user = userEvent.setup();
+    renderDialog({ setPermissionMode: vi.fn(async () => Promise.reject("io")) });
+    const auto = await screen.findByRole("radio", { name: new RegExp(labels.permissionModes.auto) });
+    await user.click(screen.getByRole("radio", { name: new RegExp(labels.permissionModes.default) }));
+    await waitFor(() => expect(auto).toBeChecked());
+  });
+});
+
+describe("Code Mode (SRS-FR-181)", () => {
+  it("is on by default and turning it off calls the client", async () => {
+    const user = userEvent.setup();
+    const { client } = renderDialog();
+    const toggle = screen.getByRole("switch", { name: labels.codeMode });
+    await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
+    await user.click(toggle);
+    expect(client.setCodeMode).toHaveBeenCalledWith(false);
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("turns back on", async () => {
+    const user = userEvent.setup();
+    const { client } = renderDialog({
+      getSettings: vi.fn(async () => ({ version: 1, permissionMode: "auto" as const, codeMode: false, codeModeSessions: [] })),
+    });
+    const toggle = screen.getByRole("switch", { name: labels.codeMode });
+    await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "false"));
+    await user.click(toggle);
+    expect(client.setCodeMode).toHaveBeenCalledWith(true);
+  });
+});
+
+describe("Claude Code version (SRS-FR-178, SRS-FR-183, SRS-FR-187)", () => {
+  it("shows the version in use and the latest", async () => {
+    renderDialog();
+    expect(await screen.findByText(labels.versionLine("2.1.332", "2.1.340"))).toBeInTheDocument();
+    expect(screen.getByText("Đang dùng 2.1.332 · Mới nhất 2.1.340")).toBeInTheDocument();
+  });
+
+  it("says when the latest cannot be read and keeps Update ngay available", async () => {
+    renderDialog({ claudeVersionInfo: vi.fn(async () => info({ latest: null, latestError: "offline" })) });
+    expect(await screen.findByText(labels.latestFailed)).toBeInTheDocument();
+    expect(screen.getByText("Đang dùng 2.1.332")).toBeInTheDocument();
+    expect(updateButton()).toBeEnabled();
+  });
+
+  it("locks Update ngay while the versions are being read", async () => {
+    const pending = deferred<VersionInfo>();
+    renderDialog({ claudeVersionInfo: vi.fn(() => pending.promise) });
+    expect(updateButton()).toBeDisabled();
+    pending.resolve(info());
+    await waitFor(() => expect(updateButton()).toBeEnabled());
+  });
+
+  it("shows why the version in use cannot be read", async () => {
+    renderDialog({ claudeVersionInfo: vi.fn(async () => info({ installed: null, installedError: "Không tìm thấy Claude Code" })) });
+    expect(await screen.findByText("Không tìm thấy Claude Code")).toBeInTheDocument();
+    expect(screen.queryByText(new RegExp(labels.versionDiffers(CHECKED_VERSION)))).toBeNull();
+  });
+
+  it("shows the chip while the version in use differs from the checked one", async () => {
+    expect(CHECKED_VERSION).toBe("2.1.332");
+    renderDialog({ claudeVersionInfo: vi.fn(async () => info({ installed: "2.1.340" })) });
+    expect(await screen.findByText("Khác bản đã kiểm 2.1.332")).toBeInTheDocument();
+  });
+
+  it("shows no chip on the checked version", async () => {
+    renderDialog();
+    await screen.findByText(labels.versionLine("2.1.332", "2.1.340"));
+    expect(screen.queryByText(/Khác bản đã kiểm/)).toBeNull();
+  });
+});
+
+describe("Update Claude Code (SRS-FR-184, SRS-FR-185, SRS-FR-186)", () => {
+  it("never updates without a click", async () => {
+    const { client } = renderDialog();
+    await screen.findByText(labels.versionLine("2.1.332", "2.1.340"));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(client.updateClaudeCode).not.toHaveBeenCalled();
+  });
+
+  it("locks the button while the update runs, then shows the new version", async () => {
+    const user = userEvent.setup();
+    const pending = deferred<UpdateResult>();
+    const { client } = renderDialog({ updateClaudeCode: vi.fn(() => pending.promise) });
+    await waitFor(() => expect(updateButton()).toBeEnabled());
+    await user.click(updateButton());
+    expect(updateButton()).toBeDisabled();
+    expect(updateButton()).toHaveTextContent(labels.updating);
+    await user.click(updateButton());
+    expect(client.updateClaudeCode).toHaveBeenCalledTimes(1);
+
+    pending.resolve({ kind: "updated", version: "2.1.340" });
+    expect(await screen.findByText(labels.versionLine("2.1.340", "2.1.340"))).toBeInTheDocument();
+    expect(screen.getByText(labels.updatedTo("2.1.340"))).toBeInTheDocument();
+    expect(screen.getByText(labels.versionDiffers(CHECKED_VERSION))).toBeInTheDocument();
+    expect(updateButton()).toBeEnabled();
+  });
+
+  it("says when it is already the latest and keeps the version", async () => {
+    const user = userEvent.setup();
+    renderDialog({ updateClaudeCode: vi.fn(async () => ({ kind: "alreadyLatest" as const, version: "2.1.332" })) });
+    await waitFor(() => expect(updateButton()).toBeEnabled());
+    await user.click(updateButton());
+    expect(await screen.findByText(labels.alreadyLatest)).toBeInTheDocument();
+    expect(screen.getByText(labels.versionLine("2.1.332", "2.1.340"))).toBeInTheDocument();
+  });
+
+  it("shows the failure reason, keeps the version and does not retry", async () => {
+    const user = userEvent.setup();
+    const { client } = renderDialog({
+      updateClaudeCode: vi.fn(async () => ({ kind: "failed" as const, reason: "không kết nối được máy chủ tải về" })),
+    });
+    await waitFor(() => expect(updateButton()).toBeEnabled());
+    await user.click(updateButton());
+    expect(await screen.findByText(labels.updateFailed("không kết nối được máy chủ tải về"))).toBeInTheDocument();
+    expect(screen.getByText(labels.versionLine("2.1.332", "2.1.340"))).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(client.updateClaudeCode).toHaveBeenCalledTimes(1);
+    expect(updateButton()).toBeEnabled();
+  });
+
+  it("shows a rejected call as a failure", async () => {
+    const user = userEvent.setup();
+    renderDialog({ updateClaudeCode: vi.fn(async () => Promise.reject("boom")) });
+    await waitFor(() => expect(updateButton()).toBeEnabled());
+    await user.click(updateButton());
+    expect(await screen.findByText(labels.updateFailed("boom"))).toBeInTheDocument();
+  });
+});
+
+describe("Clear Prompt Files (SRS-FR-179)", () => {
+  it("disables Dọn when nothing qualifies", async () => {
+    renderDialog();
+    expect(await screen.findByText(labels.nothingToClear)).toBeInTheDocument();
+    expect(clearButton()).toBeDisabled();
+  });
+
+  it("shows what qualifies, clears it and shows the space freed", async () => {
+    const user = userEvent.setup();
+    const bytes = 84 * 1024 * 1024;
+    const summary = vi.fn().mockResolvedValueOnce({ count: 25, bytes }).mockResolvedValue({ count: 0, bytes: 0 });
+    const { client } = renderDialog({ promptFilesSummary: summary, clearPromptFiles: vi.fn(async () => bytes) });
+    expect(await screen.findByText(labels.filesToClear(25, formatSize(bytes)))).toBeInTheDocument();
+    await user.click(clearButton());
+    expect(client.clearPromptFiles).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText(labels.freed(formatSize(bytes)))).toBeInTheDocument();
+    expect(clearButton()).toBeDisabled();
+  });
+});

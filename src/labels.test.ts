@@ -98,3 +98,18 @@ describe("Approval labels (CR-016)", () => {
     expect(labels.planHeading).toBe("Kế hoạch chờ duyệt");
   });
 });
+
+describe("Settings Page labels (CR-024)", () => {
+  it("uses the SRS wording", () => {
+    expect(labels.settings).toBe("Cài đặt");
+    expect(labels.permissionModes).toEqual({ default: "Thủ công", acceptEdits: "Tự sửa file", auto: "Auto" });
+    expect(labels.updateNow).toBe("Update ngay");
+    expect(labels.alreadyLatest).toBe("Đã là bản mới nhất");
+    expect(labels.latestFailed).toBe("Không lấy được bản mới nhất");
+    expect(labels.versionLine("2.1.332", "2.1.340")).toBe("Đang dùng 2.1.332 · Mới nhất 2.1.340");
+    expect(labels.versionLine("2.1.332", null)).toBe("Đang dùng 2.1.332");
+    expect(labels.versionDiffers("2.1.332")).toBe("Khác bản đã kiểm 2.1.332");
+    expect(labels.freed("4 MB")).toBe("Đã giải phóng 4 MB");
+    expect(labels.nothingToClear).toBe("Không có file cần dọn");
+  });
+});

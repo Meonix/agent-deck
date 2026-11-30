@@ -3,6 +3,9 @@
  * Code rewords a dialog, this is the one place to change.
  */
 
+/** The Claude Code version these patterns were checked on; the Settings Page flags any other (SRS-FR-187). */
+export const CHECKED_VERSION = "2.1.332";
+
 /** The question above a permission's menu: a command, a new file, or an edit. */
 export const PERMISSION_QUESTION = /^\s*Do you want to (proceed|create .+|make this edit to .+)\?$/;
 /** The footer under a permission's menu. */

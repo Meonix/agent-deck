@@ -140,6 +140,11 @@ export function fakeSessions(over: Partial<SessionsClient> & { started?: boolean
     copyPromptFile: vi.fn(async (path: string) => ({ path: `/prompt-files/1-0/${path.split("/").pop()}`, name: path.split("/").pop() ?? "file", size: 1 })),
     promptFilesSummary: vi.fn(async () => ({ count: 0, bytes: 0 })),
     clearPromptFiles: vi.fn(async () => 0),
+    getSettings: vi.fn(async () => ({ version: 1, permissionMode: "auto" as const, codeMode: true, codeModeSessions: [] })),
+    setPermissionMode: vi.fn(async () => {}),
+    setCodeMode: vi.fn(async () => {}),
+    claudeVersionInfo: vi.fn(async () => ({ installed: "2.1.332", installedError: null, latest: "2.1.332", latestError: null })),
+    updateClaudeCode: vi.fn(async () => ({ kind: "alreadyLatest" as const, version: "2.1.332" })),
     list: vi.fn(async () => ({ sessions: [], unreadable: 0 })),
     deleteSession: vi.fn(async () => {}),
     openShell: vi.fn(async (paneId: string) => {

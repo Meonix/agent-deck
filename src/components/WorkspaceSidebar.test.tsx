@@ -535,6 +535,7 @@ describe("Open the Session Chooser (CR-016)", () => {
           onReopen={vi.fn()}
           onUnstash={vi.fn()}
           onOpenChooser={onOpenChooser}
+          onOpenSettings={vi.fn()}
           covered={false}
           hidden={false}
         />

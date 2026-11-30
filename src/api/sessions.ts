@@ -26,6 +26,21 @@ export type SavedFile = { path: string; name: string; size: number };
 export type SessionRow = { id: string; title: string; lastActivity: number };
 export type SessionListing = { sessions: SessionRow[]; unreadable: number };
 
+export type PermissionMode = "default" | "acceptEdits" | "auto";
+export type Settings = { version: number; permissionMode: PermissionMode; codeMode: boolean; codeModeSessions: string[] };
+/** Each version, or the reason it could not be read. */
+export type VersionInfo = {
+  installed: string | null;
+  installedError: string | null;
+  latest: string | null;
+  latestError: string | null;
+};
+/** "busy": another update is still running. */
+export type UpdateResult =
+  | { kind: "updated" | "alreadyLatest"; version: string }
+  | { kind: "failed"; reason: string }
+  | { kind: "busy" };
+
 export interface PaneStream {
   onOutput(cb: (bytes: Uint8Array) => void): void;
   onExit(cb: (code: number | null) => void): void;
@@ -69,6 +84,14 @@ export interface SessionsClient {
   promptFilesSummary(): Promise<{ count: number; bytes: number }>;
   /** Deletes them and resolves with the bytes freed (SRS-FR-179, SRS-FR-180). */
   clearPromptFiles(): Promise<number>;
+  getSettings(): Promise<Settings>;
+  /** Applies to sessions opened afterwards (SRS-FR-177). */
+  setPermissionMode(mode: PermissionMode): Promise<void>;
+  /** Applies to sessions opened afterwards (SRS-FR-181). */
+  setCodeMode(on: boolean): Promise<void>;
+  claudeVersionInfo(): Promise<VersionInfo>;
+  /** Runs `claude update`; only ever on the user's click (SRS-FR-186). */
+  updateClaudeCode(): Promise<UpdateResult>;
   /** The workspace's Claude Code sessions, newest first; rejects with "folder_missing". */
   list(workspaceId: string): Promise<SessionListing>;
   /**
@@ -294,6 +317,11 @@ export const tauriSessionsClient: SessionsClient = {
   copyPromptFile: (path, paneId) => invoke<SavedFile>("copy_prompt_file", { path, paneId }),
   promptFilesSummary: () => invoke<{ count: number; bytes: number }>("prompt_files_summary"),
   clearPromptFiles: () => invoke<number>("clear_prompt_files"),
+  getSettings: () => invoke<Settings>("get_settings"),
+  setPermissionMode: (mode) => invoke<void>("set_permission_mode", { mode }),
+  setCodeMode: (on) => invoke<void>("set_code_mode", { on }),
+  claudeVersionInfo: () => invoke<VersionInfo>("claude_version_info"),
+  updateClaudeCode: () => invoke<UpdateResult>("update_claude_code"),
   list: (workspaceId) => invoke<SessionListing>("list_sessions", { workspaceId }),
   deleteSession: (workspaceId, sessionId, paneId) =>
     invoke<void>("delete_session", { workspaceId, sessionId, paneId: paneId ?? null }),

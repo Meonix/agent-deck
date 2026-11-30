@@ -6,6 +6,7 @@ import type { ZoomClient } from "./api/zoom";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { PaneGrid } from "./components/PaneGrid";
 import { SessionChooser } from "./components/SessionChooser";
+import { SettingsDialog } from "./components/SettingsDialog";
 import { TerminalPane, UNTITLED, type PaneEntry, type TerminalAdapterFactory } from "./components/TerminalPane";
 import { ToastProvider, useToast } from "./components/Toast";
 import { folderTree, maximizedBadge } from "./components/statusHighlight";
@@ -283,8 +284,10 @@ function Workbench({ workspaces: workspacesClient, sessions, createTerminal: mak
       onCancel={cancelClose}
     />
   ) : null;
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const closeSettings = useCallback(() => setSettingsOpen(false), []);
   // Hidden under a dialog, the Sidebar would take the opener that closing hands focus back to.
-  const sidebar = useSidebarToggle(mac ?? false, chooserWorkspace !== null || dialog !== null);
+  const sidebar = useSidebarToggle(mac ?? false, chooserWorkspace !== null || dialog !== null || settingsOpen);
 
   return (
     <div className={`flex-1 min-h-0 relative grid gap-oneui p-oneui bg-canvas ${gridColumns(sidebar.shown)}`}>
@@ -297,6 +300,7 @@ function Workbench({ workspaces: workspacesClient, sessions, createTerminal: mak
         onReopen={reopenStashed}
         onUnstash={stash.remove}
         onOpenChooser={chooser.open}
+        onOpenSettings={() => setSettingsOpen(true)}
         covered={panes.maximizedId !== null}
       />
       {/* After the Sidebar, so Tab reaches its rows first; absolute, so it takes no grid column. */}
@@ -360,6 +364,7 @@ function Workbench({ workspaces: workspacesClient, sessions, createTerminal: mak
           deletingSelection={deletingSelection}
         />
       )}
+      {settingsOpen && <SettingsDialog client={sessions} onClose={closeSettings} />}
       {dialog}
     </div>
   );

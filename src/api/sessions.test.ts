@@ -184,6 +184,22 @@ describe("tauriSessionsClient (5.1)", () => {
       ["clear_prompt_files"],
     ]);
   });
+
+  it("maps the settings and Claude Code version calls to their commands", async () => {
+    tauri.invoke.mockResolvedValue(undefined);
+    await tauriSessionsClient.getSettings();
+    await tauriSessionsClient.setPermissionMode("acceptEdits");
+    await tauriSessionsClient.setCodeMode(false);
+    await tauriSessionsClient.claudeVersionInfo();
+    await tauriSessionsClient.updateClaudeCode();
+    expect(tauri.invoke.mock.calls).toEqual([
+      ["get_settings"],
+      ["set_permission_mode", { mode: "acceptEdits" }],
+      ["set_code_mode", { on: false }],
+      ["claude_version_info"],
+      ["update_claude_code"],
+    ]);
+  });
 });
 
 describe("session messages (SRS-FR-084)", () => {

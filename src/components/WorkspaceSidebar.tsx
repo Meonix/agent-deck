@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, FolderPlus, Plus, X } from "lucide-react";
+import { ChevronDown, ChevronRight, FolderPlus, Plus, Settings, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import type { Workspace } from "../api/workspaces";
 import { labels } from "../labels";
@@ -26,13 +26,15 @@ type Props = {
   onUnstash(sessionId: string): void;
   /** + on a workspace row, or its name: opens that workspace's Session Chooser (SRS-FR-007). */
   onOpenChooser(workspace: Workspace, opener: HTMLElement): void;
+  /** Cài đặt at the Sidebar foot (SRS-FR-145). */
+  onOpenSettings(): void;
   /** A maximized pane is drawn over the sidebar; keep keyboard focus out of it. */
   covered: boolean;
   /** SRS-FR-088: kept mounted, so its scroll and state survive a hide. */
   hidden: boolean;
 };
 
-export function WorkspaceSidebar({ workspaces, tree, focusedPaneId, onJump, onReopen, onUnstash, onOpenChooser, covered, hidden }: Props) {
+export function WorkspaceSidebar({ workspaces, tree, focusedPaneId, onJump, onReopen, onUnstash, onOpenChooser, onOpenSettings, covered, hidden }: Props) {
   const { items, selected, addFolder, removeFolder } = workspaces;
   // Fold state lives only as long as the app runs: a fresh launch shows every Session Row (SRS-FR-142).
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
@@ -136,6 +138,17 @@ export function WorkspaceSidebar({ workspaces, tree, focusedPaneId, onJump, onRe
         >
           <FolderPlus {...ICON} />
           {labels.addFolder}
+        </button>
+      </div>
+      {/* Thêm folder stays at the end of the tree (workspace-list spec); only Cài đặt is pinned to the foot. */}
+      <div className="flex shrink-0 justify-end p-2 text-[13px]">
+        <button
+          title={labels.settings}
+          onClick={onOpenSettings}
+          className={`flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-row px-3 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors ${FOCUS}`}
+        >
+          <Settings {...ICON} />
+          {labels.settings}
         </button>
       </div>
     </aside>
