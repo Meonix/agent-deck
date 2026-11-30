@@ -7,6 +7,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use serde::Serialize;
+use serde_json::{Value, json};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager, State};
 
@@ -17,6 +18,7 @@ use crate::launcher::{find_claude, login_shell_path_with, session_env};
 use crate::pane_chat::{PaneChat, reported_session, send_unreadable};
 use crate::pane_status::{StatusOut, StatusTracker, exit_json, now_ms};
 use crate::panes::{OpenError, PaneId, SessionId, Spawner, Start, close_in_parallel, resume_id};
+use crate::settings::{Settings, SettingsStore};
 use crate::pty::{OutputSink, PaneProcess, ProcessKiller, PtySession, SpawnSpec};
 use crate::session_title::{UNTITLED, session_title};
 use crate::shell::{Activity, ShellError, ShellProcess, ShellSpawner, spawn_shell};
@@ -315,6 +317,7 @@ fn open_blocking(
         ));
         let spawner = PtySpawner {
             launch,
+            settings: &state.settings,
             env,
             cols,
             rows,
@@ -345,6 +348,7 @@ fn open_error(e: OpenError) -> String {
         OpenError::WorkspaceMissing => "folder_missing",
         OpenError::WorkspaceNotFound => "not_found",
         OpenError::AlreadyOpen(_) => "already_open",
+        OpenError::CodeModeOff => "code_mode_off",
     }
     .to_string()
 }
@@ -449,12 +453,39 @@ fn inherited_env() -> Vec<(String, String)> {
         .collect()
 }
 
+const CODE_MODE_ENV: &str = "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE";
+
+/// Every Claude Code argument the app chooses for a session; `hooks_json` is merged, not replaced.
+fn session_args(
+    settings: &Settings,
+    hooks_json: Option<Value>,
+    session_id: &str,
+    resume: bool,
+) -> Result<Vec<String>, OpenError> {
+    let code_mode = settings.code_mode;
+    if resume && !code_mode && settings.code_mode_sessions.iter().any(|s| s == session_id) {
+        return Err(OpenError::CodeModeOff);
+    }
+    // In the inline settings, not the process env: `--settings` outranks the user's own `env`.
+    let mut inline = hooks_json.unwrap_or_else(|| json!({}));
+    inline["env"] = json!({ CODE_MODE_ENV: if code_mode { "1" } else { "0" } });
+    Ok(vec![
+        "--permission-mode".into(),
+        settings.permission_mode.as_arg().into(),
+        "--settings".into(),
+        inline.to_string(),
+        if resume { "--resume" } else { "--session-id" }.into(),
+        session_id.into(),
+    ])
+}
+
 struct PtySpawner<'a> {
     launch: &'a Launch,
     env: Vec<(String, String)>,
     cols: u16,
     rows: u16,
     tracker: Arc<StatusTracker>,
+    settings: &'a SettingsStore,
     /// None when the listener could not start: spawn without hooks (D2, D5).
     hooks: Option<Arc<HookServer>>,
     session_out: Arc<dyn StatusOut>,
@@ -465,6 +496,10 @@ struct PtySpawner<'a> {
 }
 
 impl Spawner for PtySpawner<'_> {
+    fn preflight(&self, session_id: &SessionId, resume: bool) -> Result<(), OpenError> {
+        session_args(&self.settings.snapshot(), None, &session_id.0, resume).map(|_| ())
+    }
+
     fn spawn(
         &self,
         cwd: &Path,
@@ -473,7 +508,8 @@ impl Spawner for PtySpawner<'_> {
         sink: Box<dyn OutputSink>,
     ) -> Option<Box<dyn PaneProcess>> {
         let program = self.launch.claude.clone()?;
-        let mut args = Vec::new();
+        let settings = self.settings.snapshot();
+        let mut hooks_json = None;
         let follower = Arc::new(SessionFollower::new(
             session_id.0.clone(),
             self.session_out.clone(),
@@ -504,16 +540,23 @@ impl Spawner for PtySpawner<'_> {
             server.register(&token, Arc::new(sink));
             let status_token = uuid::Uuid::new_v4().to_string();
             server.register(&status_token, Arc::new(StatusLineSink(activity)));
-            args.push("--settings".into());
-            args.push(hook_settings(
+            hooks_json = serde_json::from_str(&hook_settings(
                 &server.url_for(&token),
                 &server.url_for(&status_token),
                 user_line.as_ref(),
-            ));
+            ))
+            .ok();
             (server.clone(), [token, status_token])
         });
-        args.push(if resume { "--resume" } else { "--session-id" }.into());
-        args.push(session_id.0.clone());
+        let args = match session_args(&settings, hooks_json, &session_id.0, resume) {
+            Ok(args) => args,
+            Err(_) => {
+                if let Some((server, tokens)) = hook {
+                    tokens.iter().for_each(|t| server.unregister(t));
+                }
+                return None;
+            }
+        };
         let spec = SpawnSpec {
             program,
             args,
@@ -529,6 +572,14 @@ impl Spawner for PtySpawner<'_> {
         match PtySession::spawn(spec, sink) {
             Ok(session) => {
                 let killer = session.killer();
+                let recorded = if settings.code_mode {
+                    self.settings.record_code_mode_session(&session_id.0)
+                } else {
+                    self.settings.forget_code_mode_session(&session_id.0)
+                };
+                if let Err(e) = recorded {
+                    crate::diag::warn("pane", &format!("Code Mode session not recorded: {e}"));
+                }
                 match &chat {
                     Some(chat) => chat.start(),
                     None => send_unreadable(self.session_out.as_ref()),
@@ -823,6 +874,7 @@ impl Drop for QueuedProcess {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::PermissionMode;
     use std::time::Instant;
 
     #[derive(Debug, PartialEq)]
@@ -901,7 +953,6 @@ mod tests {
 
     #[test]
     fn follower_moves_to_the_session_claude_code_reports() {
-        use serde_json::{Value, json};
         let out = Outbox::default();
         let follower = SessionFollower::new("s1".into(), Arc::new(out.clone()));
         follower.follow(&json!({"hook_event_name": "SessionStart", "session_id": "s1"}));
@@ -918,6 +969,107 @@ mod tests {
         assert_eq!(sent, vec![json!({"session": "s2"})]);
     }
 
+    fn settings(mode: PermissionMode, code_mode: bool, sessions: &[&str]) -> Settings {
+        Settings {
+            permission_mode: mode,
+            code_mode,
+            code_mode_sessions: sessions.iter().map(|s| s.to_string()).collect(),
+            ..Settings::default()
+        }
+    }
+
+    fn args_settings(args: &[String]) -> Value {
+        let at = args.iter().position(|a| a == "--settings").expect("--settings");
+        serde_json::from_str(&args[at + 1]).unwrap()
+    }
+
+    #[test]
+    fn session_args_passes_each_permission_mode() {
+        for (mode, arg) in [
+            (PermissionMode::Default, "default"),
+            (PermissionMode::AcceptEdits, "acceptEdits"),
+            (PermissionMode::Auto, "auto"),
+        ] {
+            let args = session_args(&settings(mode, true, &[]), None, "sid", false).unwrap();
+            assert_eq!(&args[..2], ["--permission-mode", arg]);
+            assert_eq!(&args[4..], ["--session-id", "sid"]);
+        }
+    }
+
+    #[test]
+    fn session_args_merges_code_mode_env_into_the_hook_json() {
+        for (on, value) in [(true, "1"), (false, "0")] {
+            let hooks = json!({"hooks": {"Stop": []}, "statusLine": {"type": "command"}});
+            let args =
+                session_args(&settings(PermissionMode::Auto, on, &[]), Some(hooks), "sid", false)
+                    .unwrap();
+            assert_eq!(
+                args_settings(&args),
+                json!({
+                    "hooks": {"Stop": []},
+                    "statusLine": {"type": "command"},
+                    "env": {CODE_MODE_ENV: value}
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn session_args_without_hooks_passes_env_only_settings() {
+        let args = session_args(&settings(PermissionMode::Auto, true, &[]), None, "sid", true).unwrap();
+        assert_eq!(args_settings(&args), json!({"env": {CODE_MODE_ENV: "1"}}));
+        assert_eq!(&args[4..], ["--resume", "sid"]);
+    }
+
+    #[test]
+    fn session_args_blocks_resuming_a_code_mode_session_while_code_mode_is_off() {
+        let off = settings(PermissionMode::Auto, false, &["sid"]);
+        assert_eq!(session_args(&off, None, "sid", true), Err(OpenError::CodeModeOff));
+    }
+
+    #[test]
+    fn session_args_lets_everything_else_through_with_code_mode_off() {
+        let off = settings(PermissionMode::Auto, false, &["other"]);
+        assert!(session_args(&off, None, "sid", true).is_ok());
+        let guarded = settings(PermissionMode::Auto, false, &["sid"]);
+        assert!(session_args(&guarded, None, "sid", false).is_ok());
+        let on = settings(PermissionMode::Auto, true, &["sid"]);
+        assert!(session_args(&on, None, "sid", true).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pty_spawner_records_and_forgets_the_session_by_code_mode() {
+        let bin = tempfile::tempdir().unwrap();
+        let cwd = tempfile::tempdir().unwrap();
+        let launch = fake_claude(bin.path(), "printf ready", 0);
+        let spawner = spawner(&launch, inherited_env(), tracker(&Outbox::default()), None);
+        let start = |spawner: &PtySpawner, id: &str, resume: bool| {
+            let (tx, _rx) = mpsc::channel();
+            let sink = ExitSink(Arc::new(Mutex::new(Vec::new())), Mutex::new(tx));
+            spawner
+                .spawn(cwd.path(), &SessionId(id.into()), resume, Box::new(sink))
+                .map(|mut p| p.close())
+        };
+
+        assert!(start(&spawner, "sid-1", false).is_some());
+        assert_eq!(spawner.settings.snapshot().code_mode_sessions, ["sid-1"]);
+
+        spawner.settings.set_code_mode(false).unwrap();
+        assert_eq!(spawner.preflight(&SessionId("sid-1".into()), true), Err(OpenError::CodeModeOff));
+        assert!(start(&spawner, "sid-1", true).is_none());
+        assert_eq!(spawner.settings.snapshot().code_mode_sessions, ["sid-1"]);
+
+        assert!(start(&spawner, "sid-2", false).is_some());
+        assert_eq!(spawner.settings.snapshot().code_mode_sessions, ["sid-1"]);
+        assert_eq!(spawner.preflight(&SessionId("sid-2".into()), true), Ok(()));
+    }
+
+    #[test]
+    fn code_mode_off_reaches_the_frontend_as_code_mode_off() {
+        assert_eq!(open_error(OpenError::CodeModeOff), "code_mode_off");
+    }
+
     fn tracker(out: &Outbox) -> Arc<StatusTracker> {
         Arc::new(StatusTracker::new("/w".into(), Box::new(out.clone()), 1))
     }
@@ -928,8 +1080,10 @@ mod tests {
         tracker: Arc<StatusTracker>,
         hooks: Option<Arc<HookServer>>,
     ) -> PtySpawner<'a> {
+        let dir = tempfile::tempdir().unwrap().keep();
         PtySpawner {
             launch,
+            settings: Box::leak(Box::new(SettingsStore::load(dir).unwrap())),
             env,
             cols: 200,
             rows: 24,
@@ -992,7 +1146,7 @@ mod tests {
         let cwd = tempfile::tempdir().unwrap();
         let launch = fake_claude(
             bin.path(),
-            r#"printf '\001%s\037%s\037%s\037%s\037%s\002' "$#" "$1" "$2" "$PWD" "$PATH""#,
+            r#"printf '\001%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\002' "$#" "$1" "$2" "$3" "$5" "$6" "$PWD" "$PATH""#,
             7,
         );
         let out = Arc::new(Mutex::new(Vec::new()));
@@ -1015,7 +1169,10 @@ mod tests {
         assert_eq!(
             fields,
             [
-                "2".to_string(),
+                "6".to_string(),
+                "--permission-mode".into(),
+                "auto".into(),
+                "--settings".into(),
                 "--session-id".into(),
                 "sid-1".into(),
                 pwd.display().to_string(),
@@ -1032,7 +1189,7 @@ mod tests {
         let cwd = tempfile::tempdir().unwrap();
         let launch = fake_claude(
             bin.path(),
-            r#"printf '\001%s\037%s\037%s\002' "$#" "$1" "$2""#,
+            r#"printf '\001%s\037%s\037%s\037%s\037%s\002' "$#" "$1" "$3" "$5" "$6""#,
             0,
         );
         let out = Arc::new(Mutex::new(Vec::new()));
@@ -1051,7 +1208,7 @@ mod tests {
         process.write(b"\n").unwrap();
 
         assert_eq!(rx.recv_timeout(Duration::from_secs(3)).unwrap(), Some(0));
-        assert_eq!(fields, ["2", "--resume", "sid-1"]);
+        assert_eq!(fields, ["6", "--permission-mode", "--settings", "--resume", "sid-1"]);
         process.close();
     }
 
@@ -1066,7 +1223,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let launch = fake_claude(
             bin.path(),
-            r#"printf '\001%s\037%s\037%s\037%s\037%s\037%s\002' "$#" "$1" "$2" "$3" "$4" "$HOME""#,
+            r#"printf '\001%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\002' "$#" "$1" "$2" "$3" "$4" "$5" "$6" "$HOME""#,
             0,
         );
         let server = Arc::new(HookServer::start().unwrap());
@@ -1086,22 +1243,25 @@ mod tests {
             .expect("spawned");
         let fields = printed_fields(&out);
 
-        assert_eq!(fields.len(), 6, "{fields:?}");
+        assert_eq!(fields.len(), 8, "{fields:?}");
         assert_eq!(
-            [&fields[0], &fields[1], &fields[3], &fields[4], &fields[5]],
+            [&fields[0], &fields[1], &fields[2], &fields[3], &fields[5], &fields[6], &fields[7]],
             [
-                "4",
+                "6",
+                "--permission-mode",
+                "auto",
                 "--settings",
                 "--session-id",
                 "sid-1",
                 &home.path().display().to_string()
             ]
         );
-        let settings: serde_json::Value = serde_json::from_str(&fields[2]).unwrap();
+        let settings: serde_json::Value = serde_json::from_str(&fields[4]).unwrap();
+        assert_eq!(settings["env"][CODE_MODE_ENV], "1");
         let url = hook_url(&settings, "Stop");
         assert!(url.starts_with(&server.url_for("")), "{url}");
         assert!(!url.ends_with("sid-1"), "token must not be the session id");
-        assert!(fields[2].contains(&format!("'@-' {url}")), "{}", fields[2]);
+        assert!(fields[4].contains(&format!("'@-' {url}")), "{}", fields[4]);
 
         // The token in the settings reaches this pane's tracker.
         let response = post_url(&url, r#"{"hook_event_name":"SessionStart"}"#);
@@ -1167,7 +1327,7 @@ mod tests {
 
         let bin = tempfile::tempdir().unwrap();
         let cwd = tempfile::tempdir().unwrap();
-        let launch = fake_claude(bin.path(), r#"printf '\001%s\002' "$2""#, 0);
+        let launch = fake_claude(bin.path(), r#"printf '\001%s\002' "$4""#, 0);
         let server = Arc::new(HookServer::start().unwrap());
         let out = Outbox::default();
         let mut spawner = spawner(
@@ -1229,7 +1389,7 @@ mod tests {
             .unwrap();
         let launch = fake_claude(
             bin.path(),
-            r#"printf '\001%s\037%s\002' "$2" "$AGENT_DECK_STATUSLINE""#,
+            r#"printf '\001%s\037%s\002' "$4" "$AGENT_DECK_STATUSLINE""#,
             0,
         );
         let server = Arc::new(HookServer::start().unwrap());
@@ -1270,7 +1430,7 @@ mod tests {
 
         let bin = tempfile::tempdir().unwrap();
         let cwd = tempfile::tempdir().unwrap();
-        let launch = fake_claude(bin.path(), r#"printf '\001%s\002' "$2""#, 0);
+        let launch = fake_claude(bin.path(), r#"printf '\001%s\002' "$4""#, 0);
         let server = Arc::new(HookServer::start().unwrap());
         let spawner = spawner(
             &launch,

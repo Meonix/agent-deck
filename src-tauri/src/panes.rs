@@ -23,6 +23,8 @@ pub enum OpenError {
     WorkspaceNotFound,
     /// A pane is already running the session asked to resume.
     AlreadyOpen(PaneId),
+    /// The session last ran with Code Mode on and Code Mode is now off (SRS-FR-182).
+    CodeModeOff,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,6 +63,11 @@ pub trait Spawner {
         resume: bool,
         sink: Box<dyn OutputSink>,
     ) -> Option<Box<dyn PaneProcess>>;
+
+    /// Refuses a start before a pane is registered for it.
+    fn preflight(&self, _session_id: &SessionId, _resume: bool) -> Result<(), OpenError> {
+        Ok(())
+    }
 }
 
 impl Pane {
@@ -138,6 +145,7 @@ impl PaneRegistry {
                 (id, true)
             }
         };
+        spawner.preflight(&session_id, resume)?;
         let ended = Arc::new(AtomicBool::new(false));
         let sink = Box::new(EndSink {
             ended: ended.clone(),
