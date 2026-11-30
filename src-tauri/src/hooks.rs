@@ -336,6 +336,10 @@ fn drain(stream: &mut TcpStream) {
 /// plain success (`'@-'` is quoted for PowerShell). No answer is read, so whatever
 /// takes a dead app's port cannot allow a tool.
 pub fn hook_settings(url: &str, status_url: &str, user: Option<&UserStatusLine>) -> String {
+    hook_settings_value(url, status_url, user).to_string()
+}
+
+pub fn hook_settings_value(url: &str, status_url: &str, user: Option<&UserStatusLine>) -> Value {
     let handler = |event: &str| {
         let command = format!("{CURL} -s -m 3 -o {DISCARD} -X POST --data-binary '@-' {url}; exit 0");
         // `SessionStart` runs only command hooks, and nothing waits on it.
@@ -355,7 +359,7 @@ pub fn hook_settings(url: &str, status_url: &str, user: Option<&UserStatusLine>)
     if let Some(interval) = user.and_then(|u| u.refresh_interval.clone()) {
         status_line["refreshInterval"] = interval;
     }
-    json!({ "hooks": hooks, "statusLine": status_line }).to_string()
+    json!({ "hooks": hooks, "statusLine": status_line })
 }
 
 /// Posts the status line input, then runs the user's own command from `STATUS_LINE_ENV`

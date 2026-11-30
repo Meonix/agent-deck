@@ -13,7 +13,7 @@ use tauri::{AppHandle, Manager, State};
 
 use crate::activity::{PaneActivity, StatusLineSink};
 use crate::commands::AppState;
-use crate::hooks::{HookServer, HookSink, hook_settings};
+use crate::hooks::{HookServer, HookSink, hook_settings_value};
 use crate::launcher::{find_claude, login_shell_path_with, session_env};
 use crate::pane_chat::{PaneChat, reported_session, send_unreadable};
 use crate::pane_status::{StatusOut, StatusTracker, exit_json, now_ms};
@@ -455,28 +455,33 @@ fn inherited_env() -> Vec<(String, String)> {
 
 const CODE_MODE_ENV: &str = "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE";
 
+/// Claude Code will not resume a Code Mode session while Code Mode is off (SRS-FR-182).
+fn resume_guard(settings: &Settings, session_id: &str, resume: bool) -> Result<(), OpenError> {
+    let ran_with_code_mode = settings.code_mode_sessions.iter().any(|s| s == session_id);
+    if resume && !settings.code_mode && ran_with_code_mode {
+        return Err(OpenError::CodeModeOff);
+    }
+    Ok(())
+}
+
 /// Every Claude Code argument the app chooses for a session; `hooks_json` is merged, not replaced.
 fn session_args(
     settings: &Settings,
     hooks_json: Option<Value>,
     session_id: &str,
     resume: bool,
-) -> Result<Vec<String>, OpenError> {
-    let code_mode = settings.code_mode;
-    if resume && !code_mode && settings.code_mode_sessions.iter().any(|s| s == session_id) {
-        return Err(OpenError::CodeModeOff);
-    }
+) -> Vec<String> {
     // In the inline settings, not the process env: `--settings` outranks the user's own `env`.
     let mut inline = hooks_json.unwrap_or_else(|| json!({}));
-    inline["env"] = json!({ CODE_MODE_ENV: if code_mode { "1" } else { "0" } });
-    Ok(vec![
+    inline["env"] = json!({ CODE_MODE_ENV: if settings.code_mode { "1" } else { "0" } });
+    vec![
         "--permission-mode".into(),
         settings.permission_mode.as_arg().into(),
         "--settings".into(),
         inline.to_string(),
         if resume { "--resume" } else { "--session-id" }.into(),
         session_id.into(),
-    ])
+    ]
 }
 
 struct PtySpawner<'a> {
@@ -497,7 +502,7 @@ struct PtySpawner<'a> {
 
 impl Spawner for PtySpawner<'_> {
     fn preflight(&self, session_id: &SessionId, resume: bool) -> Result<(), OpenError> {
-        session_args(&self.settings.snapshot(), None, &session_id.0, resume).map(|_| ())
+        resume_guard(&self.settings.snapshot(), &session_id.0, resume)
     }
 
     fn spawn(
@@ -509,6 +514,7 @@ impl Spawner for PtySpawner<'_> {
     ) -> Option<Box<dyn PaneProcess>> {
         let program = self.launch.claude.clone()?;
         let settings = self.settings.snapshot();
+        resume_guard(&settings, &session_id.0, resume).ok()?;
         let mut hooks_json = None;
         let mut follower = SessionFollower::new(session_id.0.clone(), self.session_out.clone());
         if settings.code_mode {
@@ -541,24 +547,14 @@ impl Spawner for PtySpawner<'_> {
             server.register(&token, Arc::new(sink));
             let status_token = uuid::Uuid::new_v4().to_string();
             server.register(&status_token, Arc::new(StatusLineSink(activity)));
-            hooks_json = serde_json::from_str(&hook_settings(
+            hooks_json = Some(hook_settings_value(
                 &server.url_for(&token),
                 &server.url_for(&status_token),
                 user_line.as_ref(),
-            ))
-            .map_err(|e| crate::diag::warn("pane", &format!("hook settings not valid JSON: {e}")))
-            .ok();
+            ));
             (server.clone(), [token, status_token])
         });
-        let args = match session_args(&settings, hooks_json, &session_id.0, resume) {
-            Ok(args) => args,
-            Err(_) => {
-                if let Some((server, tokens)) = hook {
-                    tokens.iter().for_each(|t| server.unregister(t));
-                }
-                return None;
-            }
-        };
+        let args = session_args(&settings, hooks_json, &session_id.0, resume);
         let spec = SpawnSpec {
             program,
             args,
@@ -1050,7 +1046,7 @@ mod tests {
             (PermissionMode::AcceptEdits, "acceptEdits"),
             (PermissionMode::Auto, "auto"),
         ] {
-            let args = session_args(&settings(mode, true, &[]), None, "sid", false).unwrap();
+            let args = session_args(&settings(mode, true, &[]), None, "sid", false);
             assert_eq!(&args[..2], ["--permission-mode", arg]);
             assert_eq!(&args[4..], ["--session-id", "sid"]);
         }
@@ -1061,8 +1057,7 @@ mod tests {
         for (on, value) in [(true, "1"), (false, "0")] {
             let hooks = json!({"hooks": {"Stop": []}, "statusLine": {"type": "command"}});
             let args =
-                session_args(&settings(PermissionMode::Auto, on, &[]), Some(hooks), "sid", false)
-                    .unwrap();
+                session_args(&settings(PermissionMode::Auto, on, &[]), Some(hooks), "sid", false);
             assert_eq!(
                 args_settings(&args),
                 json!({
@@ -1076,25 +1071,25 @@ mod tests {
 
     #[test]
     fn session_args_without_hooks_passes_env_only_settings() {
-        let args = session_args(&settings(PermissionMode::Auto, true, &[]), None, "sid", true).unwrap();
+        let args = session_args(&settings(PermissionMode::Auto, true, &[]), None, "sid", true);
         assert_eq!(args_settings(&args), json!({"env": {CODE_MODE_ENV: "1"}}));
         assert_eq!(&args[4..], ["--resume", "sid"]);
     }
 
     #[test]
-    fn session_args_blocks_resuming_a_code_mode_session_while_code_mode_is_off() {
+    fn resume_guard_blocks_resuming_a_code_mode_session_while_code_mode_is_off() {
         let off = settings(PermissionMode::Auto, false, &["sid"]);
-        assert_eq!(session_args(&off, None, "sid", true), Err(OpenError::CodeModeOff));
+        assert_eq!(resume_guard(&off, "sid", true), Err(OpenError::CodeModeOff));
     }
 
     #[test]
-    fn session_args_lets_everything_else_through_with_code_mode_off() {
+    fn resume_guard_lets_everything_else_through() {
         let off = settings(PermissionMode::Auto, false, &["other"]);
-        assert!(session_args(&off, None, "sid", true).is_ok());
+        assert_eq!(resume_guard(&off, "sid", true), Ok(()));
         let guarded = settings(PermissionMode::Auto, false, &["sid"]);
-        assert!(session_args(&guarded, None, "sid", false).is_ok());
+        assert_eq!(resume_guard(&guarded, "sid", false), Ok(()));
         let on = settings(PermissionMode::Auto, true, &["sid"]);
-        assert!(session_args(&on, None, "sid", true).is_ok());
+        assert_eq!(resume_guard(&on, "sid", true), Ok(()));
     }
 
     #[cfg(unix)]
