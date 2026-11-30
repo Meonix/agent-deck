@@ -1,4 +1,5 @@
 pub mod activity;
+pub mod claude_version;
 mod commands;
 pub mod diag;
 mod diag_commands;
@@ -99,6 +100,8 @@ pub fn run() {
             settings::get_settings,
             settings::set_permission_mode,
             settings::set_code_mode,
+            claude_version::claude_version_info,
+            claude_version::update_claude_code,
             pane_commands::open_pane,
             pane_commands::pane_write,
             pane_commands::pane_resize,

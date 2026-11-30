@@ -40,9 +40,9 @@ const POSTED_EVENTS: [&str; 12] = [
 
 /// `curl` in PowerShell is an alias of `Invoke-WebRequest`.
 #[cfg(windows)]
-const CURL: &str = "curl.exe";
+pub(crate) const CURL: &str = "curl.exe";
 #[cfg(not(windows))]
-const CURL: &str = "curl";
+pub(crate) const CURL: &str = "curl";
 
 #[cfg(windows)]
 const DISCARD: &str = "NUL";
