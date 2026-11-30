@@ -135,7 +135,7 @@ The system SHALL show the workspace name, the session title and the View Switch 
 
 Traces: SRS-FR-030 ← BR-05 ← BO-01
 
-The header reads, left to right: the 28px round status icon, "<workspace> · <title>", the state chip, the View Switch "Chat · Term · Shell · Plan", then the buttons Để dành, Phóng to (Thu về on the Maximized Pane) and ×. When the pane is narrower than 560px the View Switch moves to a second header line, so the title is never squeezed out.
+The header reads, left to right: the status glyph in a 28px slot, "<workspace> · <title>", the state chip, the View Switch "Chat · Term · Shell · Plan", then the buttons Để dành, Phóng to (Thu về on the Maximized Pane) and ×. When the pane is narrower than 560px the View Switch moves to a second header line, so the title is never squeezed out.
 
 #### Scenario: Named session
 - **WHEN** a pane runs the session titled "Scaffold Tauri app" in workspace `agent-deck`

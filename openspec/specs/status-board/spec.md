@@ -79,17 +79,17 @@ The state follows RULE-03 to RULE-08 and the transition table in SRS section 5; 
 #### Scenario: Five states on five rows
 - **GIVEN** five panes are open, one session in each of `Running`, `Needs Approval`, `Idle`, `Error` and `Ended`
 - **WHEN** the Folder Tree shows their Session Rows
-- **THEN** the `Running` row has a blue 28px round icon and "Đang chạy" on the sidebar card
-- **AND** the `Needs Approval` row has a yellow 28px round icon, "Cần duyệt" and the light yellow row tint
-- **AND** the `Idle` row has a green 28px round icon and "Xong lượt" without a tint
-- **AND** the `Error` row has a red 28px round icon, "Lỗi" and the light red row tint
-- **AND** the `Ended` row has a hollow 28px ring and "Đã kết thúc" without a tint
+- **THEN** the `Running` row has a blue status glyph and "Đang chạy" on the sidebar card
+- **AND** the `Needs Approval` row has a yellow status glyph, "Cần duyệt" and the light yellow row tint
+- **AND** the `Idle` row has a green status glyph and "Xong lượt" without a tint
+- **AND** the `Error` row has a red status glyph, "Lỗi" and the light red row tint
+- **AND** the `Ended` row has a muted power glyph and "Đã kết thúc" without a tint
 
 #### Scenario: Running is blue, not green
 - **GIVEN** a pane is `Running`
 - **WHEN** its Session Row is shown
-- **THEN** the row shows the `--busy` round icon and no `--running-bg` background
-- **AND** green (`--running`) is left to the `Idle` ("Xong lượt") icon
+- **THEN** the row shows the `--busy-foreground` status glyph and no `--running-bg` background
+- **AND** green (`--running`) is left to the `Idle` ("Xong lượt") glyph
 
 #### Scenario: A failing command does not make the session an error
 - **GIVEN** a pane is `Running`
