@@ -49,7 +49,7 @@ export const tone: Record<SessionState, { dot: string; round: string; glyph?: Ic
 };
 
 const MUTED = "state-icon state-icon-muted";
-const GLYPH = { ...ICON, size: 20, weight: "bold" } as const;
+const GLYPH = { ...ICON, size: 20, strokeWidth: 2 } as const;
 
 export type Mark =
   | { kind: "state"; state: SessionState }
