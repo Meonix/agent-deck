@@ -2,6 +2,7 @@ import { Bot, FilePlus, FileText, Pencil, Search, Terminal, TriangleAlert, Wrenc
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { labels } from "../labels";
 import type { ChatEntry, ChatState } from "./chatState";
+import { CodeModeBlocked, type StartError } from "./CodeModeBlocked";
 import { ICON } from "./icon";
 
 // Within this distance of the bottom the log keeps following new entries.
@@ -23,7 +24,7 @@ const FAMILY: Record<string, LucideIcon> = {
 };
 
 /** The conversation of a pane's session, read from its transcript (SRS-FR-149). */
-export function ChatView({ chat, started = true }: { chat: ChatState; started?: boolean }) {
+export function ChatView({ chat, started = true, startError }: { chat: ChatState; started?: boolean; startError?: StartError }) {
   const box = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
 
@@ -46,7 +47,9 @@ export function ChatView({ chat, started = true }: { chat: ChatState; started?: 
       }}
       className="flex-1 min-h-0 overflow-y-auto p-4 flex flex-col gap-3 text-[13px] text-foreground outline-none"
     >
-      {!started ? (
+      {startError ? (
+        <CodeModeBlocked />
+      ) : !started ? (
         <div className="font-mono text-xs leading-5">
           <div>{labels.startFailed}</div>
           <div className="mt-5">{labels.startFailedHint}</div>

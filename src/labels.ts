@@ -90,6 +90,9 @@ export const labels = {
   restorePane: "Thu về ô",
   closePane: "Đóng ô",
   startFailed: "Không khởi động được Claude Code",
+  /** SRS-FR-182: a Code Mode session resumed while Code Mode is off. */
+  codeModeBlocked: "Bật Code Mode để mở lại",
+  codeModeBlockedHint: "Phiên này từng chạy với Code Mode. Claude Code không mở lại phiên Code Mode khi Code Mode đang tắt.",
   startFailedHint: "Kiểm tra Claude Code đã được cài và có trong PATH.",
   sessionEnded: "Phiên đã kết thúc",
 

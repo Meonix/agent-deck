@@ -58,6 +58,39 @@ export type SessionPanes = PanesState & {
   diagnostics(): { expectedTerminals: number; titleTimers: number; livePanes: number };
 };
 
+/** The pane of a resume the backend refused: no session, no stream, no backend pane id. */
+let blockedCount = 0;
+function blockedEntry(
+  workspace: Workspace,
+  resumed: { id: string; title: string },
+  openedSize: TerminalSize,
+): PaneEntry {
+  const none = () => {};
+  blockedCount += 1;
+  return {
+    pane: { paneId: `blocked-${blockedCount}`, sessionId: resumed.id, started: false },
+    workspaceId: workspace.id,
+    workspaceName: workspace.name,
+    openedAt: Date.now(),
+    adapter: null,
+    stream: { onOutput: none, onExit: none, onStatus: none, onSession: none, onChat: none, onActivity: none, dispose: none },
+    openedSize,
+    ended: false,
+    status: { state: "Idle", since: Date.now(), reason: null, tracked: false },
+    chat: { ...initialChat, loading: false },
+    activity: null,
+    title: resumed.title,
+    graceOver: false,
+    shell: null,
+    shellFailed: false,
+    prompted: true,
+    view: "chat",
+    returnView: "chat",
+    sentPrompts: [],
+    startError: "code_mode_off",
+  };
+}
+
 export function useSessionPanes(
   client: SessionsClient,
   createTerminal: TerminalAdapterFactory,
@@ -149,7 +182,8 @@ export function useSessionPanes(
   const closePane = useCallback(
     async (paneId: string) => {
       try {
-        await client.close(paneId);
+        // A refused open never registered a pane in the backend.
+        if (!entries.current.find((e) => e.pane.paneId === paneId)?.startError) await client.close(paneId);
       } catch (e) {
         showToast(`${labels.closeFailed}: ${errorDetail(e)}`);
         return false;
@@ -269,6 +303,16 @@ export function useSessionPanes(
           onFolderMissing();
         } else if (holder) {
           focusHolder(holder);
+          return true;
+        } else if (e === "code_mode_off" && resumed) {
+          // Nothing started and the backend holds no pane, so the entry is made here (SRS-FR-182).
+          const entry = blockedEntry(workspace, resumed, measureOpenSize(measuring, paneArea.current, current.current.layout, target));
+          setLayout((l) => ({
+            entries: [...l.entries, entry],
+            layout: splitPane(l.layout, target, entry.pane.paneId, "right"),
+            focusedId: entry.pane.paneId,
+            maximizedId: null,
+          }));
           return true;
         } else {
           const detail = e === "already_open" || e === "invalid_session" ? "" : errorDetail(e);

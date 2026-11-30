@@ -115,6 +115,17 @@ describe("TerminalPane (5.3)", () => {
     expect(screen.getByText(labels.notStarted)).toBeInTheDocument();
   });
 
+  it("shows the Code Mode blocked message in Chat and Term, not the generic failure (SRS-FR-182)", async () => {
+    renderPane(entry(null, { startError: "code_mode_off" }));
+    await flush();
+    for (const view of ["term", "chat"]) {
+      const layer = document.querySelector<HTMLElement>(`[data-view="${view}"]`)!;
+      expect(within(layer).getByText(labels.codeModeBlocked)).toBeInTheDocument();
+      expect(within(layer).getByText(labels.codeModeBlockedHint)).toBeInTheDocument();
+      expect(within(layer).queryByText(labels.startFailed)).not.toBeInTheDocument();
+    }
+  });
+
   it("keeps the terminal and shows Session ended once the session has ended", async () => {
     const adapter = fakeAdapter();
     const { client, view } = renderPane(entry(adapter));

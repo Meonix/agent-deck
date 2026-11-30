@@ -1407,6 +1407,17 @@ describe("Resume (2.1, 2.2)", () => {
     expect(screen.queryByTestId("pane-grid")).not.toBeInTheDocument();
   });
 
+  it("opens a pane with the Code Mode blocked message and starts nothing when the backend says code_mode_off (SRS-FR-182)", async () => {
+    const sessions = fakeSessions({ list: list(), open: vi.fn(async () => Promise.reject("code_mode_off")) });
+    const { user } = setup([ws("a", "agent-deck")], sessions);
+    await resumeRow(user, "agent-deck", "Scaffold");
+    expect(await screen.findAllByText(labels.codeModeBlocked)).toHaveLength(2);
+    expect(screen.queryByText(labels.openFailed)).not.toBeInTheDocument();
+    await closeVia(user);
+    await vi.waitFor(() => expect(screen.queryByTestId("pane-grid")).not.toBeInTheDocument());
+    expect(sessions.close).not.toHaveBeenCalled();
+  });
+
   it("shows the generic message when the backend rejects the session id", async () => {
     const sessions = fakeSessions({ list: list(), open: vi.fn(async () => Promise.reject("invalid_session")) });
     const { user } = setup([ws("a", "agent-deck")], sessions);

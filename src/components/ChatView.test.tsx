@@ -22,6 +22,15 @@ const REPLY: ChatEntry = { kind: "reply", key: "a2:0", text: "Đã sửa lỗi t
 
 const log = () => screen.getByRole("log", { name: labels.chatLog });
 
+describe("resume blocked by Code Mode off (SRS-FR-182)", () => {
+  it("shows the blocked message and its reason instead of the generic start failure", () => {
+    render(<ChatView chat={chat([])} started={false} startError="code_mode_off" />);
+    expect(within(log()).getByText(labels.codeModeBlocked)).toBeInTheDocument();
+    expect(within(log()).getByText(labels.codeModeBlockedHint)).toBeInTheDocument();
+    expect(screen.queryByText(labels.startFailed)).not.toBeInTheDocument();
+  });
+});
+
 describe("Chat view (SRS-FR-149)", () => {
   it("is a polite log that can take focus", () => {
     render(<ChatView chat={chat([])} />);

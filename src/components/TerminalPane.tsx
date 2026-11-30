@@ -7,6 +7,7 @@ import type { Activity, ChatState } from "./chatState";
 import { ActivityBar } from "./ActivityBar";
 import { ApprovalStrip } from "./ApprovalStrip";
 import { ChatView } from "./ChatView";
+import { CodeModeBlocked, type StartError } from "./CodeModeBlocked";
 import { Composer } from "./Composer";
 import { PlanCard } from "./PlanCard";
 import { QuestionCard } from "./QuestionCard";
@@ -106,6 +107,8 @@ export type PaneEntry = {
   returnView: PaneView;
   /** Prompts sent from this pane's Composer, oldest first (SRS-FR-158). Never saved. */
   sentPrompts: string[];
+  /** Set on a pane the backend refused to start; the pane has no session and nothing to close there. */
+  startError?: StartError;
 };
 
 // Like the session's, the shell's adapter outlives a hide: output keeps flowing into it (SRS-FR-057).
@@ -158,7 +161,7 @@ export function TerminalPane({
   onDismissShellFailure,
   onSent,
 }: Props) {
-  const { pane, workspaceName, adapter, openedSize, ended, status, title, graceOver, shell, shellFailed, view, chat, activity, sentPrompts } =
+  const { pane, workspaceName, adapter, openedSize, ended, status, title, graceOver, shell, shellFailed, view, chat, activity, sentPrompts, startError } =
     entry;
   const paneId = pane.paneId;
   const body = useRef<HTMLDivElement>(null);
@@ -402,7 +405,7 @@ export function TerminalPane({
           and Chat its scroll and open cards. */}
       <div className="relative flex-1 min-h-0 min-w-0">
         <ViewLayer view="chat" shown={view === "chat"} className="flex flex-col bg-surface">
-          <ChatView chat={chat} started={pane.started} />
+          <ChatView chat={chat} started={pane.started} startError={startError} />
           <ActivityBar state={ended ? "Ended" : status.state} activity={activity} />
           {/* Only one dialog is on screen, so at most one of these shows. Removing the focused strip blurs
               with no relatedTarget, so only a move to another element clears the flag. */}
@@ -434,7 +437,11 @@ export function TerminalPane({
           <Composer paneId={paneId} inputRef={composer} textSize={textSize} {...composerState} />
         </ViewLayer>
         <ViewLayer view="term" shown={view === "term"} className="flex flex-col">
-          {pane.started ? (
+          {startError ? (
+            <div className="flex-1 m-3 mt-0">
+              <CodeModeBlocked />
+            </div>
+          ) : pane.started ? (
             // FitAddon sizes from the parent of the terminal and ignores that parent's padding,
             // so the padding sits on a wrapper and xterm gets an unpadded container.
             <div className="flex-1 min-h-0 min-w-0 flex m-3 mt-0 rounded-xl bg-term p-2">
