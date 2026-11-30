@@ -546,6 +546,7 @@ impl Spawner for PtySpawner<'_> {
                 &server.url_for(&status_token),
                 user_line.as_ref(),
             ))
+            .map_err(|e| crate::diag::warn("pane", &format!("hook settings not valid JSON: {e}")))
             .ok();
             (server.clone(), [token, status_token])
         });

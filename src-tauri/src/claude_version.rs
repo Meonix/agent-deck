@@ -38,12 +38,20 @@ pub struct SystemRunner {
 
 impl CommandRunner for SystemRunner {
     fn run(&self, program: &str, args: &[&str], timeout: Duration) -> Result<Output, RunError> {
-        let mut child = Command::new(program)
+        let mut command = Command::new(program);
+        command
             .args(args)
             .env("PATH", &self.path)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
+            .stderr(Stdio::piped());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
+        let mut child = command
             .spawn()
             .map_err(|e| RunError::Spawn(e.to_string()))?;
         // Drained on threads so a chatty child cannot block on a full pipe.
@@ -68,13 +76,28 @@ impl CommandRunner for SystemRunner {
                     return Err(RunError::Timeout);
                 }
                 Ok(None) => std::thread::sleep(Duration::from_millis(50)),
-                Err(e) => return Err(RunError::Spawn(e.to_string())),
+                Err(e) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(RunError::Spawn(e.to_string()));
+                }
+            }
+        };
+        // A grandchild can keep the pipes open after the child exited, so the wait is bounded.
+        let collect = |handle: std::thread::JoinHandle<String>| {
+            while !handle.is_finished() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            if handle.is_finished() {
+                handle.join().unwrap_or_default()
+            } else {
+                String::new()
             }
         };
         Ok(Output {
             success: status.success(),
-            stdout: out.join().unwrap_or_default(),
-            stderr: err.join().unwrap_or_default(),
+            stdout: collect(out),
+            stderr: collect(err),
         })
     }
 }
@@ -277,6 +300,22 @@ mod tests {
     use std::collections::VecDeque;
 
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn system_runner_returns_when_a_grandchild_keeps_the_pipe_open() {
+        let runner = SystemRunner {
+            path: std::env::var("PATH").unwrap_or_default(),
+        };
+        let started = Instant::now();
+        let out = runner.run(
+            "/bin/sh",
+            &["-c", "sleep 20 & echo done"],
+            Duration::from_secs(1),
+        );
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(out.is_ok_and(|o| o.success));
+    }
 
     type Canned = Result<Output, RunError>;
 
