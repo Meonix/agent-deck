@@ -1,4 +1,4 @@
-import { X } from "lucide-react";
+import { Close } from "./icons";
 import { useEffect, useRef } from "react";
 import { labels } from "../labels";
 import { ICON_SM } from "./icon";
@@ -85,7 +85,7 @@ export function ShellFailure({ onDismiss }: { onDismiss(): void }) {
     <div className="mx-2 mb-2 flex items-center justify-between callout-err px-3 py-1.5 text-xs">
       <span>{labels.shellFailed}</span>
       <button aria-label={labels.dismiss} title={labels.dismiss} onClick={onDismiss} className="rounded-sm p-0.5 hover:bg-error-border/40">
-        <X {...ICON_SM} />
+        <Close {...ICON_SM} />
       </button>
     </div>
   );

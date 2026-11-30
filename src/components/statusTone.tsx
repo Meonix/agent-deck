@@ -1,15 +1,15 @@
-import { Archive, Check, CircleHelp, Hand, MessageSquare, Play, TriangleAlert, type LucideIcon } from "lucide-react";
+import { Stash, Check, Unknown, Approval, History, Running, Alert, Ended, type IconComponent } from "./icons";
 import type { SessionState } from "../api/sessions";
 import { ICON, ICON_SM } from "./icon";
 
 // Class names are written out in full so Tailwind can see them.
-// `dot`: the 8px dot of the small mark; `round` and `glyph`: the 28px round icon (CR-020);
+// `dot`: the 8px dot of the small mark; `round` and `glyph`: the coloured glyph in a 28px slot;
 // `chip`: the count on a workspace row; `pill`: the state chip of the pane header; `word`: the status word on --card (SRS-NFR-014).
-export const tone: Record<SessionState, { dot: string; round: string; glyph?: LucideIcon; chip: string; pill: string; word: string }> = {
+export const tone: Record<SessionState, { dot: string; round: string; glyph?: IconComponent; chip: string; pill: string; word: string }> = {
   "Needs Approval": {
     dot: "dot dot-app",
     round: "state-icon state-icon-app",
-    glyph: Hand,
+    glyph: Approval,
     chip: "chip chip-app",
     pill: "chip chip-app",
     word: "w-app",
@@ -17,7 +17,7 @@ export const tone: Record<SessionState, { dot: string; round: string; glyph?: Lu
   Running: {
     dot: "dot dot-busy",
     round: "state-icon state-icon-busy",
-    glyph: Play,
+    glyph: Running,
     chip: "chip chip-idle",
     pill: "chip chip-busy",
     word: "w-busy",
@@ -25,7 +25,7 @@ export const tone: Record<SessionState, { dot: string; round: string; glyph?: Lu
   Error: {
     dot: "dot dot-err",
     round: "state-icon state-icon-err",
-    glyph: TriangleAlert,
+    glyph: Alert,
     chip: "chip chip-err",
     pill: "chip chip-err",
     word: "w-err",
@@ -40,15 +40,16 @@ export const tone: Record<SessionState, { dot: string; round: string; glyph?: Lu
   },
   Ended: {
     dot: "dot dot-ended",
-    round: "state-icon state-icon-ring",
+    round: "state-icon state-icon-muted",
+    glyph: Ended,
     chip: "chip chip-idle",
     pill: "chip chip-idle",
     word: "sub",
   },
 };
 
-const RING = "state-icon state-icon-ring";
-const GLYPH = { size: 14, strokeWidth: 2.25, "aria-hidden": true } as const;
+const MUTED = "state-icon state-icon-muted";
+const GLYPH = { ...ICON, size: 20, weight: "bold" } as const;
 
 export type Mark =
   | { kind: "state"; state: SessionState }
@@ -56,19 +57,19 @@ export type Mark =
   | { kind: "history" }
   | { kind: "stashed" };
 
-/** A state, or a status that cannot be read, is the 28px round icon; history and stash are a muted icon. */
-export function markLook(mark: Mark): { round: string; Glyph?: LucideIcon } | { Icon: LucideIcon } {
+/** A state, or a status that cannot be read, is a glyph in a 28px slot; history and stash are a muted icon. */
+export function markLook(mark: Mark): { round: string; Glyph?: IconComponent } | { Icon: IconComponent } {
   switch (mark.kind) {
     case "state": {
       const { round, glyph } = tone[mark.state];
       return glyph ? { round, Glyph: glyph } : { round };
     }
     case "unavailable":
-      return { round: RING };
+      return { round: MUTED, Glyph: Unknown };
     case "history":
-      return { Icon: MessageSquare };
+      return { Icon: History };
     case "stashed":
-      return { Icon: Archive };
+      return { Icon: Stash };
   }
 }
 
@@ -78,7 +79,7 @@ export function markLook(mark: Mark): { round: string; Glyph?: LucideIcon } | { 
  */
 export function RoundMark({ mark, small = false }: { mark: Mark; small?: boolean }) {
   if (small && mark.kind === "state") return <span aria-hidden="true" className={tone[mark.state].dot} />;
-  const look = small && mark.kind === "unavailable" ? { Icon: CircleHelp } : markLook(mark);
+  const look = small && mark.kind === "unavailable" ? { Icon: Unknown } : markLook(mark);
   if ("round" in look) {
     const { Glyph } = look;
     return (

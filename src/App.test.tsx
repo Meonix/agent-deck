@@ -609,7 +609,7 @@ describe("Folder Tree (CR-016)", () => {
     expect(within(sessionRow("Scaffold Tauri app")).queryByText("agent-deck")).not.toBeInTheDocument();
   });
 
-  it("shows the round icon and status word of each state and tints only Needs Approval and Error (SRS-FR-032)", async () => {
+  it("shows the status icon and status word of each state and tints only Needs Approval and Error (SRS-FR-032)", async () => {
     const { stream } = await openPane();
     const row = () => sessionRow("Scaffold Tauri app");
     const looks = [
@@ -617,7 +617,7 @@ describe("Folder Tree (CR-016)", () => {
       ["Needs Approval", "state-icon-app", "row-app"],
       ["Idle", "state-icon-ready", ""],
       ["Error", "state-icon-err", "row-err"],
-      ["Ended", "state-icon-ring", ""],
+      ["Ended", "state-icon-muted", ""],
     ] as const;
     for (const [state, icon, tint] of looks) {
       act(() => stream.status({ state, since }));

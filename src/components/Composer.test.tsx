@@ -670,8 +670,8 @@ describe("pasting files into the Composer (SRS-FR-161, SRS-FR-162)", () => {
     paste([png("shot.JPEG"), new File(["x"], "notes.txt")]);
     await settleSaves();
     const items = within(chipList()!).getAllByRole("listitem");
-    expect(items[0].querySelector("svg.lucide-image")).not.toBeNull();
-    expect(items[1].querySelector("svg.lucide-file")).not.toBeNull();
+    expect(items[0].querySelector("svg.icon-image")).not.toBeNull();
+    expect(items[1].querySelector("svg.icon-file")).not.toBeNull();
   });
 });
 
@@ -684,8 +684,8 @@ describe("Composer CSS (design cr016 composer())", () => {
   it("draws the field, Gửi, the locked Gửi and Dừng as in the design", () => {
     expect(rule(".field")).toMatch(/background: transparent; border: 0; border-radius: var\(--oneui-radius-pill\); color: var\(--muted-foreground\)/);
     expect(rule(".field-on")).toMatch(/color: var\(--foreground\)/);
-    expect(rule(".send-off")).toMatch(/background: var\(--muted\); color: var\(--muted-foreground\); border-radius: var\(--oneui-radius-pill\)/);
-    expect(rule(".stop")).toMatch(/background: var\(--error\); color: var\(--error-solid-foreground\); border-radius: var\(--oneui-radius-pill\)/);
+    expect(rule(".send-off")).toMatch(/background: var\(--muted\); color: var\(--muted-foreground\); border-radius: 8px/);
+    expect(rule(".stop")).toMatch(/background: var\(--error\); color: var\(--error-solid-foreground\); border-radius: 8px/);
   });
 
   it("draws the suggestion menu as a card", () => {

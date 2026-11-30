@@ -1,4 +1,4 @@
-import { X } from "lucide-react";
+import { Close } from "./icons";
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 import type { PermissionMode, SessionsClient, Settings, UpdateResult, VersionInfo } from "../api/sessions";
 import { labels } from "../labels";
@@ -40,9 +40,9 @@ export function SettingsDialog({ client, onClose }: Props) {
             ref={closeButton}
             aria-label={labels.close}
             onClick={onClose}
-            className={`inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-muted text-foreground hover:opacity-80 ${FOCUS}`}
+            className={`inline-flex size-9 shrink-0 items-center justify-center rounded-md bg-muted text-foreground hover:opacity-80 ${FOCUS}`}
           >
-            <X {...ICON} />
+            <Close {...ICON} />
           </button>
         </div>
         <div className="grid grid-cols-1 gap-4 min-[960px]:grid-cols-2">

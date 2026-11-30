@@ -1,4 +1,4 @@
-import { Plus, Trash2, X } from "lucide-react";
+import { Plus, Trash, Close } from "./icons";
 import { type FocusEvent as ReactFocusEvent, type KeyboardEvent, type RefObject, useLayoutEffect, useRef } from "react";
 import { labels } from "../labels";
 import { ICON, ICON_SM } from "./icon";
@@ -78,9 +78,9 @@ export function SessionChooser({ workspaceName, blocked, returnFocusTo, onNewSes
           <button
             aria-label={labels.close}
             onClick={onClose}
-            className={`inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground transition-colors ${FOCUS}`}
+            className={`inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground transition-colors ${FOCUS}`}
           >
-            <X {...ICON} />
+            <Close {...ICON} />
           </button>
         </div>
         <div className="shrink-0">
@@ -206,7 +206,7 @@ function SessionRows({ workspaceId, rows, now, onResume, onDelete, ticked, onTic
             onClick={() => onDelete(workspaceId, { id: row.id, title: row.title })}
             className="inline-flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 hover:text-error-foreground group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
           >
-            <Trash2 {...ICON_SM} />
+            <Trash {...ICON_SM} />
           </button>
         </li>
       ))}

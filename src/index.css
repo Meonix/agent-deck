@@ -34,7 +34,7 @@ body { background: var(--background); color: var(--foreground); font-family: var
 .allow:disabled { opacity: 0.5; }
 .outline-btn { border: 1px solid var(--border); border-radius: 22px; }
 .btn-danger { background: var(--error); color: var(--error-solid-foreground); border-radius: 22px; }
-.send { background: var(--primary); color: var(--primary-foreground); border-radius: var(--oneui-radius-pill); }
+.send { background: var(--primary); color: var(--primary-foreground); border-radius: 8px; }
 .send:disabled { background: var(--muted); color: var(--muted-foreground); cursor: not-allowed; }
 .scrim { background: var(--oneui-dim); -webkit-backdrop-filter: blur(var(--oneui-blur)); backdrop-filter: blur(var(--oneui-blur)); border: 0; }
 .dlg { background: var(--oneui-surface); border: 0; border-radius: var(--oneui-radius-dialog); padding: 24px; }
@@ -67,12 +67,12 @@ body { background: var(--background); color: var(--foreground); font-family: var
 .dot-app { background: var(--approval); box-shadow: 0 0 0 1.5px var(--approval-foreground); }
 .dot-ended { border: 1.5px solid var(--muted-foreground); }
 /* The 28px round status icon (CR-020): filled with the state colour under a black glyph; Ended and an unreadable status are a hollow ring. */
-.state-icon { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: var(--oneui-icon); height: var(--oneui-icon); border-radius: var(--oneui-radius-pill); color: #000; }
-.state-icon-busy { background: var(--busy); }
-.state-icon-app { background: var(--approval); }
-.state-icon-ready { background: var(--running); }
-.state-icon-err { background: var(--error); }
-.state-icon-ring { border: 1.5px solid var(--muted-foreground); }
+.state-icon { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: var(--oneui-icon); height: var(--oneui-icon); }
+.state-icon-busy { color: var(--busy-foreground); }
+.state-icon-app { color: var(--approval-foreground); }
+.state-icon-ready { color: var(--ready-foreground); }
+.state-icon-err { color: var(--error-foreground); }
+.state-icon-muted { color: var(--muted-foreground); }
 .w-busy { color: var(--busy-foreground); }
 .w-ready { color: var(--ready-foreground); }
 .w-app { color: var(--approval-foreground); }
@@ -86,8 +86,8 @@ body { background: var(--background); color: var(--foreground); font-family: var
 .field { background: transparent; border: 0; border-radius: var(--oneui-radius-pill); color: var(--muted-foreground); }
 .field-on { color: var(--foreground); }
 .field:focus-within { outline: 2px solid var(--ring); outline-offset: -1px; }
-.send-off { background: var(--muted); color: var(--muted-foreground); border-radius: var(--oneui-radius-pill); cursor: not-allowed; }
-.stop { background: var(--error); color: var(--error-solid-foreground); border-radius: var(--oneui-radius-pill); }
+.send-off { background: var(--muted); color: var(--muted-foreground); border-radius: 8px; cursor: not-allowed; }
+.stop { background: var(--error); color: var(--error-solid-foreground); border-radius: 8px; }
 .send:focus-visible, .send-off:focus-visible, .stop:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .ctx-ok { color: var(--ctx-ok); }
 

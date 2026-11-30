@@ -1,4 +1,4 @@
-import { File as FileIcon, Image, TriangleAlert, X } from "lucide-react";
+import { File as FileIcon, Image, Alert, Close } from "./icons";
 import { labels } from "../labels";
 import { formatSize } from "./attachments";
 import { ICON_SM } from "./icon";
@@ -18,7 +18,7 @@ export function AttachmentChips({ chips, onRemove }: Props) {
   return (
     <div role="list" aria-label={labels.attachments} className="mb-2 flex flex-wrap gap-2">
       {chips.map((chip, i) => {
-        const Icon = chip.kind === "error" ? TriangleAlert : IMAGE_NAME.test(chip.name) ? Image : FileIcon;
+        const Icon = chip.kind === "error" ? Alert : IMAGE_NAME.test(chip.name) ? Image : FileIcon;
         const text = chip.kind === "error" ? `${chip.name} · ${labels.attachTooLarge}` : `${chip.name} · ${formatSize(chip.size)}`;
         return (
           <div
@@ -31,7 +31,7 @@ export function AttachmentChips({ chips, onRemove }: Props) {
             <Icon {...ICON_SM} />
             {text}
             <button type="button" aria-label={labels.removeAttachment(chip.name)} title={labels.removeAttachment(chip.name)} onClick={() => onRemove(i)} className="flex items-center">
-              <X {...ICON_SM} />
+              <Close {...ICON_SM} />
             </button>
           </div>
         );

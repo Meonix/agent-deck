@@ -1,4 +1,4 @@
-import { Archive, Maximize2, Minimize2, X } from "lucide-react";
+import { Stash, Maximize, Minimize, Close } from "./icons";
 import { isSideCommand } from "./inputReady";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { OpenedPane, PaneStatus, PaneStream, SessionsClient, ShellActivity, ShellStream } from "../api/sessions";
@@ -26,7 +26,7 @@ import { ViewLayer } from "./ViewLayer";
 import { type PaneView, ViewSwitch } from "./ViewSwitch";
 
 const ICON_BTN_BASE =
-  "inline-flex size-7 shrink-0 items-center justify-center rounded-full hover:bg-muted hover:text-foreground transition-colors";
+  "inline-flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-muted hover:text-foreground transition-colors";
 const ICON_BTN = `${ICON_BTN_BASE} text-muted-foreground`;
 // Below this header width the View Switch drops Plan and the running shell command, so its second line fits a pane at the grid's minimum.
 const COMPACT_HEADER_PX = 360;
@@ -379,7 +379,7 @@ export function TerminalPane({
               onClick={() => onStash(paneId)}
               className={`${ICON_BTN} disabled:opacity-40 disabled:hover:bg-transparent`}
             >
-              <Archive {...ICON} />
+              <Stash {...ICON} />
             </button>
             <button
               aria-label={maximized ? labels.restorePane : labels.maximizePane}
@@ -387,7 +387,7 @@ export function TerminalPane({
               onClick={toggleMaximized}
               className={ICON_BTN}
             >
-              {maximized ? <Minimize2 {...ICON} /> : <Maximize2 {...ICON} />}
+              {maximized ? <Minimize {...ICON} /> : <Maximize {...ICON} />}
             </button>
             <button
               aria-label={labels.closePane}
@@ -395,7 +395,7 @@ export function TerminalPane({
               onClick={() => onClose(paneId)}
               className={ICON_BTN}
             >
-              <X {...ICON} />
+              <Close {...ICON} />
             </button>
           </span>
           <span data-header-break aria-hidden="true" className={`basis-full ${twoLines ? "order-1" : "hidden"}`} />

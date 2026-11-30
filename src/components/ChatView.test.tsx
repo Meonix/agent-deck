@@ -93,10 +93,10 @@ describe("Chat view (SRS-FR-149)", () => {
     const names = ["Read", "Edit", "MultiEdit", "Write", "NotebookEdit", "Bash", "Grep", "Glob", "WebFetch", "WebSearch", "Agent", "Task", "TodoWrite"];
     render(<ChatView chat={chat(names.map(tool))} />);
     const icons = screen.getAllByRole("button").map((b) => b.querySelector("svg")?.getAttribute("class") ?? "");
-    const family = icons.map((c) => /lucide-([a-z-]+)/.exec(c.replace("lucide ", ""))?.[1]);
+    const family = icons.map((c) => /icon-([a-z-]+)/.exec(c)?.[1]);
     expect(family).toEqual([
-      "file-text", "pencil", "pencil", "file-plus", "file-plus", "terminal",
-      "search", "search", "search", "search", "bot", "bot", "wrench",
+      "file-text", "edit", "edit", "file-plus", "file-plus", "terminal",
+      "search", "search", "search", "search", "agent", "agent", "tool",
     ]);
   });
 
@@ -115,11 +115,11 @@ describe("Chat view (SRS-FR-149)", () => {
 });
 
 describe("Unreadable conversation (SRS-FR-153)", () => {
-  it("shows Không đọc được hội thoại, xem ở Term with the triangle-alert icon", () => {
+  it("shows Không đọc được hội thoại, xem ở Term with the alert icon", () => {
     render(<ChatView chat={chat([PROMPT], { unreadable: true })} />);
     const callout = within(log()).getByText(labels.chatUnreadable);
     expect(callout).toHaveClass("callout-err");
-    expect(callout.querySelector("svg")).toHaveClass("lucide-triangle-alert");
+    expect(callout.querySelector("svg")).toHaveClass("icon-alert");
     expect(screen.queryByText(PROMPT.text)).toBeNull();
   });
 });

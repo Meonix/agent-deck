@@ -364,14 +364,14 @@ describe("TerminalPane header", () => {
     expect(header()).not.toHaveClass("font-mono");
   });
 
-  it("leads the header with the 28px round icon, or the hollow ring when the status is unavailable (CR-020)", () => {
+  it("leads the header with the status icon, or a muted one when the status is unavailable", () => {
     const status = (state: PaneEntry["status"]["state"], tracked = true) => ({ state, since: 1, reason: null, tracked });
     const { view } = renderPane(entry(fakeAdapter(), { status: status("Needs Approval") }));
     expect(header().firstElementChild?.firstElementChild).toBe(mark());
     expect(mark()).toHaveClass("state-icon", "state-icon-app");
     view.unmount();
     renderPane(entry(fakeAdapter(), { graceOver: true, status: status("Running", false) }));
-    expect(mark()).toHaveClass("state-icon", "state-icon-ring");
+    expect(mark()).toHaveClass("state-icon", "state-icon-muted");
   });
 });
 

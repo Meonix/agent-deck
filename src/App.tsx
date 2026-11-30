@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, TriangleAlert } from "lucide-react";
+import { ChevronLeft, ChevronRight, Alert } from "./components/icons";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { SessionsClient } from "./api/sessions";
 import type { WorkspacesClient } from "./api/workspaces";
@@ -397,7 +397,7 @@ function closeWarnings(sessionBusy: boolean, shell: { command: string | null } |
   if (!sessionBusy && !shell) return null;
   return (
     <div className="callout-err flex gap-2 px-3 py-2">
-      <TriangleAlert {...ICON} className="mt-0.5 shrink-0" />
+      <Alert {...ICON} className="mt-0.5 shrink-0" />
       <div>
         {sessionBusy && <p>{labels.sessionBusy}</p>}
         {shell && <p>{labels.shellBusy}</p>}

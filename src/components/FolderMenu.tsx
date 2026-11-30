@@ -1,4 +1,4 @@
-import { Copy, Ellipsis, FolderMinus, FolderOpen } from "lucide-react";
+import { Copy, More, FolderMinus, FolderOpen } from "./icons";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { Workspace } from "../api/workspaces";
 import { labels } from "../labels";
@@ -97,7 +97,7 @@ export function FolderMenu({ workspace, onRemove, hidden }: { workspace: Workspa
         onClick={() => (open ? close() : show())}
         className="inline-flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <Ellipsis {...ICON} />
+        <More {...ICON} />
       </button>
       {open && (
         <div

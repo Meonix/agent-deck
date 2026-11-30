@@ -1,4 +1,4 @@
-import { Hand } from "lucide-react";
+import { Approval } from "./icons";
 import { labels } from "../labels";
 import { ICON } from "./icon";
 
@@ -17,7 +17,7 @@ type Props = { strip: Strip; onAllow(): void; onDeny(): void };
 export function ApprovalStrip({ strip, onAllow, onDeny }: Props) {
   return (
     <div role="group" aria-label={labels.permissionGroup} className="strip mx-3 mb-2 flex shrink-0 items-start gap-2 px-3 py-2 text-[13px]">
-      <Hand {...ICON} className="mt-1 shrink-0" />
+      <Approval {...ICON} className="mt-1 shrink-0" />
       {/* All of what is approved shows, its lines kept: up to four rows, then it scrolls. */}
       <span className="flex min-w-0 flex-1 items-start gap-1 leading-5 py-0.5">
         {strip.tool && (

@@ -1,4 +1,4 @@
-import { Bot, FilePlus, FileText, Pencil, Search, Terminal, TriangleAlert, Wrench, type LucideIcon } from "lucide-react";
+import { Agent, FilePlus, FileText, Edit, Search, Terminal, Alert, Tool, type IconComponent } from "./icons";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { labels } from "../labels";
 import type { ChatEntry, ChatState } from "./chatState";
@@ -8,10 +8,10 @@ import { ICON } from "./icon";
 // Within this distance of the bottom the log keeps following new entries.
 const FOLLOW_PX = 40;
 
-const FAMILY: Record<string, LucideIcon> = {
+const FAMILY: Record<string, IconComponent> = {
   Read: FileText,
-  Edit: Pencil,
-  MultiEdit: Pencil,
+  Edit: Edit,
+  MultiEdit: Edit,
   Write: FilePlus,
   NotebookEdit: FilePlus,
   Bash: Terminal,
@@ -19,8 +19,8 @@ const FAMILY: Record<string, LucideIcon> = {
   Glob: Search,
   WebFetch: Search,
   WebSearch: Search,
-  Agent: Bot,
-  Task: Bot,
+  Agent: Agent,
+  Task: Agent,
 };
 
 /** The conversation of a pane's session, read from its transcript (SRS-FR-149). */
@@ -56,7 +56,7 @@ export function ChatView({ chat, started = true, startError }: { chat: ChatState
         </div>
       ) : chat.unreadable ? (
         <div className="callout-err px-3 py-2 text-[12px] flex gap-2">
-          <TriangleAlert {...ICON} />
+          <Alert {...ICON} />
           {labels.chatUnreadable}
         </div>
       ) : chat.loading ? (
@@ -84,7 +84,7 @@ function Entry({ entry }: { entry: ChatEntry }) {
 function ToolCard({ tool }: { tool: Extract<ChatEntry, { kind: "tool" }> }) {
   const [open, setOpen] = useState(false);
   const resultId = useId();
-  const Icon = FAMILY[tool.name] ?? Wrench;
+  const Icon = FAMILY[tool.name] ?? Tool;
   const result = open ? tool.result : null;
   return (
     <div className="flex flex-col min-w-0">

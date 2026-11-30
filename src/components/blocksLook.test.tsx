@@ -20,9 +20,9 @@ describe("Blocks in the pane (CR-020)", () => {
     expect(rule(".field")).not.toMatch(/border:\s*1px/);
   });
 
-  it("draws Send round in primary and Stop round in error", () => {
+  it("draws Send in primary and Stop in error, as 8px-rounded squares", () => {
     expect(rule(".send")).toMatch(/background:\s*var\(--primary\)/);
-    expect(rule(".send")).toMatch(/border-radius:\s*var\(--oneui-radius-pill\)/);
+    expect(rule(".send")).toMatch(/border-radius:\s*8px/);
     expect(rule(".stop")).toMatch(/background:\s*var\(--error\);\s*color:\s*var\(--error-solid-foreground\)/);
     expect(rule(".stop")).not.toMatch(/border:/);
   });

@@ -1,4 +1,4 @@
-import { ArrowUp, Square } from "lucide-react";
+import { Send, Stop } from "./icons";
 import { type RefObject, useId, useLayoutEffect, useRef, useState } from "react";
 import { labels } from "../labels";
 import { AttachmentChips, type Chip } from "./AttachmentChips";
@@ -165,7 +165,7 @@ export function Composer({ paneId, value, onChange, readiness, running, onSend, 
         </div>
         {running ? (
           <button type="button" aria-label={labels.stop} title={labels.stop} onClick={() => press(onStop)} className="stop flex size-8 shrink-0 items-center justify-center">
-            <Square {...ICON} />
+            <Stop {...ICON} />
           </button>
         ) : (
           <button
@@ -177,7 +177,7 @@ export function Composer({ paneId, value, onChange, readiness, running, onSend, 
             onClick={() => press(() => canSend && onSend())}
             className={`${canSend ? "send" : "send-off"} flex size-8 shrink-0 items-center justify-center`}
           >
-            <ArrowUp {...ICON} />
+            <Send {...ICON} />
           </button>
         )}
       </div>

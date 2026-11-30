@@ -1,4 +1,4 @@
-import { File, Folder } from "lucide-react";
+import { File, Folder } from "./icons";
 import { useEffect } from "react";
 import type { CommandSource } from "../api/sessions";
 import { labels } from "../labels";

@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, FolderPlus, Plus, Settings, X } from "lucide-react";
+import { ChevronDown, ChevronRight, FolderPlus, Plus, Settings, Close } from "./icons";
 import { useEffect, useId, useRef, useState } from "react";
 import type { Workspace } from "../api/workspaces";
 import { labels } from "../labels";
@@ -288,9 +288,9 @@ function StashedRow({ row, workspaceName, onReopen, onUnstash }: {
         aria-label={labels.unstash(labels.title(row.title))}
         title={labels.unstashTip}
         onClick={() => onUnstash(row.sessionId)}
-        className="inline-flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100"
+        className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100"
       >
-        <X {...ICON_SM} />
+        <Close {...ICON_SM} />
       </button>
     </li>
   );
