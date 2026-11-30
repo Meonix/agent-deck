@@ -138,6 +138,8 @@ export function fakeSessions(over: Partial<SessionsClient> & { started?: boolean
     listFiles: vi.fn(async () => ({ folder: "", entries: [] })),
     savePromptFile: vi.fn(async (name: string, bytes: Uint8Array) => ({ path: `/prompt-files/1-0/${name}`, name, size: bytes.length })),
     copyPromptFile: vi.fn(async (path: string) => ({ path: `/prompt-files/1-0/${path.split("/").pop()}`, name: path.split("/").pop() ?? "file", size: 1 })),
+    promptFilesSummary: vi.fn(async () => ({ count: 0, bytes: 0 })),
+    clearPromptFiles: vi.fn(async () => 0),
     list: vi.fn(async () => ({ sessions: [], unreadable: 0 })),
     deleteSession: vi.fn(async () => {}),
     openShell: vi.fn(async (paneId: string) => {

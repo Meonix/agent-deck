@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -109,6 +110,84 @@ pub fn store_copy(root: &Path, source: &Path) -> Result<SavedFile, StoreError> {
         return Err(e);
     }
     Ok(saved(&path, name, size))
+}
+
+/// Folders younger than this may still be in use, so clearing leaves them.
+pub const CLEAR_AFTER_MS: u128 = 60 * 60 * 1000;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Candidate {
+    pub path: std::path::PathBuf,
+    pub bytes: u64,
+}
+
+fn folder_ms(name: &str) -> Option<u128> {
+    name.split('-').next()?.parse().ok()
+}
+
+// symlink_metadata never follows a link, so a link counts as its own few bytes at most.
+fn tree_bytes(path: &Path) -> u64 {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return 0;
+    };
+    if meta.is_dir() {
+        fs::read_dir(path)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| tree_bytes(&e.path()))
+            .sum()
+    } else if meta.is_file() {
+        meta.len()
+    } else {
+        0
+    }
+}
+
+/// Direct child folders of `root` at least an hour old whose name is not in `in_use`.
+/// A symlinked child is skipped: only real folders under `root` qualify.
+pub fn clear_candidates(root: &Path, now_ms: u128, in_use: &HashSet<String>) -> Vec<Candidate> {
+    let Ok(entries) = fs::read_dir(root) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let ms = folder_ms(&name)?;
+            if now_ms.saturating_sub(ms) < CLEAR_AFTER_MS || in_use.contains(&name) {
+                return None;
+            }
+            let path = e.path();
+            let bytes = tree_bytes(&path);
+            Some(Candidate { path, bytes })
+        })
+        .collect()
+}
+
+/// Deletes the candidates and returns the bytes freed; a folder that cannot be removed frees nothing.
+pub fn clear(root: &Path, now_ms: u128, in_use: &HashSet<String>) -> u64 {
+    clear_candidates(root, now_ms, in_use)
+        .into_iter()
+        .filter(|c| fs::remove_dir_all(&c.path).is_ok())
+        .map(|c| c.bytes)
+        .sum()
+}
+
+pub fn now_ms() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0)
+}
+
+/// The folder name a saved file lives in, which is how clearing finds its owner.
+pub fn folder_of(saved: &SavedFile) -> Option<String> {
+    Path::new(&saved.path)
+        .parent()?
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
 }
 
 #[cfg(test)]
@@ -230,5 +309,102 @@ mod tests {
         assert_eq!(StoreError::NotAFile.code(), "not_a_file");
         assert_eq!(StoreError::NotFound.code(), "not_found");
         assert_eq!(StoreError::Io("disk full".into()).code(), "disk full");
+    }
+
+    const HOUR: u128 = CLEAR_AFTER_MS;
+    const NOW: u128 = 10_000_000_000;
+
+    fn folder(root: &Path, name: &str, bytes: usize) -> std::path::PathBuf {
+        let dir = root.join(name);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("f.bin"), vec![0u8; bytes]).unwrap();
+        dir
+    }
+
+    fn none() -> HashSet<String> {
+        HashSet::new()
+    }
+
+    #[test]
+    fn clears_at_exactly_one_hour_and_keeps_younger() {
+        let dir = root();
+        let old = folder(dir.path(), &format!("{}-0", NOW - HOUR), 1);
+        let young = folder(dir.path(), &format!("{}-1", NOW - HOUR + 1), 1);
+        let found = clear_candidates(dir.path(), NOW, &none());
+        assert_eq!(
+            found.iter().map(|c| &c.path).collect::<Vec<_>>(),
+            vec![&old]
+        );
+        clear(dir.path(), NOW, &none());
+        assert!(!old.exists());
+        assert!(young.exists());
+    }
+
+    #[test]
+    fn an_old_folder_of_an_open_pane_stays_but_unknown_owner_goes() {
+        let dir = root();
+        let open = format!("{}-0", NOW - 2 * HOUR);
+        let unknown = format!("{}-1", NOW - 2 * HOUR);
+        folder(dir.path(), &open, 1);
+        folder(dir.path(), &unknown, 1);
+        let in_use = HashSet::from([open.clone()]);
+        clear(dir.path(), NOW, &in_use);
+        assert!(dir.path().join(&open).exists());
+        assert!(!dir.path().join(&unknown).exists());
+    }
+
+    #[test]
+    fn frees_the_bytes_of_what_it_deleted() {
+        let dir = root();
+        folder(dir.path(), &format!("{}-0", NOW - 2 * HOUR), 100);
+        folder(dir.path(), &format!("{}-1", NOW - 3 * HOUR), 23);
+        folder(dir.path(), &format!("{}-2", NOW), 999);
+        let summary: u64 = clear_candidates(dir.path(), NOW, &none())
+            .iter()
+            .map(|c| c.bytes)
+            .sum();
+        assert_eq!(summary, 123);
+        assert_eq!(clear(dir.path(), NOW, &none()), 123);
+    }
+
+    #[test]
+    fn ignores_names_without_an_epoch_and_loose_files() {
+        let dir = root();
+        folder(dir.path(), "notes", 1);
+        fs::write(dir.path().join(format!("{}-0", NOW - 2 * HOUR)), "file").unwrap();
+        assert!(clear_candidates(dir.path(), NOW, &none()).is_empty());
+        assert_eq!(clear(dir.path(), NOW, &none()), 0);
+        assert!(dir.path().join("notes").exists());
+    }
+
+    #[test]
+    fn a_missing_root_has_nothing_to_clear() {
+        let dir = root();
+        assert_eq!(clear(&dir.path().join("nope"), NOW, &none()), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinks_never_lead_outside_the_root() {
+        let dir = root();
+        let store = dir.path().join("prompt-files");
+        let outside = dir.path().join("outside");
+        fs::create_dir_all(&store).unwrap();
+        let victim = folder(&outside, "keep", 5);
+        let old = format!("{}-0", NOW - 2 * HOUR);
+        std::os::unix::fs::symlink(&victim, store.join(&old)).unwrap();
+        let inner = folder(&store, &format!("{}-1", NOW - 2 * HOUR), 1);
+        std::os::unix::fs::symlink(&victim, inner.join("link")).unwrap();
+        assert_eq!(clear(&store, NOW, &none()), 1);
+        assert!(!inner.exists());
+        assert!(victim.join("f.bin").exists());
+    }
+
+    #[test]
+    fn folder_of_names_the_parent_folder() {
+        let dir = root();
+        let saved = store_bytes(dir.path(), "a.txt", b"x").unwrap();
+        let name = folder_of(&saved).unwrap();
+        assert!(dir.path().join(name).is_dir());
     }
 }

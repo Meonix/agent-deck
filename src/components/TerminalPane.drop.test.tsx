@@ -61,8 +61,8 @@ describe("TerminalPane drop target", () => {
     await flush();
     dropOnPane(["/home/u/a.png", "C:\\v\\big.mov"]);
     await flush();
-    expect(client.copyPromptFile).toHaveBeenNthCalledWith(1, "/home/u/a.png");
-    expect(client.copyPromptFile).toHaveBeenNthCalledWith(2, "C:\\v\\big.mov");
+    expect(client.copyPromptFile).toHaveBeenNthCalledWith(1, "/home/u/a.png", "p1");
+    expect(client.copyPromptFile).toHaveBeenNthCalledWith(2, "C:\\v\\big.mov", "p1");
     expect(chips()).toEqual(["a.png · 3 B", `big.mov · ${labels.attachTooLarge}`]);
     expect(screen.getByRole("textbox")).toHaveValue("/prompt-files/1-0/a.png ");
   });

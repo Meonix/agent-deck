@@ -173,11 +173,15 @@ describe("tauriSessionsClient (5.1)", () => {
     const saved = { path: "/s/1-0/a.png", name: "a.png", size: 3 };
     tauri.invoke.mockResolvedValue(saved);
     const data = new Uint8Array([1, 2, 3]);
-    await expect(tauriSessionsClient.savePromptFile("ảnh chụp.png", data)).resolves.toEqual(saved);
-    await tauriSessionsClient.copyPromptFile("/Users/me/a.png");
+    await expect(tauriSessionsClient.savePromptFile("ảnh chụp.png", data, "p1")).resolves.toEqual(saved);
+    await tauriSessionsClient.copyPromptFile("/Users/me/a.png", "p1");
+    await tauriSessionsClient.promptFilesSummary();
+    await tauriSessionsClient.clearPromptFiles();
     expect(tauri.invoke.mock.calls).toEqual([
-      ["save_prompt_file", data, { headers: { "x-file-name": "%E1%BA%A3nh%20ch%E1%BB%A5p.png" } }],
-      ["copy_prompt_file", { path: "/Users/me/a.png" }],
+      ["save_prompt_file", data, { headers: { "x-file-name": "%E1%BA%A3nh%20ch%E1%BB%A5p.png", "x-pane-id": "p1" } }],
+      ["copy_prompt_file", { path: "/Users/me/a.png", paneId: "p1" }],
+      ["prompt_files_summary"],
+      ["clear_prompt_files"],
     ]);
   });
 });

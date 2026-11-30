@@ -23,6 +23,8 @@ pub struct AppState {
     /// None when the hook listener could not start; panes then run untracked.
     pub hooks: Option<Arc<HookServer>>,
     pub watchdog: Mutex<crate::watchdog::Watchdog>,
+    /// Prompt File folder name to the pane that saved it; not persisted, so a restart forgets owners.
+    pub prompt_owners: Mutex<std::collections::HashMap<String, String>>,
 }
 
 #[tauri::command]

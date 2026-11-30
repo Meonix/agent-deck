@@ -555,7 +555,7 @@ describe("pasting files into the Composer (SRS-FR-161, SRS-FR-162)", () => {
     renderAttaching(client);
     expect(paste([png("screenshot.png")])).toBe(false);
     await settleSaves();
-    expect(client.savePromptFile).toHaveBeenCalledWith("screenshot.png", expect.any(Uint8Array));
+    expect(client.savePromptFile).toHaveBeenCalledWith("screenshot.png", expect.any(Uint8Array), expect.any(String));
     expect(box()).toHaveValue("/prompt-files/1-0/screenshot.png ");
     expect(chipTexts()).toEqual(["screenshot.png · 214 KB"]);
     expect(box()).toHaveFocus();

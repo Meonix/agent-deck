@@ -62,9 +62,13 @@ export interface SessionsClient {
   /** The workspace's files for "@"; rejects with "not_found" or "folder_missing". */
   listFiles(paneId: string): Promise<FileList>;
   /** Stores pasted bytes as a Prompt File; rejects with "too_large" or an io message. */
-  savePromptFile(name: string, bytes: Uint8Array): Promise<SavedFile>;
+  savePromptFile(name: string, bytes: Uint8Array, paneId: string): Promise<SavedFile>;
   /** Copies a dropped file as a Prompt File; rejects with "too_large", "not_a_file", "not_found" or an io message. */
-  copyPromptFile(path: string): Promise<SavedFile>;
+  copyPromptFile(path: string, paneId: string): Promise<SavedFile>;
+  /** What clearing would remove: old Prompt Files no open pane uses (SRS-FR-179). */
+  promptFilesSummary(): Promise<{ count: number; bytes: number }>;
+  /** Deletes them and resolves with the bytes freed (SRS-FR-179, SRS-FR-180). */
+  clearPromptFiles(): Promise<number>;
   /** The workspace's Claude Code sessions, newest first; rejects with "folder_missing". */
   list(workspaceId: string): Promise<SessionListing>;
   /**
@@ -283,9 +287,13 @@ export const tauriSessionsClient: SessionsClient = {
   title: (paneId) => invoke<string>("pane_title", { paneId }),
   listCommands: (paneId) => invoke<CommandItem[]>("list_commands", { paneId }),
   listFiles: (paneId) => invoke<FileList>("list_files", { paneId }),
-  savePromptFile: (name, bytes) =>
-    invoke<SavedFile>("save_prompt_file", bytes, { headers: { "x-file-name": encodeURIComponent(name) } }),
-  copyPromptFile: (path) => invoke<SavedFile>("copy_prompt_file", { path }),
+  savePromptFile: (name, bytes, paneId) =>
+    invoke<SavedFile>("save_prompt_file", bytes, {
+      headers: { "x-file-name": encodeURIComponent(name), "x-pane-id": encodeURIComponent(paneId) },
+    }),
+  copyPromptFile: (path, paneId) => invoke<SavedFile>("copy_prompt_file", { path, paneId }),
+  promptFilesSummary: () => invoke<{ count: number; bytes: number }>("prompt_files_summary"),
+  clearPromptFiles: () => invoke<number>("clear_prompt_files"),
   list: (workspaceId) => invoke<SessionListing>("list_sessions", { workspaceId }),
   deleteSession: (workspaceId, sessionId, paneId) =>
     invoke<void>("delete_session", { workspaceId, sessionId, paneId: paneId ?? null }),

@@ -5,6 +5,8 @@ import { type AttachResult, insertPaths, rejectedAttach, removePath, tooLarge } 
 
 type Options = {
   client: SessionsClient;
+  /** The pane whose Composer this is; clearing keeps its Prompt Files while it is open. */
+  paneId: string;
   draft: string;
   setDraft: Dispatch<SetStateAction<string>>;
   /** The Composer's textarea: attached paths go in at its caret. */
@@ -14,7 +16,7 @@ type Options = {
 };
 
 /** The files attached to a Composer's draft and their chips (SRS-FR-161, SRS-FR-162). */
-export function useAttachments({ client, draft, setDraft, inputRef, onInsert }: Options) {
+export function useAttachments({ client, paneId, draft, setDraft, inputRef, onInsert }: Options) {
   const [attached, setAttached] = useState<AttachResult[]>([]);
   // Where the caret goes once the draft holding the attached paths is in the textarea.
   const pendingCaret = useRef<number | null>(null);
@@ -59,7 +61,7 @@ export function useAttachments({ client, draft, setDraft, inputRef, onInsert }: 
   };
 
   const onPasteFiles = (files: File[]) => {
-    void Promise.all(files.map((file) => saveFile(client, file))).then((results) => attach(results.filter((r) => r !== null)));
+    void Promise.all(files.map((file) => saveFile(client, paneId, file))).then((results) => attach(results.filter((r) => r !== null)));
   };
 
   const clear = () => setAttached([]);
@@ -67,11 +69,11 @@ export function useAttachments({ client, draft, setDraft, inputRef, onInsert }: 
   return { attach, chips, onRemoveChip, onPasteFiles, clear };
 }
 
-async function saveFile(client: SessionsClient, file: File): Promise<AttachResult | null> {
+async function saveFile(client: SessionsClient, paneId: string, file: File): Promise<AttachResult | null> {
   const name = file.name || "file";
   if (tooLarge(file.size)) return { name, error: "too_large" };
   try {
-    return await client.savePromptFile(name, new Uint8Array(await file.arrayBuffer()));
+    return await client.savePromptFile(name, new Uint8Array(await file.arrayBuffer()), paneId);
   } catch (reason) {
     return rejectedAttach(name, reason);
   }

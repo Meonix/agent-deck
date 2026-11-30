@@ -41,9 +41,9 @@ function headerLayout(width: number): HeaderLayout {
   return width < COMPACT_HEADER_PX ? "compact" : "two-lines";
 }
 
-async function copyDropped(client: SessionsClient, path: string): Promise<AttachResult | null> {
+async function copyDropped(client: SessionsClient, paneId: string, path: string): Promise<AttachResult | null> {
   try {
-    return await client.copyPromptFile(path);
+    return await client.copyPromptFile(path, paneId);
   } catch (reason) {
     return rejectedAttach(path.split(/[/\\]/).pop() ?? path, reason);
   }
@@ -273,7 +273,7 @@ export function TerminalPane({
       registerDropTarget(paneId, (paths) => {
         // The Composer sits in the Chat layer, inert while hidden; the switch is queued before any copy settles.
         chooseViewRef.current(paneId, "chat");
-        void Promise.all(paths.map((path) => copyDropped(client, path))).then((results) => attachRef.current(results.filter((r) => r !== null)));
+        void Promise.all(paths.map((path) => copyDropped(client, paneId, path))).then((results) => attachRef.current(results.filter((r) => r !== null)));
       }),
     [paneId, client],
   );

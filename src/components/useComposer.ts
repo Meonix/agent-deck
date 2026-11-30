@@ -139,7 +139,7 @@ export function useComposer({ paneId, adapter, state, client, sentPrompts, onSen
     [client, paneId],
   );
 
-  const attachments = useAttachments({ client, draft, setDraft, inputRef, onInsert: () => setPosition(null) });
+  const attachments = useAttachments({ client, paneId, draft, setDraft, inputRef, onInsert: () => setPosition(null) });
 
   return {
     value: draft,

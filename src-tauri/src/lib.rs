@@ -84,6 +84,7 @@ pub fn run() {
                     .ok()
                     .map(Arc::new),
                 watchdog: Mutex::new(watchdog::Watchdog::new()),
+                prompt_owners: Mutex::new(Default::default()),
             });
             diag_commands::start_sampler(app.handle().clone());
             Ok(())
@@ -111,6 +112,8 @@ pub fn run() {
             pane_commands::list_files,
             prompt_file_commands::save_prompt_file,
             prompt_file_commands::copy_prompt_file,
+            prompt_file_commands::prompt_files_summary,
+            prompt_file_commands::clear_prompt_files,
             pane_commands::close_pane,
             pane_commands::open_shell,
             pane_commands::shell_write,
