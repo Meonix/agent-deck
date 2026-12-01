@@ -222,6 +222,25 @@ describe("Composer (SRS-FR-154, SRS-FR-155, SRS-FR-157)", () => {
       expect(box().style.overflowY).toBe("auto");
     });
 
+    it("leaves the pill shape once the text runs past one row, so the corners do not cut it", async () => {
+      vi.spyOn(HTMLTextAreaElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLTextAreaElement) {
+        return this.value.split("\n").length * LINE;
+      });
+      const { user } = renderComposer();
+      const field = box().parentElement!;
+      expect(field).not.toHaveClass("field-tall");
+      await user.type(box(), "1{Shift>}{Enter}{/Shift}2");
+      expect(field).toHaveClass("field-tall");
+      await user.clear(box());
+      expect(field).not.toHaveClass("field-tall");
+    });
+
+    it("keeps the pill shape for one row zoomed in", () => {
+      vi.spyOn(HTMLTextAreaElement.prototype, "scrollHeight", "get").mockImplementation(() => LINE * 1.5);
+      renderComposer({ value: "một dòng", textSize: 1.5 });
+      expect(box().parentElement).not.toHaveClass("field-tall");
+    });
+
     it("regrows after the text zoom changes a line's real height, not just after the text changes", () => {
       let zoomedLine = LINE;
       vi.spyOn(HTMLTextAreaElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLTextAreaElement) {
@@ -684,6 +703,7 @@ describe("Composer CSS (design cr016 composer())", () => {
   it("draws the field, Gửi, the locked Gửi and Dừng as in the design", () => {
     expect(rule(".field")).toMatch(/background: transparent; border: 0; border-radius: var\(--oneui-radius-pill\); color: var\(--muted-foreground\)/);
     expect(rule(".field-on")).toMatch(/color: var\(--foreground\)/);
+    expect(rule(".field-tall")).toMatch(/border-radius: var\(--oneui-radius-group\)/);
     expect(rule(".send-off")).toMatch(/background: var\(--muted\); color: var\(--muted-foreground\); border-radius: 8px/);
     expect(rule(".stop")).toMatch(/background: var\(--error\); color: var\(--error-solid-foreground\); border-radius: 8px/);
   });

@@ -10,6 +10,8 @@ import { type SuggestSource, useSuggestionMenu } from "./useSuggestionMenu";
 // Matches the textarea's leading-5; it grows to MAX_ROWS rows and scrolls beyond.
 const ROW_PX = 20;
 const MAX_ROWS = 8;
+// From this many rows the field leaves the pill shape, whose round ends would cut into the text.
+const TALL_ROWS = 2;
 
 const LOCK = {
   approval: labels.composerLockApproval,
@@ -71,6 +73,7 @@ export function Composer({ paneId, value, onChange, readiness, running, onSend, 
   // Running is not a lock: the Composer shows Stop instead of a reason.
   const lock = readiness.ready || readiness.reason === "running" ? null : LOCK[readiness.reason];
   const canSend = allowed(readiness, value);
+  const [tall, setTall] = useState(false);
 
   useLayoutEffect(() => {
     const el = area.current;
@@ -79,6 +82,8 @@ export function Composer({ paneId, value, onChange, readiness, running, onSend, 
     const height = el.scrollHeight;
     el.style.height = `${Math.min(Math.max(height, ROW_PX), MAX_ROWS * ROW_PX)}px`;
     el.style.overflowY = height > MAX_ROWS * ROW_PX ? "auto" : "hidden";
+    // A row's rendered height scales with Text Size.
+    setTall(height >= TALL_ROWS * ROW_PX * textSize);
     // A line's rendered height changes with Text Size, so a zoom alone must regrow the field (SRS-FR-068).
   }, [area, value, textSize]);
 
@@ -99,7 +104,7 @@ export function Composer({ paneId, value, onChange, readiness, running, onSend, 
       )}
       <AttachmentChips chips={chips} onRemove={onRemoveChip} />
       <div className="flex items-center gap-2">
-        <div className={`field ${value ? "field-on" : ""} relative flex min-w-0 flex-1 px-3 py-1.5`}>
+        <div className={`field ${value ? "field-on" : ""} ${tall ? "field-tall" : ""} relative flex min-w-0 flex-1 px-3 py-1.5`}>
           {menu && <SuggestionMenu menu={menu} choose={choose} />}
           <textarea
             ref={area}
