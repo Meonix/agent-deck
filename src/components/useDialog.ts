@@ -241,8 +241,10 @@ function viewOf(dialog: Dialog, status: PaneStatus, ended: boolean, items: ChatE
   if (dialog.kind === "permission") {
     if (knownState(status) !== "Needs Approval") return NOTHING;
     // The hook's reason and the transcript's arg keep only a command's first line; the screen shows all of it.
-    // The transcript can lag the screen, so the dialog's own title names the tool until Chat has it.
-    return { ...NOTHING, dialog, strip: { tool: pending?.name ?? TOOL_OF_TITLE[dialog.title] ?? null, detail: dialog.subject } };
+    // The transcript can lag the screen, and in Code Mode it holds the script, not the tool asking, so the
+    // dialog's own title names the tool then.
+    const asking = pending && !isCodeModeTool(pending) ? pending.name : null;
+    return { ...NOTHING, dialog, strip: { tool: asking ?? TOOL_OF_TITLE[dialog.title] ?? null, detail: dialog.subject } };
   }
   if (dialog.kind === "trust") {
     // Claude Code asks before any hook runs, so no status stands for it: the screen alone says it is there.
@@ -269,6 +271,9 @@ function viewOf(dialog: Dialog, status: PaneStatus, ended: boolean, items: ChatE
 
 type ToolEntry = Extract<ChatEntry, { kind: "tool" }>;
 
+/** A Code Mode call whose script runs the tools that ask, so it never names them itself. */
+const isCodeModeTool = (tool: ToolEntry) => CODE_MODE_TOOLS.includes(tool.name);
+
 /** What the Question Card asks; null when the question must be answered in Term. Several questions or answers are. */
 function askedQuestion(dialog: Extract<Dialog, { kind: "question" }>, pending: ToolEntry | null): Question | null {
   if (pending?.name === "AskUserQuestion") {
@@ -279,7 +284,7 @@ function askedQuestion(dialog: Extract<Dialog, { kind: "question" }>, pending: T
     return { text: asked.text, options: asked.options };
   }
   // Code Mode calls AskUserQuestion inside a script, so the transcript has no call of it: the screen is the only source.
-  if (pending && CODE_MODE_TOOLS.includes(pending.name) && !dialog.several) {
+  if (pending && isCodeModeTool(pending) && !dialog.several) {
     return { text: dialog.question, options: dialog.options.map((o) => o.label) };
   }
   return null;

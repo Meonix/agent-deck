@@ -4180,6 +4180,20 @@ describe("Approval (CR-016)", () => {
     expect(strip()).toHaveTextContent("Edit · README.md");
   });
 
+  it.each(["REPL", "Poll"])("names the tool from the dialog's title while Code Mode's %s is the pending item", async (name) => {
+    await showing(claude.multilineDialog, [tool(name, null)], { reason: null });
+    expect(strip()).toHaveTextContent("Bash · echo one");
+    cleanup();
+    await showing(claude.editDialog, [tool(name, null)], { reason: null });
+    expect(strip()).toHaveTextContent("Edit · README.md");
+  });
+
+  it("shows the command alone in Code Mode when the title names no tool", async () => {
+    const unknown = claude.permissionNo4.map((l) => (l.text === " Bash command" ? { text: " Network request", dim: [] } : l));
+    await showing(unknown, [tool("REPL", null)], { reason: null });
+    expect(strip()).toHaveTextContent(/^touch a\.txt/);
+  });
+
   it("shows the command alone when neither Chat nor the title names the tool", async () => {
     const unknown = claude.permissionNo4.map((l) => (l.text === " Bash command" ? { text: " Network request", dim: [] } : l));
     await showing(unknown, [], { reason: null });
