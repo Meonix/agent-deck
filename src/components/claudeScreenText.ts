@@ -12,6 +12,12 @@ export const PERMISSION_QUESTION = /^\s*Do you want to (proceed|create .+|make t
 export const PERMISSION_FOOTER = "Esc to cancel";
 /** The footer under an AskUserQuestion menu. */
 export const QUESTION_FOOTER = "Enter to select";
+/** A box mark on a question's header row: one per question, plus ✔ on the Submit tab when several are asked. */
+export const QUESTION_TAB_MARK = /[☐☒✔]/g;
+/** An option drawn with a check box, as a question that takes several answers draws them. */
+export const CHECKBOX_OPTION = /^\[.\]\s/;
+/** The tools a Code Mode turn shows in the transcript while a script inside them calls AskUserQuestion. */
+export const CODE_MODE_TOOLS = ["REPL", "Poll"];
 /** The question above an ExitPlanMode menu. */
 export const PLAN_QUESTION = "Would you like to proceed?";
 /** The row right above the fenced plan. */

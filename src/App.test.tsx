@@ -4404,6 +4404,30 @@ describe("Approval (CR-016)", () => {
       expect(card()).toBeNull();
     });
 
+    describe("asked from Code Mode, where the transcript shows only REPL or Poll pending", () => {
+      const severalAnswers = claude.askQuestion.map((l) =>
+        l.text === "❯ 1. zod" ? { ...l, text: "❯ 1. [ ] zod" } : l.text === "  2. yup" ? { ...l, text: "  2. [ ] yup" } : l,
+      );
+      const severalQuestions = claude.askQuestion.map((l) => (l.text === " ☐ Validation" ? { ...l, text: " ☐ Validation  ☐ Form  ✔ Submit" } : l));
+
+      it.each(["REPL", "Poll"])("reads the question and its options off the screen while %s is pending, and answers zod with its digit", async (name) => {
+        const { user, sessions } = await showing(claude.askQuestion, [tool(name, null)]);
+        const c = card()!;
+        expect(within(c).getAllByRole("radio").map((r) => r.getAttribute("value"))).toEqual(["zod", "yup"]);
+        await user.click(within(c).getByRole("radio", { name: "zod" }));
+        await user.click(within(c).getByRole("button", { name: labels.send }));
+        expect(sessions.write).toHaveBeenCalledWith("p1", "1");
+      });
+
+      it("shows no card when the screen shows several answers or several questions", async () => {
+        await showing(severalAnswers, [tool("REPL", null)]);
+        expect(within(pane()).queryByRole("radiogroup")).toBeNull();
+        cleanup();
+        await showing(severalQuestions, [tool("REPL", null)]);
+        expect(within(pane()).queryByRole("radiogroup")).toBeNull();
+      });
+    });
+
     it("shows no card when the question on screen is not the pending one", async () => {
       await showing(claude.askQuestion, [askTool(), tool("Bash", "ls")]);
       expect(card()).toBeNull();

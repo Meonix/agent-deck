@@ -3,7 +3,7 @@ import type { PaneStatus, SessionsClient } from "../api/sessions";
 import { labels } from "../labels";
 import type { Strip } from "./ApprovalStrip";
 import type { ChatEntry, ChatState } from "./chatState";
-import { TOOL_OF_TITLE } from "./claudeScreenText";
+import { CODE_MODE_TOOLS, TOOL_OF_TITLE } from "./claudeScreenText";
 import { answerSteps, type Choice, type Steps } from "./dialogAnswer";
 import { type Dialog, dialogScreen, type Field } from "./dialogScreen";
 import type { Question } from "./QuestionCard";
@@ -253,13 +253,10 @@ function viewOf(dialog: Dialog, status: PaneStatus, ended: boolean, items: ChatE
     };
   }
   if (dialog.kind === "question") {
-    const asked = pending?.name === "AskUserQuestion" ? (pending.detail?.question ?? null) : null;
-    // Several questions or answers are answered in Term; the text check keeps an older question's card off a new dialog.
-    if (!asked || asked.count !== 1 || asked.multiSelect) return NOTHING;
-    if (!collapse(dialog.question).startsWith(collapse(asked.text).slice(0, QUESTION_PREFIX_CHARS))) return NOTHING;
     // With the cursor already in the field (moved there in Term), a digit would be typed into it.
     if (dialog.cursor === dialog.field.key) return NOTHING;
-    return { ...NOTHING, dialog, question: { text: asked.text, options: asked.options } };
+    const question = askedQuestion(dialog, pending);
+    return question ? { ...NOTHING, dialog, question } : NOTHING;
   }
   if (dialog.kind === "plan") {
     // With the cursor already in the feedback field (moved there in Term), a digit would be typed into it.
@@ -271,6 +268,22 @@ function viewOf(dialog: Dialog, status: PaneStatus, ended: boolean, items: ChatE
 }
 
 type ToolEntry = Extract<ChatEntry, { kind: "tool" }>;
+
+/** What the Question Card asks; null when the question must be answered in Term. Several questions or answers are. */
+function askedQuestion(dialog: Extract<Dialog, { kind: "question" }>, pending: ToolEntry | null): Question | null {
+  if (pending?.name === "AskUserQuestion") {
+    const asked = pending.detail?.question ?? null;
+    if (!asked || asked.count !== 1 || asked.multiSelect) return null;
+    // The text check keeps an older question's card off a new dialog.
+    if (!collapse(dialog.question).startsWith(collapse(asked.text).slice(0, QUESTION_PREFIX_CHARS))) return null;
+    return { text: asked.text, options: asked.options };
+  }
+  // Code Mode calls AskUserQuestion inside a script, so the transcript has no call of it: the screen is the only source.
+  if (pending && CODE_MODE_TOOLS.includes(pending.name) && !dialog.several) {
+    return { text: dialog.question, options: dialog.options.map((o) => o.label) };
+  }
+  return null;
+}
 
 function newestPending(items: ChatEntry[]): ToolEntry | null {
   for (let i = items.length - 1; i >= 0; i--) {

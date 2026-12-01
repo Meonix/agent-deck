@@ -3,12 +3,14 @@ import {
   CHAT_LABEL,
   KEEP_PLANNING_LABEL,
   NO_LABEL,
+  CHECKBOX_OPTION,
   OTHER_LABEL,
   PERMISSION_FOOTER,
   PERMISSION_QUESTION,
   PLAN_HEADING,
   PLAN_QUESTION,
   QUESTION_FOOTER,
+  QUESTION_TAB_MARK,
   TRUST_HEADING,
   TRUST_NO_LABEL,
   TRUST_YES_LABEL,
@@ -44,6 +46,8 @@ export type Dialog =
       field: Field;
       /** The digit of the row under ❯. */
       cursor: string | null;
+      /** Set when the screen shows several questions, or check boxes for several answers. */
+      several?: true;
     }
   | {
       kind: "trust";
@@ -199,7 +203,9 @@ function question(rows: string[]): Dialog {
   const text = joined(rows.slice(header + 1, m.start));
   const fieldShown = other && (other.label === OTHER_LABEL || m.cursor === other.key);
   if (options.length === 0 || !fieldShown || chat.label !== CHAT_LABEL || !text) return OTHER;
-  return { kind: "question", question: text, options, field: other, cursor: m.cursor };
+  const tabs = rows[header].match(QUESTION_TAB_MARK)?.length ?? 0;
+  const several = tabs > 1 || options.some((o) => CHECKBOX_OPTION.test(o.label));
+  return { kind: "question", question: text, options, field: other, cursor: m.cursor, ...(several ? { several } : {}) };
 }
 
 /** Feedback typed into "Tell Claude what to change" replaces its label, with the cursor kept on it. */
