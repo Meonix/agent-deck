@@ -4396,6 +4396,28 @@ describe("Approval (CR-016)", () => {
       });
     });
 
+    it("moves from the empty Composer into the options with ↓, then ↑/↓ choose among them, and nothing is sent", async () => {
+      const { user, sessions } = await showing(claude.askQuestion, [askTool()]);
+      const radio = (name: string) => within(card()!).getByRole("radio", { name });
+      expect(composer()).toHaveFocus();
+      await user.keyboard("{ArrowDown}");
+      expect(radio("zod")).toHaveFocus();
+      expect(radio("zod")).toBeChecked();
+      await user.keyboard("{ArrowDown}");
+      expect(radio("yup")).toBeChecked();
+      await user.keyboard("{ArrowUp}");
+      expect(radio("zod")).toBeChecked();
+      expect(sessions.write).not.toHaveBeenCalled();
+    });
+
+    it("leaves ↓ to the Composer while it holds a draft", async () => {
+      const { user } = await showing(claude.askQuestion, [askTool()]);
+      await user.type(composer(), "nháp");
+      await user.keyboard("{ArrowDown}");
+      expect(composer()).toHaveFocus();
+      expect(within(card()!).getByRole("radio", { name: "zod" })).not.toBeChecked();
+    });
+
     it("shows no card while the cursor already sits in Type something., moved there in Term", async () => {
       await showing(claude.askQuestionOnOther, [askTool({ text: "Bạn muốn dùng thư viện validation nào?" })]);
       expect(within(pane()).queryByRole("radiogroup")).toBeNull();

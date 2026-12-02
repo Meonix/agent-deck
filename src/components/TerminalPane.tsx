@@ -10,7 +10,7 @@ import { ChatView } from "./ChatView";
 import { CodeModeBlocked, type StartError } from "./CodeModeBlocked";
 import { Composer } from "./Composer";
 import { PlanCard } from "./PlanCard";
-import { QuestionCard } from "./QuestionCard";
+import { QuestionCard, type QuestionKeys } from "./QuestionCard";
 import { useDialog } from "./useDialog";
 import { PanelCard, usePanel } from "./PanelCard";
 import { afterEsc } from "./turnStop";
@@ -166,6 +166,7 @@ export function TerminalPane({
   const paneId = pane.paneId;
   const body = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
+  const questionKeys = useRef<QuestionKeys>(null);
   const endedRef = useRef(ended);
   const runningRef = useRef(false);
   endedRef.current = ended;
@@ -424,7 +425,7 @@ export function TerminalPane({
               />
             )}
             {/* Keyed by the question, so a choice made for one question is not carried to the next. */}
-            {dialog.question && <QuestionCard key={dialog.question.text} question={dialog.question} onAnswer={dialog.answer} />}
+            {dialog.question && <QuestionCard key={dialog.question.text} question={dialog.question} onAnswer={dialog.answer} keysRef={questionKeys} />}
             {dialog.plan && (
               <PlanCard
                 plan={dialog.plan}
@@ -434,7 +435,13 @@ export function TerminalPane({
             )}
           </div>
           {panel !== null && <PanelCard text={panel} paneId={paneId} client={client} />}
-          <Composer paneId={paneId} inputRef={composer} textSize={textSize} {...composerState} />
+          <Composer
+            paneId={paneId}
+            inputRef={composer}
+            textSize={textSize}
+            onEnterQuestion={dialog.question ? () => questionKeys.current?.enter() : undefined}
+            {...composerState}
+          />
         </ViewLayer>
         <ViewLayer view="term" shown={view === "term"} className="flex flex-col">
           {startError ? (

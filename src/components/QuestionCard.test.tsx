@@ -1,8 +1,9 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { createRef } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { labels } from "../labels";
-import { QuestionCard } from "./QuestionCard";
+import { QuestionCard, type QuestionKeys } from "./QuestionCard";
 
 const QUESTION = { text: "Dùng thư viện nào để kiểm dữ liệu?", options: ["zod", "yup"] };
 
@@ -57,6 +58,27 @@ describe("QuestionCard (SRS-FR-166)", () => {
     const { user, other, send } = renderQuestion();
     await user.type(other, "   ");
     expect(send).toBeDisabled();
+  });
+
+  it("gives a clicked option the keyboard, so ↑/↓ go on from it where a click alone does not focus a radio", async () => {
+    const { user, radio } = renderQuestion();
+    // Unlike user.click, fireEvent.click moves no focus, as in macOS WebKit.
+    fireEvent.click(radio("zod"));
+    expect(radio("zod")).toHaveFocus();
+    await user.keyboard("{ArrowDown}");
+    expect(radio("yup")).toBeChecked();
+    await user.keyboard("{ArrowUp}");
+    expect(radio("zod")).toBeChecked();
+  });
+
+  it("keeps a typed Khác… when the keyboard enters the options", async () => {
+    const keys = createRef<QuestionKeys>();
+    render(<QuestionCard question={QUESTION} onAnswer={vi.fn()} keysRef={keys} />);
+    const other = screen.getByRole("textbox", { name: labels.other });
+    await userEvent.type(other, "valibot");
+    act(() => keys.current!.enter());
+    expect(screen.getByRole("radio", { name: "zod" })).toHaveFocus();
+    expect(other).toHaveValue("valibot");
   });
 
   it("does not take the keyboard when it appears", () => {

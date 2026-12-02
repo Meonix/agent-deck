@@ -29,6 +29,8 @@ type Props = {
   onStop(): void;
   /** ↑ asks for the next older prompt, ↓ for the next newer one (SRS-FR-158). */
   onHistory(dir: "up" | "down"): void;
+  /** ↓ in an empty field moves the keyboard into the Question Card; absent while none shows. */
+  onEnterQuestion?(): void;
   /** The text is a recalled prompt the user has not edited, so ↑ and ↓ keep walking the history. */
   browsing: boolean;
   /** The pane focuses the Composer through it when it opens or Chat is chosen. */
@@ -45,7 +47,7 @@ type Props = {
 };
 
 /** The pane's prompt input under the Chat log (SRS-FR-154 to SRS-FR-162). */
-export function Composer({ paneId, value, onChange, readiness, running, onSend, onStop, onHistory, browsing, inputRef: area, suggest, chips, onRemoveChip, onPasteFiles, textSize }: Props) {
+export function Composer({ paneId, value, onChange, readiness, running, onSend, onStop, onHistory, onEnterQuestion, browsing, inputRef: area, suggest, chips, onRemoveChip, onPasteFiles, textSize }: Props) {
   const reasonId = useId();
 
   // The caret counts only for the text the user typed or chose: a recalled prompt or a cleared draft opens
@@ -160,6 +162,9 @@ export function Composer({ paneId, value, onChange, readiness, running, onSend, 
               } else if (e.key === "ArrowDown" && onLastRow && browsing) {
                 e.preventDefault();
                 onHistory("down");
+              } else if (e.key === "ArrowDown" && el.value === "" && onEnterQuestion) {
+                e.preventDefault();
+                onEnterQuestion();
               }
             }}
             // overflow-x-hidden: a zoomed-in placeholder can outgrow the field's width before it wraps,
