@@ -1230,3 +1230,267 @@ Phiên bản: SRS v1.22 → v1.23; BRD giữ v7.3.
 - SRS mục 14: v1.23 · 2026-11-30 · PO · CR-026: SRS-FR-152 đếm thêm Monitor và workflow; thêm SRS-FR-189 (Activity Bar khi `Idle` còn tác vụ nền), A-17; theo BRD v7.3.
 - Backlog: dòng Nguồn thêm "CR-026 sửa SRS-FR-152, thêm SRS-FR-189 vào mục 38 (SRS v1.23)"; mục 38 cột SRS-ID thêm SRS-FR-189; cột Lý do thêm "CR-026 → /dev-update add-chat-view".
 Việc tiếp theo: /dev-update add-chat-view — sửa openspec/specs/chat-view, activity.rs, ActivityBar.tsx (+ test).
+
+## CR-027 — Làm lại agent-deck theo agent-deck-remote, chạy local; bỏ Plan và Files View
+Ngày: 2026-12-10
+Yêu cầu: "kiểm tra ứng dụng D:\Project\mionix-desk\personal\tool\agent-deck-remote và so sánh chức năng với agent-deck hiện tại. sau đó làm lại toàn bộ các chức năng của agent-deck chạy local này sao cho phù hợp. hãy xem xét kĩ và đề xuất danh sách các tính năng có thể làm lại và làm mới cho ứng dụng agent-deck này." — chốt qua brainstorm v3 ngày 2026-12-10. PO bổ sung: "các tính năng đã có tôi thấy vẫn chưa được đúng ý như agent-deck-remote nên cần replace làm theo hướng đó luôn chỉ khác là chỉ hoạt động local ở máy Window hoặc Macbook"; thành công: "làm hết tất cả các feature trừ những feature đặc thù (plan mod, browser, mobile) ra thì coi như là xong, phần còn lại ổn thì cứ giữ nguyên"; không chấp nhận: "các tính năng không xài được hoặc bị lỗi nhiều"; bỏ thêm: "bỏ file và git và các chức năng xoay quanh". Chốt ở brainstorm: đóng ô vẫn kết thúc phiên như hiện nay; giữ gợi ý "@" và đính kèm file; giữ chia ô, phóng to ô, Để dành, Text Size, ẩn cột trái, tự mở lại ô, Code Mode, xoá nhiều phiên; chép từ remote bản mới nhất kèm mọi fix. Sau bản đầu của CR, PO bỏ thêm: "bỏ tính năng tóm tắt phiên đi" (2026-12-10).
+Status: Approved (2026-12-10)
+Ảnh hưởng:
+- Bỏ Plan và Files View (PO: "plan", "file và git"): BR-14, BR-15; SRS-FR-169, SRS-FR-170, SRS-FR-171, SRS-FR-172, SRS-FR-173 (mục 2.23), SRS-FR-174, SRS-FR-175, SRS-FR-176 (mục 2.24); SRS-FR-143 (mục Xem file trong Folder Menu), SRS-FR-146 (Plan trong View Switch). Backlog mục 43 add-plan-view và 44 add-files-view đều `todo` → chỉ sửa tài liệu; code còn nút Plan và mục Xem file đang tắt (`src/components/FolderMenu.tsx:111`) → /dev-update qua mục 50. Remote đã gỡ Plan tab từ 2026-11-24 (remote 1a858dd, 811985b).
+- BO-05 ("6/6 việc của BR-11 đến BR-16") đổi vì xoá BR-14, BR-15 → BRD major. SRS-ID dưới BO-05: SRS-FR-145, SRS-FR-149, SRS-FR-150, SRS-FR-151, SRS-FR-152, SRS-FR-153, SRS-FR-154, SRS-FR-155, SRS-FR-156, SRS-FR-157, SRS-FR-158, SRS-FR-159, SRS-FR-160, SRS-FR-161, SRS-FR-162, SRS-FR-163, SRS-FR-164, SRS-FR-165, SRS-FR-166, SRS-FR-167, SRS-FR-168, SRS-FR-169, SRS-FR-170, SRS-FR-171, SRS-FR-172, SRS-FR-173, SRS-FR-174, SRS-FR-175, SRS-FR-176, SRS-FR-177, SRS-FR-178, SRS-FR-179, SRS-FR-180, SRS-FR-181, SRS-FR-182, SRS-FR-183, SRS-FR-184, SRS-FR-185, SRS-FR-186, SRS-FR-187, SRS-FR-188, SRS-FR-189. Bị xoá: SRS-FR-169 đến SRS-FR-176, SRS-FR-183, SRS-FR-184, SRS-FR-185. Bị sửa: SRS-FR-146, SRS-FR-149, SRS-FR-152, SRS-FR-157, SRS-FR-158, SRS-FR-159, SRS-FR-160, SRS-FR-161, SRS-FR-163, SRS-FR-164, SRS-FR-165, SRS-FR-166, SRS-FR-167, SRS-FR-168, SRS-FR-177, SRS-FR-178, SRS-FR-179, SRS-FR-180, SRS-FR-186, SRS-FR-187, SRS-FR-189. Còn lại giữ nguyên.
+- Sổ phiên, tên phiên, thẻ phiên dừng, tự nhận hộp trust, tối đa 10 phiên (remote session-management): BR-03, BR-04; SRS-FR-007, SRS-FR-018, SRS-FR-028, SRS-FR-086; SRS mục 3 Dữ liệu. Archived: add-session-pane, update-pane-exit-close, add-pane-restore, update-session-chooser → /dev-update.
+- Trạng thái theo remote (8 trạng thái, cần duyệt = hook + màn hình, pill đếm, thứ tự dòng cố định): BR-06, BRD mục 7 luật trạng thái; SRS-FR-032, SRS-FR-052, SRS-FR-189; SRS mục 5 Trạng thái. Archived: update-status-highlight, update-folder-tree, restyle-status-icons, show-background-tasks-in-activity-bar → /dev-update.
+- Cổng prompt chuyển xuống Rust (remote guarded-session): BR-12; SRS-FR-157; RULE-12, SRS-FR-155 giữ nguyên chữ. Archived: add-composer, allow-side-commands-while-running → /dev-update. Code: `src/components/inputReady.ts`, `turnStop.ts`, `useComposer.ts`, `src-tauri/src/pane_commands.rs`.
+- Cột trái và Session Chooser theo remote: SRS-FR-007, SRS-FR-052, SRS-FR-143, SRS-FR-146. Archived: update-session-chooser, update-folder-tree, update-pane-views → /dev-update.
+- Terminal thường kết thúc cả cây process trên Windows: SRS-FR-062. Archived: add-pane-shell → /dev-update. Code `src-tauri/src/shell.rs`.
+- Home Terminal, tạo folder: FR mới dưới BR-05, BR-01 → /dev-feature.
+- Chat theo remote (nhóm bước, gập lượt, markdown, ảnh, vòng context, panel lệnh): BR-11; SRS-FR-149, SRS-FR-152, SRS-FR-189. Archived: add-chat-view → /dev-update. Test hiện khẳng định "renders no markdown" (`src/components/ChatView.test.tsx:54`) → đổi theo.
+- Duyệt quyền và câu hỏi qua hook giữ kết nối, trả lời bằng JSON thay gõ phím (remote chat-approval, chat-questions): BR-13; SRS-FR-163, SRS-FR-164, SRS-FR-165, SRS-FR-166, SRS-FR-167, SRS-FR-168. Đảo quyết định an toàn hiện tại "No answer is read" (`src-tauri/src/hooks.rs:333-337`) → thêm RULE-13 và một rủi ro ở BRD mục 10. Code Mode: chưa đo hook PermissionRequest có chạy cho công cụ trong script Code Mode không (A-18) → bước đầu của mục 55 là spike trên Windows và macOS; chưa chắc thì giữ đọc màn hình làm đường dự phòng. Archived: add-chat-approval → /dev-update.
+- Composer theo remote (gợi ý "/" khớp chứa, quote đường dẫn "@", nút đính kèm, tiến độ, tự xoá sau 7 ngày, nháp, lệnh nhanh, nút bước tiếp theo, Tab, trích đoạn): BR-12; SRS-FR-158, SRS-FR-159, SRS-FR-160, SRS-FR-161. Archived: add-composer, add-composer-suggestions, add-prompt-files → /dev-update.
+- Ghim Claude Code đã test, tắt tự cập nhật theo từng process, bỏ nút Update ngay (remote claude-version): BRD mục 5 Ngoài phạm vi "Ghim hay tắt cập nhật phiên bản Claude Code" → bỏ dòng; BR-16; SRS-FR-178, SRS-FR-183, SRS-FR-184, SRS-FR-185, SRS-FR-186, SRS-FR-187. SRS-NFR-006 giữ nguyên: biến môi trường chỉ đặt cho process của phiên. Archived: add-settings-page → /dev-update. Code `src-tauri/src/claude_version.rs`, `src/components/SettingsDialog.tsx`.
+- Cài đặt: chế độ quyền mặc định `default` như remote thay `auto` (SRS-FR-177, đảo CR-024); sửa lệnh nhanh. Archived: add-settings-page → /dev-update.
+- Dọn bộ nhớ 6 nhóm (remote cache-cleanup): BR-16; SRS-FR-179, SRS-FR-180; A-15; BRD mục 8 "dọn file chỉ xoá các file đó, không làm rỗng Thùng rác" → sửa. Archived: add-settings-page, add-prompt-files → /dev-update.
+- Profile Claude, usage, thẻ tài khoản, hẹn làm tiếp, thẻ Máy này: chưa có BR → thêm BR-17 đến BR-20 dưới BO-06 mới; BRD mục 8 thêm ràng buộc không đọc token → /dev-feature.
+- Tóm tắt phiên của remote (session-summary): PO bỏ; giữ đúng quyết định của CR-015, SRS-NFR-007 không đổi.
+- SRS Thuật ngữ, mục 3, mục 5, mục 6 Giao diện ngoài (hook giữ kết nối, `claude -p`, `claude auth status`, `rate_limits` trong status line), mục 7 Màn hình và Bảng nhãn, mục 12, mục 14. `design/agent-deck/` chưa có Stopped Card, Status Pill, Home Terminal, Account Card, Limit Card, thẻ Máy này → /design-ui trước các mục đó.
+- Backlog mục 46 update-oneui-theme ghi `proposed` nhưng change đã archive (`openspec/changes/archive/2026-11-28-update-oneui-theme`) → sửa thành `archived` khi áp.
+Diff đề xuất:
+
+Phiên bản: BRD v7.3 → v8.0 (đổi BO-05, thêm BO-06). SRS v1.23 → v1.24.
+
+BRD:
+- Mục 1: thêm câu "Từ CR-027, các tính năng đã có làm lại đúng như agent-deck-remote và thêm các tính năng còn thiếu của remote chạy được trên máy local (sổ phiên, trạng thái, Chat theo lượt, duyệt qua hook, lệnh nhanh, profile Claude, usage, hẹn làm tiếp sau hạn mức); bỏ Plan, xem file và tóm tắt phiên."
+- Mục 2: thêm "Các tính năng làm theo CR-016 vẫn chưa đúng ý như agent-deck-remote mà người dùng quen hằng ngày; nhiều tính năng của remote chạy được trên máy local chưa có (CR-027)."
+- Mục 4 BO-05 trước: "Số việc trong BR-11 đến BR-16 làm được mà không mở tab Term, kiểm trên cả macOS và Windows · 6/6 việc". Sau: "Số việc trong BR-11, BR-12, BR-13 và BR-16 làm được mà không mở tab Term, kiểm trên cả macOS và Windows · 4/4 việc"; thời hạn giữ nguyên.
+- Mục 4 thêm BO-06 (tôi chọn, theo lời PO ở brainstorm) · Dùng agent-deck local như agent-deck-remote · Số mục backlog của CR-027 dùng được trên cả macOS và Windows mà không có lỗi chặn việc · 100% số mục · 2 tuần dùng thử sau khi xong các mục backlog của CR-027.
+- Mục 5 Trong phạm vi: dòng cuối trước "…; xem kế hoạch và file đã đổi của phiên; xem file trong folder; trang Cài đặt." Sau "…; trang Cài đặt; lệnh nhanh, nháp prompt, nút bước tiếp theo." Thêm: "Sổ phiên có tên phiên, thẻ phiên bị ngắt để mở lại." · "Một terminal ở thư mục nhà, mở ở panel đáy cửa sổ." · "Nhiều profile Claude chuyển tay; usage 5 giờ và tuần; hẹn làm tiếp sau giờ reset hạn mức." · "Thẻ máy đang chạy (CPU, RAM, ổ đĩa, nhiệt độ)."
+- Mục 5 Ngoài phạm vi: bỏ dòng "Ghim hay tắt cập nhật phiên bản Claude Code."; thêm "Kế hoạch (Plan), xem file và nội dung file, xem thay đổi code, giao việc theo worktree, phiên chỉ hỏi, kế hoạch làm chung, tóm tắt phiên của agent-deck-remote (CR-027)."
+- Mục 6:
+  - BR-01 sau: "Người dùng thêm, bỏ, chọn và tạo mới folder làm việc; danh sách được giữ lại giữa các lần mở app".
+  - BR-03 thêm cuối: "; phiên bị ngắt hiện thẻ để mở lại hoặc bỏ".
+  - BR-04 sau: "Người dùng bắt đầu một phiên Claude Code mới, có tên do mình đặt, trong folder đang chọn".
+  - BR-05: "chuyển mỗi ô giữa hội thoại, terminal phiên, terminal thường và kế hoạch" → "chuyển mỗi ô giữa hội thoại, terminal phiên và terminal thường"; thêm "; mở một terminal ở thư mục nhà ở đáy cửa sổ".
+  - BR-06 sau: "Người dùng thấy ngay trên cây folder phiên nào đang chạy, chạy nền, cần duyệt, lỗi, xong lượt, sẵn sàng, bị ngắt hay đã kết thúc, cùng số phiên của từng trạng thái cần chú ý".
+  - BR-11 thêm cuối: ", các bước của một lượt gộp gọn và ảnh trong kết quả công cụ".
+  - BR-12 thêm cuối: "; nháp chưa gửi được giữ lại; chèn lệnh nhanh và bước tiếp theo Claude Code đề xuất mà không tự gửi".
+  - BR-13 sau: "Người dùng duyệt hoặc từ chối đúng yêu cầu quyền đang hiện, trả lời một hay nhiều câu hỏi chọn phương án và duyệt kế hoạch của Claude Code bằng nút, sau khi thấy rõ công cụ và lệnh đang xin".
+  - BR-14: Deleted (CR-027). BR-15: Deleted (CR-027).
+  - BR-16 sau: "Người dùng chọn chế độ quyền mặc định và bật/tắt Code Mode cho phiên, xem phiên bản Claude Code đang dùng (app chạy bản đã kiểm, không tự cập nhật), sửa lệnh nhanh, dọn bộ nhớ tạm của app và của Claude Code".
+  - Thêm BR-17 · Người dùng thêm nhiều profile Claude và chọn profile dùng cho phiên mới; app không đọc hay lưu thông tin đăng nhập · BO-06 · Should.
+  - Thêm BR-18 · Người dùng xem phần đã dùng của hạn mức 5 giờ và theo tuần của profile đang dùng, được báo khi chạm 80% · BO-06 · Should.
+  - Thêm BR-19 · Người dùng hẹn một phiên dừng vì hết hạn mức tự làm tiếp sau giờ reset, huỷ được · BO-06 · Should.
+  - Thêm BR-20 · Người dùng xem tải CPU, RAM, ổ đĩa và nhiệt độ của máy đang chạy app · BO-06 · Could.
+- Mục 7 luật trạng thái trước: "Một phiên ở đúng một trạng thái tại một thời điểm: đang chạy, cần duyệt, rảnh, lỗi, hoặc đã kết thúc." Sau: "Một phiên ở đúng một trạng thái tại một thời điểm: đang chạy, chạy nền, cần duyệt, lỗi, xong lượt, sẵn sàng, bị ngắt, hoặc đã kết thúc." Thêm luật: "Một yêu cầu quyền chỉ được trả lời cho đúng yêu cầu đang hiện; câu trả lời đi qua kết nối của chính phiên đó."
+- Mục 8: dòng "File đính kèm prompt … dọn file chỉ xoá các file đó, không làm rỗng Thùng rác." → "File đính kèm prompt do app giữ trong thư mục dữ liệu của app, ngoài mọi repo, tự xoá sau 7 ngày. Dọn bộ nhớ chỉ xoá các nhóm người dùng chọn sau khi xem dung lượng; trên Windows không có nhóm Thùng rác." Thêm: "App không đọc, lưu hay gửi token đăng nhập Claude."
+- Mục 10 thêm: "App đọc câu trả lời của hook để duyệt quyền · Tiến trình khác chiếm cổng hook khi app tắt có thể cho phép công cụ · Hook chỉ nhận câu trả lời kèm token của đúng ô; app tắt thì hook hết hạn và Claude Code hỏi lại ở terminal." Thêm: "Chép code từ agent-deck-remote mang theo lỗi chưa sửa · Tính năng không dùng được (trái BO-06) · Chép bản mới nhất kèm mọi fix đã merge; đo lại mẫu màn hình trên ConPTY Windows và macOS trước mỗi mục đọc màn hình."
+- Mục 11 BO-05 sau: "…PO làm đủ 4 việc của BR-11, BR-12, BR-13, BR-16…; baseline 0/4." Thêm BO-06: "Trong 2 tuần dùng thử sau khi xong các mục backlog của CR-027, mọi mục đó dùng được trên cả macOS và Windows mà không có lỗi chặn việc; PO tự kiểm khi dùng; baseline 0 mục."
+- Mục 13 thêm: 2026-12-10 · CR-027: làm lại theo gì, bỏ gì, đo bằng gì? · Theo agent-deck-remote bản mới nhất, thay cả tính năng đã có; bỏ plan, browser, mobile, file và git (gồm giao việc, phiên chỉ hỏi), tóm tắt phiên; giữ chia ô, Để dành và các phần chỉ local có; đóng ô vẫn kết thúc phiên; thêm BO-06.
+- Mục 14 thêm: v8.0 · 2026-12-10 · PO · CR-027: BO-05 còn 4 việc; thêm BO-06, BR-17 đến BR-20; xoá BR-14, BR-15; sửa BR-01, BR-03, BR-04, BR-05, BR-06, BR-11, BR-12, BR-13, BR-16; bỏ dòng "ghim Claude Code" khỏi Ngoài phạm vi.
+
+SRS — sửa:
+- SRS-FR-007 Giải thích thêm: hộp có ô Tên phiên (SRS-FR-190) và 4 phiên gần nhất (SRS-FR-230).
+- SRS-FR-018 sau: "When the user enters a session name and chooses Mở in the Session Chooser, the system shall close the Session Chooser and open a new pane that runs a new Claude Code session in that workspace folder."
+- SRS-FR-028 tên → "Stopped Card"; sau: "When the session in a pane exits abnormally, the system shall show in that pane a Stopped Card with the session name, the reason and the actions Mở lại and Bỏ." (Mở lại → SRS-FR-194, Bỏ → SRS-FR-195).
+- SRS-FR-032 Ví dụ sau: chữ trạng thái theo remote "Đang chạy", "Chạy nền", "Cần duyệt", "Lỗi", "Xong lượt", "Sẵn sàng", "Bị ngắt", "Đã kết thúc".
+- SRS-FR-052 sau: "The system shall order the Folder Tree with workspaces that have a session in `Needs Approval` first, then the other workspaces with an open session, each group by workspace name, and keep the Session Rows of a workspace in the order the sessions were opened."
+- SRS-FR-062 sau: "When the user closes a pane, the system shall end the Pane Shell process of that pane and every process it started." Giải thích: trên Windows kết thúc cả cây process.
+- SRS-FR-086 sau: "If a remembered session cannot be resumed at launch, then the system shall open its pane with a Stopped Card that gives the reason."
+- SRS-FR-143 sau: "When the user chooses ⋯ on a workspace row, the system shall show the Folder Menu with Tạo folder con, Bỏ folder and Chép đường dẫn."
+- SRS-FR-146 sau: "When the user chooses Chat, Term or Shell in the View Switch of a pane, the system shall show that view in the pane body."
+- SRS-FR-149 sau: "While a pane shows Chat, the system shall show the conversation of its session as messages: user prompts, Claude Code replies rendered as GitHub-flavoured markdown, thinking with its duration, and tool calls grouped per SRS-FR-216." Ví dụ: bảng markdown hiện thành bảng, khối code có nút copy, prompt "/review" hiện chip lệnh.
+- SRS-FR-152 sau: "While a session is `Running`, the system shall show in the Activity Bar the oldest running tool with its elapsed seconds and the number of other running tools, one row per running subagent, and the number of background shells, monitors and workflows." Ví dụ: "Bash npm test · 12s · +2". Phần context chuyển sang vòng ở Composer (SRS-FR-220).
+- SRS-FR-189 sau: "While a session is `Background`, the system shall show the Activity Bar with the counts of background shells, subagents, monitors and workflows."
+- SRS-FR-157 Giải thích thêm: một lần ngắt một lúc (SRS-FR-205); prompt Claude Code trả lại ô nhập sau khi ngắt được đưa vào Composer.
+- SRS-FR-158 sau: "When the user presses ↑ or ↓ in an empty Composer, the system shall step through the prompts of the session's conversation, newest first."
+- SRS-FR-159 sau: "When the user types "/" at the start of the Composer, the system shall suggest up to 8 commands whose name contains the typed text, names starting with it first, each with its description." Nguồn lệnh giữ nguyên.
+- SRS-FR-160 Giải thích thêm: đường dẫn có dấu cách chèn thành `@"đường dẫn"`.
+- SRS-FR-161 sau: "When the user chooses Đính kèm file, pastes or drops files into the Composer, the system shall store each file as a Prompt File and insert its absolute path into the prompt."
+- SRS-FR-163 sau: "While a session is waiting on a permission hook, the system shall show in the Approval Strip of its pane "Cần duyệt #<n> · <tool>", its command or file in monospace and the buttons Cho phép and Từ chối." Giải thích: yêu cầu lấy từ hook PermissionRequest đang giữ kết nối (RULE-13); Code Mode chưa có hook thì đọc màn hình như cũ (A-18).
+- SRS-FR-164 sau: "When the user chooses Cho phép or Từ chối in the Approval Strip, the system shall send that decision as the reply of the waiting hook of request #<n>." Ví dụ âm: không phím nào được gõ vào terminal.
+- SRS-FR-165 sau: "If request #<n> has already been answered, withdrawn or replaced when the user chooses, then the system shall discard the choice and show "Yêu cầu đã đổi"."
+- SRS-FR-166 sau: "While a session asks the user to choose among options, the system shall show a Question Card "Câu hỏi #<n>" with every question, its header, each option with its description, single or multiple choice as asked, a "Khác…" field per question and the buttons Bỏ qua and Gửi." Giữ: phím ↓ từ Composer vào các lựa chọn; Code Mode đọc màn hình.
+- SRS-FR-167 sau: "While a session asks to leave plan mode, the system shall show its plan as markdown with the buttons Duyệt · tự động, Duyệt · hỏi từng lần and Góp ý, the last with a feedback field."
+- SRS-FR-168 giữ câu; Giải thích thêm: trả lời ở Term thì yêu cầu đang chờ bị rút (SRS-FR-223).
+- SRS-FR-177: mặc định `auto` → `default` (nhãn "Thủ công"), như remote; câu EARS giữ.
+- SRS-FR-178 sau: "The system shall show on the Settings Page the version of Claude Code in use, marked "đã ghim" when it is the tested version or "chưa test" otherwise."
+- SRS-FR-179 tên → "Show cleanup groups"; sau: "When the user chooses Dọn bộ nhớ, the system shall show the size of each cleanup group before deleting anything." Nhóm: Prompt File, thư mục tạm của Claude Code, shell snapshot, todo, file history, Thùng rác (chỉ macOS, SRS-FR-233).
+- SRS-FR-180 tên → "Delete chosen groups"; sau: "When the user confirms Xoá vĩnh viễn, the system shall delete the chosen cleanup groups except files a session in the Session Book may still use, and show the space freed." Giải thích: giữ Prompt File mới hơn 1 giờ và dữ liệu tạm của Claude Code mới hơn 24 giờ, không đi theo link, gồm thư mục cấu hình của mọi profile sẵn sàng.
+- SRS-FR-183, SRS-FR-184, SRS-FR-185: Deleted (CR-027) — bỏ nút Update ngay, app chạy bản đã kiểm.
+- SRS-FR-186 sau: "The system shall start every Claude Code process with its automatic update turned off." Giải thích: đặt `DISABLE_AUTOUPDATER=1` cho process của phiên, không sửa cấu hình chung (SRS-NFR-006).
+- SRS-FR-187 sau: "While the Claude Code version in use differs from the tested version, the system shall show a warning with that version in the main window."
+- SRS-FR-169, SRS-FR-170, SRS-FR-171, SRS-FR-172, SRS-FR-173 (mục 2.23 Kế hoạch), SRS-FR-174, SRS-FR-175, SRS-FR-176 (mục 2.24 Xem file): Deleted (CR-027).
+- Thêm SRS-NFR-015 · No login token access · "The system shall not read, store or send any Claude login token." · Inspection · Must · BRD mục 8.
+- Thêm RULE-13 · Một yêu cầu quyền được đánh số #<n> theo phiên; chỉ câu trả lời cho đúng #<n> đang chờ, đi qua kết nối hook của chính ô đó và kèm token của ô, mới được dùng; yêu cầu mới thay yêu cầu cũ · BR-13.
+- Thêm A-18 · Hook PermissionRequest chạy cho cả công cụ gọi từ script Code Mode; chưa đo, spike ở đầu mục 55 · PO. A-19 · Claude Code cài theo bản ở ~/.local/share/claude/versions/<v> trên macOS và %USERPROFILE%\.local\share\claude\versions\<v> trên Windows; Windows chưa đo · PO. A-20 · Nhiệt độ CPU và SSD thường không đọc được trên Windows khi không có quyền admin, SSD trên macOS cũng vậy · PO.
+- A-15 sau: "Dọn bộ nhớ giữ Prompt File mới hơn 1 giờ và dữ liệu tạm của Claude Code mới hơn 24 giờ; Prompt File tự xoá sau 7 ngày".
+- Mục 3 Dữ liệu thêm: Session Book (tên phiên, workspace, conversation id, profile, đã thoát chưa) · Draft · Quick Prompt · Profile · Usage Window · Scheduled Resume. App settings thêm: profile đang dùng.
+- Mục 5 Trạng thái: thay `Idle` bằng `Ready` và `Done`; thêm `Background`, `Interrupted`; viết lại bảng chuyển trạng thái.
+- Thuật ngữ thêm: Session Book, Session Name, Stopped Card, Status Pill, Home Terminal, Quick Prompt, Draft, Next-Step Button, Context Ring, Command Panel, Profile, Usage Window, Account Card, Limit Card, Machine Card, Cleanup Group. Bỏ: Plan, Files View.
+
+SRS — mới (SRS-FR-190 đến SRS-FR-253; dạng: ID · tên · câu EARS · Kiểm chứng · Ưu tiên · Nguồn):
+- 2.26 Sổ phiên:
+  - SRS-FR-190 · Session name required · When the user starts a new session, the system shall require a session name of 1 to 60 characters before starting it. · Test · Must · BR-04
+    - Ví dụ: ô Tên phiên trống → nút Mở tắt; gõ "Sửa login" → phiên mở, dòng phiên hiện "Sửa login". Ví dụ âm: 61 ký tự → không mở, báo "Tên tối đa 60 ký tự".
+  - SRS-FR-191 · Name a resumed session · When the user resumes a session from the Session Chooser, the system shall name it by its conversation title cut to 60 characters. · Test · Should · BR-03
+    - Giải thích: phiên cũ chưa có tên trong Session Book lấy tiêu đề hội thoại (tôi chọn ở brainstorm). Ví dụ: mở lại "Scaffold Tauri app" → tên phiên "Scaffold Tauri app".
+  - SRS-FR-192 · Session limit · If the user starts or resumes a session while 10 sessions are in the Session Book, then the system shall refuse it and show "Đã đủ 10 phiên". · Test · Should · BR-04
+    - Giải thích: phiên Để dành không tính vào giới hạn. Ví dụ: 10 phiên trong sổ, bấm Mở → từ chối; đóng một ô → mở được.
+  - SRS-FR-193 · Keep the Session Book · The system shall keep the Session Book (session name, workspace, conversation id, whether the process had exited) in the app data folder across launches. · Test · Must · BR-03
+    - Giải thích: sổ không đọc được → đổi tên thành `sessions.json.bad`, ghi một cảnh báo, bắt đầu sổ rỗng. Ví dụ: đặt tên "Sửa login", thoát app, mở lại → ô mở lại vẫn tên "Sửa login".
+  - SRS-FR-194 · Reopen a stopped session · When the user chooses Mở lại on a Stopped Card, the system shall resume the same conversation in the same pane with the same session name. · Test · Must · BR-03
+    - Ví dụ: Claude Code chết giữa lượt → thẻ "Bị ngắt" → Mở lại → ô chạy tiếp đúng hội thoại.
+  - SRS-FR-195 · Drop a stopped session · When the user chooses Bỏ on a Stopped Card, the system shall remove the session from the Session Book and close its pane. · Test · Should · BR-03
+    - Giải thích: lịch sử hội thoại giữ nguyên, vẫn hiện trong Session Chooser. Ví dụ âm: Bỏ → không file nào bị xoá.
+  - SRS-FR-196 · Stopped session that cannot reopen · If a stopped session cannot be resumed because its workspace or its conversation history is missing, then the system shall show the reason on the Stopped Card and offer only Bỏ. · Test · Should · BR-03
+    - Ví dụ: folder đã bị xoá → thẻ "Không còn folder" chỉ có nút Bỏ.
+  - SRS-FR-197 · Accept folder trust · When Claude Code shows its folder trust prompt within 10 seconds after a session starts, the system shall accept it once. · Test · Should · BR-04
+    - Giải thích: mẫu câu trust đo lại trên ConPTY Windows và macOS (A-18). Ví dụ âm: hộp trust hiện sau 10 giây → không tự trả lời, Approval Strip hiện như yêu cầu quyền.
+- 2.6 Trạng thái phiên (thêm):
+  - SRS-FR-198 · Background status · While a session is not running a turn and at least one background shell or subagent is still running, the system shall show the session as `Background`. · Test · Should · BR-06
+    - Ví dụ: lượt xong, `npm run dev` còn chạy nền → "Chạy nền". Ví dụ âm: không còn tác vụ nền → "Xong lượt".
+  - SRS-FR-199 · Ready and Done · The system shall show a session that has not finished any turn as `Ready` and a session whose last turn finished as `Done`. · Test · Should · BR-06
+    - Giải thích: thay trạng thái `Idle`. Ví dụ: phiên mới chưa gửi prompt → "Sẵn sàng"; xong lượt đầu → "Xong lượt".
+  - SRS-FR-200 · Interrupted status · While a session is shown on a Stopped Card because its process ended abnormally or its pane could not be reopened, the system shall show the session as `Interrupted`. · Test · Should · BR-06
+    - Ví dụ: Claude Code crash → dòng phiên "Bị ngắt".
+  - SRS-FR-201 · Approval needs the screen · When a hook reports a request that may open a dialog, the system shall show the session as `Needs Approval` only after the screen shows that dialog within 10 seconds. · Test · Must · BR-06
+    - Giải thích: hook PermissionRequest, Notification, PreToolUse của AskUserQuestion hoặc ExitPlanMode; dấu màn hình "Esc to cancel" hoặc "Would you like to proceed?". Hook không được màn hình xác nhận trong 10 giây thì bỏ. Ví dụ âm: hook Notification "idle" không có hộp thoại → vẫn "Xong lượt".
+  - SRS-FR-202 · Status pills · While at least one open session is `Needs Approval`, `Error` or `Running`, the system shall show at the top of the Sidebar one pill per such state with its count. · Test · Should · BR-06
+    - Ví dụ: 2 phiên cần duyệt, 1 phiên chạy → "2 cần duyệt" "1 đang chạy". Ví dụ âm: mọi phiên "Xong lượt" → không có pill.
+- 2.21 Ô nhập prompt (thêm):
+  - SRS-FR-203 · Backend prompt gate · If a prompt reaches a session that is not Input Ready, then the system shall refuse it without writing it to the session. · Test · Must · BR-12
+    - Giải thích: kiểm ở tiến trình Rust, không chỉ ở giao diện; ngoại lệ /btw, /usage theo SRS-FR-188. Ví dụ âm: gửi lúc hộp thoại đang mở → không ký tự nào vào terminal, Composer giữ chữ.
+  - SRS-FR-204 · Prompt size and characters · If a prompt is longer than 65536 bytes or contains control characters other than line breaks and tabs, then the system shall refuse it and say why. · Test · Should · BR-12
+    - Ví dụ: dán 70 KB → "Prompt quá 64 KB". Ví dụ âm: prompt 3 dòng có tab → gửi bình thường.
+  - SRS-FR-205 · One interrupt at a time · While an interrupt of a session is in progress, the system shall refuse another interrupt of that session. · Test · Should · BR-12
+    - Ví dụ: bấm Stop hai lần nhanh → chỉ một Esc được gửi.
+  - SRS-FR-206 · Keep drafts · The system shall keep the unsent Composer text of each session across closing its pane and relaunching the app, until it is sent or emptied. · Test · Should · BR-12
+    - Giải thích: khoá theo conversation id; prompt bị từ chối giữ nguyên nháp; nháp của phiên không còn trong Session Book và lịch sử thì xoá. Ví dụ: gõ dở, thoát app, mở lại ô → chữ còn nguyên.
+  - SRS-FR-207 · Quick Prompt chips · While a pane shows Chat, the system shall show the Quick Prompts as chips above the Composer that fill the Composer without sending when chosen. · Test · Should · BR-12
+    - Ví dụ: bấm chip "Chạy test" → Composer có "Chạy test", chưa gửi.
+  - SRS-FR-208 · Edit Quick Prompts · When the user saves Quick Prompts in Settings, the system shall keep up to 20 of them across launches. · Test · Should · BR-12
+    - Ví dụ âm: thêm cái thứ 21 → nút Thêm tắt.
+  - SRS-FR-209 · Next-step buttons · When the final answer of the last finished turn lists steps marked ★ or ○ under a "Recommend" or "Tiếp theo" label and no request is open, the system shall show one button per step under that turn. · Test · Should · BR-12
+    - Giải thích: bấm nút thì thêm bước vào Composer trên một dòng mới, không gửi; bỏ dòng bắt đầu bằng "Dừng —". Ví dụ: "★ /dev-update add-chat-view" → nút "/dev-update add-chat-view".
+  - SRS-FR-210 · Take Claude's suggestion · When the user presses Tab in an empty Composer while Claude Code shows a prompt suggestion, the system shall put that suggestion in the Composer. · Test · Could · BR-12
+    - Ví dụ: Claude Code gợi ý "run the tests" → Tab → Composer có "run the tests".
+  - SRS-FR-211 · Quote a selection · When the user selects text in a Chat answer and chooses Trích, the system shall add the selection as a quote to the Composer without sending. · Test · Should · BR-12
+    - Ví dụ: bôi "dùng junction" → Trích → Composer có "> dùng junction".
+  - SRS-FR-212 · Clear the Composer · When the user chooses Xoá prompt, the system shall empty the Composer and drop its attached files. · Test · Could · BR-12
+    - Ví dụ âm: Composer trống → nút ẩn.
+  - SRS-FR-213 · Highlight a known command · While the Composer text starts with a known /command, the system shall highlight that command. · Test · Could · BR-12
+    - Ví dụ: "/review abc" → "/review" tô màu. Ví dụ âm: "/khongco" → không tô.
+  - SRS-FR-214 · Attach progress · While a file is being attached, the system shall show its progress with Huỷ that stops it. · Test · Should · BR-12
+    - Ví dụ: kéo file 40 MB → chip hiện %, bấm Huỷ → chip mất, không còn bản sao.
+  - SRS-FR-215 · Image names by content · When the user attaches an image, the system shall store it under a generated name with the extension of its actual image type. · Test · Could · BR-12
+    - Ví dụ: ảnh PNG tên "a.jpg" → lưu thành "<id>.png".
+- 2.20 Hội thoại (thêm):
+  - SRS-FR-216 · Group the steps of a reply · The system shall show the consecutive tool calls, results and thinking between two texts of Claude as one closed group that counts the calls by kind. · Test · Must · BR-11
+    - Ví dụ: 3 lần Bash rồi đọc a.ts, b.ts, a.ts → "chạy 3 lệnh, đọc 2 file". Mở nhóm → thấy từng lệnh.
+  - SRS-FR-217 · Fold a finished turn · When a turn finishes, the system shall fold its steps into one line "Làm trong <thời gian>" above its final answer. · Test · Should · BR-11
+    - Ví dụ: lượt 2 phút 10 giây → "Làm trong 2m 10s" rồi câu trả lời.
+  - SRS-FR-218 · Answer tools · The system shall show on each final answer a copy button, its time and a button that scrolls to the start of that turn. · Test · Should · BR-11
+    - Ví dụ: bấm copy → clipboard có cả câu trả lời dạng markdown.
+  - SRS-FR-219 · Back to the newest message · While the Chat list is not scrolled to its end, the system shall show a button that scrolls to the newest message. · Test · Should · BR-11
+    - Ví dụ âm: đang ở cuối → không có nút.
+  - SRS-FR-220 · Context ring · The system shall show the share of context used as a ring with its percentage in the Composer. · Test · Should · BR-11
+    - Ví dụ: 42% → vòng 42% cạnh nút Gửi.
+  - SRS-FR-221 · Command panels in Chat · While Claude Code shows a command panel with an "Esc to …" hint, the system shall show that panel in Chat with the keys ↑ ↓ ← → Space Enter and Đóng. · Test · Should · BR-12
+    - Giải thích: mỗi phím được kiểm với màn hình trước khi gửi; panel hiện cả khi lượt đang chạy (vd /btw, /model, /permissions). Ví dụ: gõ /model → Chat hiện danh sách model, Enter chọn.
+  - SRS-FR-222 · Session images · When the user opens a tool call whose result has images, the system shall show those images from the transcript with full-screen zoom. · Test · Should · BR-11
+    - Giải thích: ảnh trên 10 MB không hiện, báo "Ảnh quá 10 MB". Ví dụ: Read một file PNG → mở dòng Read thấy ảnh.
+- 2.22 Duyệt và trả lời bằng nút (thêm):
+  - SRS-FR-223 · Withdraw a stale request · When a later tool, Stop or SessionEnd hook arrives for a session, the system shall withdraw that session's waiting request. · Test · Must · BR-13
+    - Ví dụ: duyệt ở Term trước → Approval Strip biến mất.
+  - SRS-FR-224 · Ignore taps on a new request · When a new request number appears on the Approval Strip, the system shall ignore clicks on its buttons for 500 ms. · Test · Must · BR-13
+    - Ví dụ âm: bấm Cho phép 200 ms sau khi #3 thay #2 → không trả lời gì.
+- 2.27 Home Terminal:
+  - SRS-FR-225 · Home Terminal panel · When the user chooses Terminal in the Sidebar, the system shall show or hide a bottom panel running one shell in the user's home folder. · Test · Should · BR-05
+    - Giải thích: PowerShell ở %USERPROFILE% trên Windows, $SHELL -l ở ~ trên macOS. Ví dụ: bấm Terminal → panel hiện, gõ `ls` thấy thư mục nhà.
+  - SRS-FR-226 · Resize the Home Terminal · When the user drags the panel edge or presses ArrowUp, ArrowDown, Home or End on it, the system shall set the panel height between 20% and 80% of the window and keep it across launches. · Test · Should · BR-05
+    - Ví dụ: ArrowUp → cao thêm 5%; End → 80%.
+  - SRS-FR-227 · Home Terminal keeps running · While the Home Terminal is hidden, the system shall keep its shell running. · Test · Should · BR-05
+    - Ví dụ: chạy `ping` rồi ẩn panel, hiện lại → ping vẫn chạy.
+- 2.1 Folder (thêm):
+  - SRS-FR-228 · Create a folder · When the user chooses Tạo folder and enters a valid name, the system shall create that folder in the chosen parent folder and add it as a workspace. · Test · Should · BR-01
+    - Ví dụ: chọn D:\Project, gõ "demo" → có D:\Project\demo trong cây folder.
+  - SRS-FR-229 · Reject a bad folder name · If a new folder name is empty, already exists, contains / \ : * ? " < > |, ends with a dot or a space, or is a reserved Windows name, then the system shall refuse it and say why. · Test · Should · BR-01
+    - Ví dụ âm: "CON", "a:b", "x." → từ chối kèm lý do.
+- 2.2 Session Chooser (thêm):
+  - SRS-FR-230 · Show more sessions · The system shall show the 4 most recent sessions of the workspace in the Session Chooser and a "Xem thêm <n> phiên" button that shows the rest. · Test · Should · BR-02
+    - Ví dụ: 12 phiên → 4 dòng + "Xem thêm 8 phiên".
+  - SRS-FR-231 · Close a session from its row · When the user chooses × on a Session Row and confirms, the system shall end that session and close its pane. · Test · Should · BR-05
+    - Giải thích: xác nhận theo Close Dialog (SRS-FR-100). Ví dụ: × trên "Sửa login" → hỏi, đồng ý → ô đóng.
+- 2.25 Cài đặt (thêm):
+  - SRS-FR-232 · Use the tested Claude Code · When the app starts, the system shall run sessions with the installed Claude Code build of the tested version if it exists, else with the claude command on PATH. · Test · Should · BR-16
+    - Giải thích: bản đã test ghi trong app (hiện 2.1.332); đường cài bản trên Windows đo khi làm (A-19). Ví dụ: có ~/.local/share/claude/versions/2.1.332 → dùng bản này dù PATH trỏ bản mới hơn.
+  - SRS-FR-233 · No Trash group on Windows · Where the app runs on Windows, the system shall not offer the Thùng rác group in Dọn bộ nhớ. · Inspection · Should · BR-16
+    - Giải thích: Windows chỉ cho làm rỗng cả Thùng rác của một ổ, không xoá từng mục được.
+- 2.28 Profile Claude:
+  - SRS-FR-234 · Profile list · The system shall list the built-in profile Mặc định and each added profile with whether it is ready. · Test · Should · BR-17
+    - Giải thích: Mặc định dùng ~/.claude; profile thêm dùng ~/.claude-profiles/<id>. Ví dụ: "Mặc định · sẵn sàng", "p2 · chưa đăng nhập".
+  - SRS-FR-235 · Add a profile · When the user adds a profile, the system shall create its config folder and open a terminal with that profile selected for the user to log in. · Demo · Should · BR-17
+    - Ví dụ: Thêm profile → terminal chạy với CLAUDE_CONFIG_DIR của p2, gõ /login.
+  - SRS-FR-236 · Profile readiness · The system shall mark a profile ready only when Claude Code reports it logged in and onboarded. · Test · Must · BR-17
+    - Giải thích: dùng `claude auth status` với CLAUDE_CONFIG_DIR của profile; không đọc file đăng nhập (SRS-NFR-015). Ví dụ âm: đã tạo folder nhưng chưa login → "chưa đăng nhập".
+  - SRS-FR-237 · Active profile · When the user chooses a ready profile, the system shall start every new session and every background claude run with that profile. · Test · Should · BR-17
+    - Giải thích: đặt CLAUDE_CONFIG_DIR và gỡ ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN khỏi môi trường của process. Không tự chuyển, không gợi ý chuyển.
+  - SRS-FR-238 · Session stays on its profile · The system shall keep a running session on the profile it started with until it ends. · Test · Should · BR-17
+    - Ví dụ: đổi sang p2 → phiên đang chạy vẫn dùng Mặc định.
+  - SRS-FR-239 · Share the owner setup · Before starting a session on an added profile, the system shall link the skills, settings.json and plugin lists of ~/.claude into that profile's folder. · Test · Should · BR-17
+    - Giải thích: macOS dùng symlink; Windows dùng junction cho folder và bản sao cho file json. Không đụng file đăng nhập.
+  - SRS-FR-240 · Reopen a session of another profile · When the user resumes a session that belongs to a profile other than the active one, the system shall copy its conversation into the active profile before resuming. · Test · Should · BR-17
+    - Ví dụ âm: bản sao sẽ ghi đè hội thoại khác → từ chối, báo lý do.
+- 2.29 Usage:
+  - SRS-FR-241 · Usage windows · The system shall show for the active profile the used share and reset time of the 5-hour and the weekly usage window, from the newest status line report. · Test · Should · BR-18
+    - Giải thích: đọc `rate_limits` trong dữ liệu status line; trong cùng một kỳ không bao giờ giảm số. Ví dụ: "5 giờ 34%", "Tuần 61%"; bấm vào → giờ reset.
+  - SRS-FR-242 · No usage data · If no usage report has arrived for the active profile, the system shall show "Chưa có số liệu" instead of a number. · Test · Should · BR-18
+    - Ví dụ âm: không đoán số từ lần trước của profile khác.
+  - SRS-FR-243 · Usage warning · When a usage window of the active profile reaches 80%, the system shall show one in-app warning for that window. · Test · Should · BR-18
+    - Giải thích: mỗi kỳ, mỗi profile báo một lần; nhớ qua lần mở app. Thay thông báo đẩy của remote.
+  - SRS-FR-244 · Account Card · The system shall show at the bottom of the Sidebar an Account Card with the active profile and one bar per usage window, in the warning colour from 80%. · Test · Should · BR-18
+    - Giải thích: bấm dòng tài khoản mở danh sách profile (SRS-FR-234).
+- 2.30 Hẹn làm tiếp sau hạn mức:
+  - SRS-FR-245 · Limit Card · When a turn stops because the usage limit is reached, the system shall show in Chat and Term "Hết hạn mức · đặt lại lúc <HH:mm DD/MM>" with Hẹn làm tiếp. · Test · Should · BR-19
+    - Giải thích: nhận ra qua StopFailure và lỗi API mới nhất trong transcript (rate_limit, resetsAt ở tương lai).
+  - SRS-FR-246 · Scheduled resume · When the reset time of a scheduled session has passed by one minute, the system shall send "Tiếp tục việc đang dở." once if the session is still idle and stopped at the limit. · Test · Should · BR-19
+    - Giải thích: đi qua cổng prompt (SRS-FR-203). App tắt lúc tới giờ → gửi khi app mở lại nếu điều kiện còn đúng.
+  - SRS-FR-247 · Cancel a scheduled resume · When the user chooses Huỷ hẹn, the system shall cancel the scheduled resume of that session. · Test · Should · BR-19
+  - SRS-FR-248 · Keep scheduled resumes · The system shall keep scheduled resumes across launches. · Test · Should · BR-19
+  - SRS-FR-249 · Scheduled resume failed · If a scheduled resume cannot be sent, then the system shall show that on the session's Limit Card. · Test · Could · BR-19
+    - Ví dụ: hộp thoại đang mở lúc tới giờ → thẻ "Chưa gửi được, mở phiên để làm tiếp".
+- 2.31 Máy này:
+  - SRS-FR-250 · Machine Card · While the Sidebar is shown, the system shall show a "Máy này" card with CPU load, memory use, system disk use and CPU and SSD temperatures, refreshed every 15 seconds. · Test · Could · BR-20
+  - SRS-FR-251 · Missing machine value · If a machine value cannot be read without administrator rights, then the system shall show "chưa có" for it. · Test · Could · BR-20
+    - Giải thích: nhiệt độ thường không đọc được trên Windows (A-20).
+  - SRS-FR-252 · Machine warning colour · When CPU temperature reaches 85 °C or memory or disk use reaches 90%, the system shall show that bar in the warning colour. · Test · Could · BR-20
+- 2.21 Ô nhập prompt (thêm, tiếp):
+  - SRS-FR-253 · Expire Prompt Files · The system shall delete a Prompt File 7 days after it was saved unless an open pane still uses it. · Test · Should · BR-12
+    - Ví dụ: file đính kèm từ 8 ngày trước, không ô nào dùng → mất ở lần mở app kế tiếp. Ví dụ âm: ô đang mở vẫn dùng → giữ.
+
+SRS mục 7 Màn hình và Bảng nhãn cập nhật theo các FR trên; mục 12 Bảng truy vết dựng lại bằng grep ID; mục 14 thêm v1.24 · 2026-12-10 · PO · CR-027.
+
+Backlog — đổi:
+- Mục 43 add-plan-view, mục 44 add-files-view: trạng thái → "Deleted (CR-027)".
+- Mục 46 update-oneui-theme: `proposed` → `archived`.
+
+Backlog — thêm (áp sau GATE CR):
+- 47 · Sổ phiên, tên phiên, thẻ phiên dừng, tự nhận hộp trust · update-session-book · SRS-FR-018, SRS-FR-028, SRS-FR-086, SRS-FR-190, SRS-FR-191, SRS-FR-192, SRS-FR-193, SRS-FR-194, SRS-FR-195, SRS-FR-196, SRS-FR-197 · phụ thuộc 36 · Must; CR-027; đổi hành vi đã archived → /dev-update; trước đó đo mẫu hộp trust trên ConPTY Windows và macOS.
+- 48 · Trạng thái phiên theo remote · update-session-status · SRS-FR-032, SRS-FR-052, SRS-FR-189, SRS-FR-198, SRS-FR-199, SRS-FR-200, SRS-FR-201, SRS-FR-202 · phụ thuộc 47 · Must; CR-027; → /dev-update.
+- 49 · Cổng prompt ở Rust · update-prompt-guard · SRS-FR-157, SRS-FR-203, SRS-FR-204, SRS-FR-205 · phụ thuộc 39 · Must; CR-027; → /dev-update; mang theo các fix guard mới nhất của remote.
+- 50 · Session Chooser và cột trái theo remote, bỏ Plan và Xem file · update-sidebar-chooser · SRS-FR-007, SRS-FR-143, SRS-FR-146, SRS-FR-230, SRS-FR-231 · phụ thuộc 47 · Should; CR-027; → /dev-update.
+- 51 · Tạo folder · add-create-folder · SRS-FR-228, SRS-FR-229 · phụ thuộc 50 · Should; CR-027; → /dev-feature.
+- 52 · Terminal thường đóng cả cây process · update-pane-shell-tree · SRS-FR-062 · phụ thuộc 37 · Should; CR-027; → /dev-update.
+- 53 · Home Terminal · add-home-terminal · SRS-FR-225, SRS-FR-226, SRS-FR-227 · phụ thuộc 52 · Should; CR-027; → /dev-feature.
+- 54 · Chat theo lượt · update-chat-turns · SRS-FR-149, SRS-FR-152, SRS-FR-216, SRS-FR-217, SRS-FR-218, SRS-FR-219, SRS-FR-220, SRS-FR-222 · phụ thuộc 48 · Must; CR-027; → /dev-update.
+- 55 · Duyệt quyền và câu hỏi qua hook · update-chat-approval · SRS-FR-163, SRS-FR-164, SRS-FR-165, SRS-FR-166, SRS-FR-167, SRS-FR-168, SRS-FR-223, SRS-FR-224 · phụ thuộc 54 · Must; CR-027; → /dev-update; bước đầu là spike A-18 trên Windows và macOS.
+- 56 · Panel lệnh trong Chat · add-command-panels · SRS-FR-221 · phụ thuộc 54 · Should; CR-027; → /dev-feature.
+- 57 · Composer: gợi ý, đính kèm, Tab, trích đoạn · update-composer-tools · SRS-FR-158, SRS-FR-159, SRS-FR-160, SRS-FR-161, SRS-FR-210, SRS-FR-211, SRS-FR-212, SRS-FR-213, SRS-FR-214, SRS-FR-215, SRS-FR-253 · phụ thuộc 54 · Should; CR-027; → /dev-update.
+- 58 · Nháp, lệnh nhanh, nút bước tiếp theo · add-prompt-helpers · SRS-FR-206, SRS-FR-207, SRS-FR-208, SRS-FR-209 · phụ thuộc 54 · Should; CR-027; → /dev-feature.
+- 59 · Ghim Claude Code và Cài đặt theo remote · update-settings · SRS-FR-177, SRS-FR-178, SRS-FR-183, SRS-FR-184, SRS-FR-185, SRS-FR-186, SRS-FR-187, SRS-FR-232 · phụ thuộc 45 · Should; CR-027; → /dev-update.
+- 60 · Profile Claude · add-claude-profiles · SRS-FR-234, SRS-FR-235, SRS-FR-236, SRS-FR-237, SRS-FR-238, SRS-FR-239, SRS-FR-240, SRS-NFR-015 · phụ thuộc 59 · Should; CR-027; → /dev-feature.
+- 61 · Usage và thẻ tài khoản · add-week-usage · SRS-FR-241, SRS-FR-242, SRS-FR-243, SRS-FR-244 · phụ thuộc 60 · Should; CR-027; → /dev-feature.
+- 62 · Hẹn làm tiếp sau hạn mức · add-limit-resume · SRS-FR-245, SRS-FR-246, SRS-FR-247, SRS-FR-248, SRS-FR-249 · phụ thuộc 49, 61 · Should; CR-027; → /dev-feature.
+- 63 · Dọn bộ nhớ · update-cache-cleanup · SRS-FR-179, SRS-FR-180, SRS-FR-233 · phụ thuộc 60 · Should; CR-027; → /dev-update.
+- 64 · Thẻ Máy này · add-machine-metrics · SRS-FR-250, SRS-FR-251, SRS-FR-252 · phụ thuộc 50 · Could; CR-027; → /dev-feature.
+
+Việc tiếp theo: /design-ui cho Stopped Card, Status Pill, Home Terminal, Account Card, Limit Card, thẻ Máy này → /dev-update update-session-book (mục 47), rồi lần lượt mục 48 đến 64.
