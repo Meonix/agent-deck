@@ -142,3 +142,17 @@ Dùng lại bộ One UI chụp 2026-11-20 (`refs/oneui/`, Playwright 1440×900 f
 | 6 | One UI · App bar | https://developer.samsung.com/one-ui/comp/app-bar.html | `refs/oneui/comp-app-bar.png` | Thanh gọn, tối đa 3 nút hành động bên phải — tiêu đề ô: tên phiên trái, View Switch dạng viên, Để dành · Phóng to · × phải |
 | 7 | One UI · Basic layout | https://developer.samsung.com/one-ui/layout/basic.html | `refs/oneui/layout-basic.png` | Interaction area ở dưới, trong tầm tay — Composer và Approval Strip là khối bo lớn ở đáy ô |
 | 8 | One UI · Color system | https://developer.samsung.com/one-ui/color/system.html | `refs/oneui/color-system.png` | Nền đơn sắc dịu, màu chỉ cho điểm nhấn và icon — giữ màu tokens.css, màu trạng thái chỉ ở icon tròn, chấm và dòng tô |
+
+
+## CR-027 · 6 thành phần theo agent-deck-remote (2026-12-10)
+
+Chụp bằng Playwright (chromium-1255), ảnh ở `refs/cr027/`, đã mở từng ảnh. Reference chính là code remote (`agent-deck-remote/web/src/pages/*.tsx`, `chat/LimitCard.tsx`) — PO chọn "theo remote".
+
+| # | Nguồn | Link | Ảnh | Lấy gì |
+| --- | --- | --- | --- | --- |
+| 1 | agent-deck-remote · Mở lại phiên | file:///D:/Project/mionix-desk/personal/tool/agent-deck-remote/design/mo-lai-phien/design.html | `refs/cr027/remote-mo-lai-phien.png` | Stopped Card: thẻ trắng bo lớn giữa khung phiên, tiêu đề "Phiên này bị ngắt", lý do 2–3 dòng, dòng phụ "tên · hoạt động cuối", hai nút viên chia đôi Bỏ (nền canvas) · Mở lại (primary + icon xoay) |
+| 2 | agent-deck-remote · One UI | file:///D:/Project/mionix-desk/personal/tool/agent-deck-remote/design/one-ui/design.html | `refs/cr027/remote-one-ui.png` | Status Pill: viên h-7 có chấm 8px + "1 cần duyệt" / "1 lỗi" / "2 đang chạy", nền -bg chữ -foreground; khi thu gọn chỉ còn pill gấp, nhỏ h-6 |
+| 3 | VS Code · Terminal Basics | https://code.visualstudio.com/docs/terminal/basics | `refs/cr027/vscode-terminal-basics.png` | Home Terminal: panel đáy có thanh tiêu đề mảnh "TERMINAL" + tên shell, nút thu/phóng/đóng ở phải, terminal tràn hết phần dưới |
+| 4 | Stats (exelban) | https://github.com/exelban/stats | `refs/cr027/stats-github.png` | Máy này: mỗi chỉ số một dòng tên trái · số đậm phải; nhiệt độ là chữ số °C, không vẽ biểu đồ; nhóm chỉ số gọn trong một thẻ |
+| 5 | iStat Menus | https://bjango.com/mac/istatmenus/ | `refs/cr027/istat-menus.png` | Máy này: "9.1 GB" canh phải, chấm màu trước tên, số lớn cho %; nền thẻ tối bo góc — lấy ý dòng tên · số, bỏ vòng tròn |
+| 6 | Claude Usage Tracker | https://github.com/hamed-elfayome/Claude-Usage-Tracker | `refs/cr027/claude-usage-tracker.png` | Account Card: "Session Usage · 5-hour" + % màu phải, thanh mảnh dưới, dòng "Resets in 4h" nhỏ; tuần đổi màu cam khi cao — khớp thanh Usage + màu cảnh báo từ 80% |
