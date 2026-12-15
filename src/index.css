@@ -115,7 +115,7 @@ body { background: var(--background); color: var(--foreground); font-family: var
 .card label:has(> input:focus-visible) { outline: 2px solid var(--ring); outline-offset: -2px; }
 
 /*
- * Folder Tree rows. The Row Focus Mark is always the iris bar (SRS-FR-099), not the remote's yellow/red one on tinted rows;
+ * Folder Tree rows. The Row Focus Mark is always the accent bar (SRS-FR-099), not the remote's yellow/red one on tinted rows;
  * the tints come after .side-on so a focused Needs Approval or Error row keeps its colour.
  */
 .side-on { box-shadow: inset 3px 0 0 var(--row-focus); }

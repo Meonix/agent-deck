@@ -1,5 +1,5 @@
-/* Nguồn: https://cdn.jsdelivr.net/npm/@radix-ui/colors@3.0.0/{gray,gray-dark,iris,iris-dark,green,green-dark,amber,amber-dark,red,red-dark,sky,sky-dark,plum,plum-dark,teal,teal-dark,blue,blue-dark,cyan,cyan-dark}.css
-   Visual Overhaul · Signal Deck (2026-10-27): xám trung tính gray thay slate, nhấn iris giữ nguyên (SRS Focus Outline iris).
+/* Nguồn: https://cdn.jsdelivr.net/npm/@radix-ui/colors@3.0.0/{gray,gray-dark,pink,pink-dark,green,green-dark,amber,amber-dark,red,red-dark,sky,sky-dark,plum,plum-dark,teal,teal-dark,blue,blue-dark,cyan,cyan-dark}.css
+   Visual Overhaul · Signal Deck (2026-10-27): xám trung tính gray thay slate, nhấn hồng #fa82cc (CR-027, SRS Focus Outline hồng).
    Màu trạng thái dành riêng: green = Running, amber = Needs Approval, red = Error.
    Độ tương phản đo bằng script WCAG trong TOKENS.md mục 5. */
 
@@ -10,15 +10,15 @@
   --card-foreground: #202020;        /* gray-12 */
   --muted: #f0f0f0;                  /* gray-3 */
   --muted-foreground: #646464;       /* gray-11 · 5.19 AA trên --muted, 5.62 AA trên --card */
-  --accent: #f0f1fe;                 /* iris-3 — nền mục đang chọn */
-  --accent-foreground: #5753c6;      /* iris-11 · 5.41 AA trên --accent */
+  --accent: #fee9f5;                 /* pink-3 — nền mục đang chọn */
+  --accent-foreground: #c2298a;      /* pink-11 · 4.57 AA trên --accent, 5.15 AA trên surface */
   --input: #e8e8e8;                  /* gray-4 */
   --border: #d9d9d9;                 /* gray-6 */
-  --ring: #5b5bd6;                   /* iris-9 — Focus Outline · 5.10 trên --card (≥3) */
-  --row-focus: #5b5bd6;              /* iris-9 — Row Focus Mark · ≥3: section-active 4.18, running-bg 4.79, approval-bg 4.94, error-bg 4.68 */
-  --primary: #5b5bd6;                /* iris-9 */
-  --primary-foreground: #ffffff;     /* 5.37 AA trên --primary */
-  --selection: #dadcff;              /* iris-5 — vùng chọn trong terminal · --foreground 12.15 AA */
+  --ring: #d6409f;                   /* pink-9 — Focus Outline · 4.02 trên surface, 3.62 trên canvas */
+  --row-focus: #d6409f;              /* pink-9 — Row Focus Mark · 3.57 trên --accent */
+  --primary: #fa82cc;                /* hex gốc PO · chữ/icon màu nhấn dùng --accent-foreground (làm chữ chỉ 2.24) */
+  --primary-foreground: #202020;     /* 7.08 AA trên --primary */
+  --selection: #f6cee7;              /* pink-5 — vùng chọn trong terminal */
 
   --running: #30a46c;                /* green-9 — chấm, marker · 3.00 trên --card */
   --running-bg: #e6f6eb;             /* green-3 */
@@ -72,15 +72,15 @@
   --card-foreground: #eeeeee;        /* gray-dark-12 */
   --muted: #222222;                  /* gray-dark-3 */
   --muted-foreground: #b4b4b4;       /* gray-dark-11 · 7.67 AA trên --muted, 8.48 AA trên --card */
-  --accent: #202248;                 /* iris-dark-3 */
-  --accent-foreground: #b1a9ff;      /* iris-dark-11 · 7.22 AA trên --accent */
+  --accent: #37172f;                 /* pink-dark-3 */
+  --accent-foreground: #ff8dcc;      /* pink-dark-11 · 7.49 AA trên --accent, 8.32 AA trên surface */
   --input: #2a2a2a;                  /* gray-dark-4 */
   --border: #3a3a3a;                 /* gray-dark-6 */
-  --ring: #5b5bd6;                   /* iris-dark-9 — Focus Outline · 3.28 trên --card, 3.52 trên --background */
-  --row-focus: #6e6ade;              /* iris-dark-10 — Row Focus Mark · ≥3: section-active 3.24, running-bg 3.35, approval-bg 3.58, error-bg 3.71 (iris-9 chỉ ~2.8) */
-  --primary: #5b5bd6;                /* iris-dark-9 */
-  --primary-foreground: #ffffff;     /* 5.37 AA trên --primary */
-  --selection: #303374;              /* iris-dark-5 · --foreground 9.78 AA */
+  --ring: #fa82cc;                   /* Focus Outline · 7.64 trên surface */
+  --row-focus: #fa82cc;              /* Row Focus Mark · 6.88 trên --accent */
+  --primary: #fa82cc;                /* hex gốc PO */
+  --primary-foreground: #111111;     /* 8.21 AA trên --primary */
+  --selection: #591c47;              /* pink-dark-5 */
 
   --running: #30a46c;                /* green-dark-9 · 5.57 trên --card */
   --running-bg: #132d21;             /* green-dark-3 */

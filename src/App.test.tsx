@@ -2447,7 +2447,7 @@ describe("Row Focus Mark (2.3)", () => {
     expect(sessionRow("First")).not.toHaveAttribute("aria-current");
   });
 
-  it("keeps the yellow tint of a Needs Approval row under the iris bar (SRS-FR-099)", async () => {
+  it("keeps the yellow tint of a Needs Approval row under the accent bar (SRS-FR-099)", async () => {
     const { sessions } = await twoIdlePanes();
     act(() => sessions.opened[0].stream.status({ state: "Needs Approval" }));
 
@@ -2467,7 +2467,7 @@ describe("Row Focus Mark (2.3)", () => {
     expect(marked()).toEqual([sessionRow("First")]);
   });
 
-  it("draws the mark as a 3px iris bar on the left edge with no fill of its own (SRS-FR-099, CR-020)", () => {
+  it("draws the mark as a 3px accent bar on the left edge with no fill of its own (SRS-FR-099, CR-020)", () => {
     const rule = indexCss.match(/\.side-on\s*\{([^}]*)\}/)?.[1] ?? "";
     expect(rule).toMatch(/box-shadow:\s*inset 3px 0 0 var\(--row-focus\)/);
     expect(rule).not.toMatch(/background/);

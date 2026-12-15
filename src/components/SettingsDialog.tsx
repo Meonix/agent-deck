@@ -131,9 +131,9 @@ function SessionSettings({ client }: { client: SessionsClient }) {
                 />
                 <span
                   aria-hidden="true"
-                  className={`flex size-5 shrink-0 items-center justify-center rounded-full border-2 ${checked ? "border-primary" : "border-muted-foreground"}`}
+                  className={`flex size-5 shrink-0 items-center justify-center rounded-full border-2 ${checked ? "border-ring" : "border-muted-foreground"}`}
                 >
-                  {checked && <span className="size-2.5 rounded-full bg-primary" />}
+                  {checked && <span className="size-2.5 rounded-full bg-ring" />}
                 </span>
                 <span>
                   <span className={`block text-[14px] ${checked ? "text-accent-foreground" : "text-foreground"}`}>
@@ -161,7 +161,7 @@ function SessionSettings({ client }: { client: SessionsClient }) {
             aria-describedby={hintId}
             disabled={!settings}
             onClick={() => choose({ codeMode: !codeMode }, client.setCodeMode(!codeMode))}
-            className={`flex h-6 w-11 shrink-0 items-center rounded-full px-0.5 disabled:opacity-50 ${codeMode === undefined ? "justify-center bg-muted" : codeMode ? "justify-end bg-primary" : "justify-start bg-muted-foreground"} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2`}
+            className={`flex h-6 w-11 shrink-0 items-center rounded-full px-0.5 disabled:opacity-50 ${codeMode === undefined ? "justify-center bg-muted" : codeMode ? "justify-end bg-ring" : "justify-start bg-muted-foreground"} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2`}
           >
             <span className="size-5 rounded-full bg-white" />
           </button>
