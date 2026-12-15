@@ -13,6 +13,13 @@ use crate::workspace::{OpenPanes, WorkspaceId, WorkspaceView};
 #[serde(transparent)]
 pub struct PaneId(pub String);
 
+impl PaneId {
+    /// The Home Terminal's shell; a pane id is never this, so it cannot clash with a pane's shell.
+    pub fn home() -> Self {
+        PaneId("home".into())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 #[serde(transparent)]
 pub struct SessionId(pub String);

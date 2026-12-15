@@ -1,5 +1,5 @@
-import { ChevronDown, ChevronRight, FolderPlus, Plus, Settings, Close } from "./icons";
-import { useEffect, useId, useRef, useState } from "react";
+import { ChevronDown, ChevronRight, FolderPlus, Plus, Settings, Close, Terminal } from "./icons";
+import { type RefObject, useEffect, useId, useRef, useState } from "react";
 import type { Workspace } from "../api/workspaces";
 import { labels } from "../labels";
 import { FolderMenu } from "./FolderMenu";
@@ -11,6 +11,7 @@ import type { WorkspacesState } from "./useWorkspaces";
 
 const GROUP_LABEL = "side-label min-w-0 flex-1 truncate text-left";
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+const FOOT_BUTTON = `flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-row px-3 transition-colors ${FOCUS}`;
 const ROW_TINT: Record<WaitingState, string> = { "Needs Approval": "row-app", Error: "row-err" };
 /** Every top-level row and group header: a lead box (chevron, mark or blank), then its text, so all names start in one column. */
 export const TREE_ROW = "flex items-center gap-2 px-2";
@@ -28,13 +29,17 @@ type Props = {
   onOpenChooser(workspace: Workspace, opener: HTMLElement): void;
   /** Cài đặt at the Sidebar foot (SRS-FR-145). */
   onOpenSettings(): void;
+  /** Terminal at the Sidebar foot: whether the Home Terminal is shown, and its toggle (SRS-FR-225). */
+  terminalShown: boolean;
+  onToggleTerminal(): void;
+  terminalToggle: RefObject<HTMLButtonElement | null>;
   /** A maximized pane is drawn over the sidebar; keep keyboard focus out of it. */
   covered: boolean;
   /** SRS-FR-088: kept mounted, so its scroll and state survive a hide. */
   hidden: boolean;
 };
 
-export function WorkspaceSidebar({ workspaces, tree, focusedPaneId, onJump, onReopen, onUnstash, onOpenChooser, onOpenSettings, covered, hidden }: Props) {
+export function WorkspaceSidebar({ workspaces, tree, focusedPaneId, onJump, onReopen, onUnstash, onOpenChooser, onOpenSettings, terminalShown, onToggleTerminal, terminalToggle, covered, hidden }: Props) {
   const { items, selected, addFolder, removeFolder } = workspaces;
   // Fold state lives only as long as the app runs: a fresh launch shows every Session Row (SRS-FR-142).
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
@@ -140,12 +145,22 @@ export function WorkspaceSidebar({ workspaces, tree, focusedPaneId, onJump, onRe
           {labels.addFolder}
         </button>
       </div>
-      {/* Thêm folder stays at the end of the tree (workspace-list spec); only Cài đặt is pinned to the foot. */}
-      <div className="flex shrink-0 justify-end p-2 text-[13px]">
+      {/* Thêm folder stays at the end of the tree (workspace-list spec); only Terminal and Cài đặt are pinned to the foot. */}
+      <div className="flex shrink-0 justify-end gap-1 p-2 text-[13px]">
+        <button
+          ref={terminalToggle}
+          title={labels.terminal}
+          aria-pressed={terminalShown}
+          onClick={onToggleTerminal}
+          className={`${FOOT_BUTTON} ${terminalShown ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}
+        >
+          <Terminal {...ICON} />
+          {labels.terminal}
+        </button>
         <button
           title={labels.settings}
           onClick={onOpenSettings}
-          className={`flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-row px-3 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors ${FOCUS}`}
+          className={`${FOOT_BUTTON} text-muted-foreground hover:bg-muted hover:text-foreground`}
         >
           <Settings {...ICON} />
           {labels.settings}

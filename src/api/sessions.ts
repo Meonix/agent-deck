@@ -55,6 +55,9 @@ export interface PaneStream {
 /** A shell sends output and its exit, never a status, a session, a chat or an activity. */
 export type ShellStream = Omit<PaneStream, "onStatus" | "onSession" | "onChat" | "onActivity">;
 
+/** The Home Terminal's shell id; pane ids are UUIDs, so it never names a pane (design D1). */
+export const HOME_SHELL_ID = "home";
+
 /** `command`: what the shell runs in its foreground; null while busy means the name could not be read. */
 export type ShellActivity = { busy: boolean; command: string | null };
 
@@ -104,6 +107,11 @@ export interface SessionsClient {
    * Rejects with "not_found", "already_open", "shell_failed" or "folder_missing".
    */
   openShell(paneId: string, cols: number, rows: number): Promise<{ stream: ShellStream }>;
+  /**
+   * Starts the Home Terminal's shell in the user's home folder; `shellWrite` and `shellResize` reach it as `HOME_SHELL_ID`.
+   * Rejects with "already_open", "shell_failed" or "not_found".
+   */
+  openHomeShell(cols: number, rows: number): Promise<{ stream: ShellStream }>;
   shellWrite(paneId: string, data: string): Promise<void>;
   shellResize(paneId: string, cols: number, rows: number): Promise<void>;
   /** Rejects with "not_found" when the pane has no shell. */
@@ -291,6 +299,19 @@ function createStream(channel: Channel<unknown>): PaneStream {
   };
 }
 
+async function startShell(command: string, args: Record<string, unknown>): Promise<{ stream: ShellStream }> {
+  const output = new Channel<unknown>();
+  const stream = createStream(output);
+  try {
+    await invoke<void>(command, { ...args, output });
+    return { stream };
+  } catch (e) {
+    // The backend may still send `{"exited": null}` on this channel after a failed start.
+    stream.dispose();
+    throw e;
+  }
+}
+
 export const tauriSessionsClient: SessionsClient = {
   async open(workspaceId, cols, rows, resumeSessionId) {
     const output = new Channel<unknown>();
@@ -325,18 +346,8 @@ export const tauriSessionsClient: SessionsClient = {
   list: (workspaceId) => invoke<SessionListing>("list_sessions", { workspaceId }),
   deleteSession: (workspaceId, sessionId, paneId) =>
     invoke<void>("delete_session", { workspaceId, sessionId, paneId: paneId ?? null }),
-  async openShell(paneId, cols, rows) {
-    const output = new Channel<unknown>();
-    const stream = createStream(output);
-    try {
-      await invoke<void>("open_shell", { paneId, cols, rows, output });
-      return { stream };
-    } catch (e) {
-      // The backend may still send `{"exited": null}` on this channel after a failed start.
-      stream.dispose();
-      throw e;
-    }
-  },
+  openShell: (paneId, cols, rows) => startShell("open_shell", { paneId, cols, rows }),
+  openHomeShell: (cols, rows) => startShell("open_home_shell", { cols, rows }),
   shellWrite: (paneId, data) => invoke<void>("shell_write", { paneId, data }),
   shellResize: (paneId, cols, rows) => invoke<void>("shell_resize", { paneId, cols, rows }),
   shellActivity: (paneId) => invoke<ShellActivity>("shell_activity", { paneId }),

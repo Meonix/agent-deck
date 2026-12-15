@@ -536,6 +536,9 @@ describe("Open the Session Chooser (CR-016)", () => {
           onUnstash={vi.fn()}
           onOpenChooser={onOpenChooser}
           onOpenSettings={vi.fn()}
+          terminalShown={false}
+          onToggleTerminal={vi.fn()}
+          terminalToggle={{ current: null }}
           covered={false}
           hidden={false}
         />

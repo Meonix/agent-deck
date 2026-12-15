@@ -21,7 +21,7 @@ use crate::panes::{OpenError, PaneId, SessionId, Spawner, Start, close_in_parall
 use crate::settings::{Settings, SettingsStore};
 use crate::pty::{OutputSink, PaneProcess, ProcessKiller, PtySession, SpawnSpec};
 use crate::session_title::{UNTITLED, session_title};
-use crate::shell::{Activity, ShellError, ShellProcess, ShellSpawner, spawn_shell};
+use crate::shell::{Activity, ShellError, ShellProcess, ShellRegistry, ShellSpawner, spawn_shell};
 use crate::status_line::user_status_line;
 use crate::suggest::{self, CommandItem, FileList};
 use crate::workspace::{DiskProbe, WorkspaceId};
@@ -186,6 +186,20 @@ pub async fn open_shell(
 }
 
 #[tauri::command]
+pub async fn open_home_shell(
+    cols: u16,
+    rows: u16,
+    output: Channel<InvokeResponseBody>,
+    app: AppHandle,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        open_home_shell_blocking(&app, cols, rows, output)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub fn shell_write(
     pane_id: String,
     data: String,
@@ -255,11 +269,7 @@ fn open_shell_blocking(
     output: Channel<InvokeResponseBody>,
 ) -> Result<(), String> {
     let state = app.state::<AppState>();
-    let spawner = PtyShellSpawner {
-        env: session_env(&inherited_env(), &state.launch.get().path, None),
-        cols,
-        rows,
-    };
+    let spawner = shell_spawner(&state, cols, rows);
     let replaced = {
         // Holding `panes` keeps the pane from closing until its shell is registered.
         let list = state.list.lock().unwrap();
@@ -276,6 +286,48 @@ fn open_shell_blocking(
             .open(pane, &folder, &spawner, Box::new(ShellChannelSink(output)))
             .map_err(shell_error)?
     };
+    if let Some(mut exited) = replaced {
+        exited.close();
+    }
+    Ok(())
+}
+
+fn open_home_shell_blocking(
+    app: &AppHandle,
+    cols: u16,
+    rows: u16,
+    output: Channel<InvokeResponseBody>,
+) -> Result<(), String> {
+    let home = app.path().home_dir().map_err(|_| "not_found")?;
+    let state = app.state::<AppState>();
+    let spawner = shell_spawner(&state, cols, rows);
+    open_home_shell_in(
+        &state.shells,
+        &home,
+        &spawner,
+        Box::new(ShellChannelSink(output)),
+    )
+}
+
+fn shell_spawner(state: &AppState, cols: u16, rows: u16) -> PtyShellSpawner {
+    PtyShellSpawner {
+        env: session_env(&inherited_env(), &state.launch.get().path, None),
+        cols,
+        rows,
+    }
+}
+
+fn open_home_shell_in(
+    shells: &Mutex<ShellRegistry>,
+    home: &Path,
+    spawner: &dyn ShellSpawner,
+    sink: Box<dyn OutputSink>,
+) -> Result<(), String> {
+    let replaced = shells
+        .lock()
+        .unwrap()
+        .open(PaneId::home(), home, spawner, sink)
+        .map_err(shell_error)?;
     if let Some(mut exited) = replaced {
         exited.close();
     }
@@ -1118,6 +1170,53 @@ mod tests {
         assert!(start(&spawner, "sid-2", false).is_some());
         assert_eq!(spawner.settings.snapshot().code_mode_sessions, ["sid-1"]);
         assert_eq!(spawner.preflight(&SessionId("sid-2".into()), true), Ok(()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_home_shell_starts_in_the_home_folder_and_takes_input() {
+        let home = tempfile::tempdir().unwrap();
+        let want = dunce::canonicalize(home.path()).unwrap();
+        let out = Arc::new(Mutex::new(Vec::new()));
+        let (tx, _rx) = mpsc::channel();
+        let shells = Mutex::new(ShellRegistry::new());
+        let spawner = PtyShellSpawner {
+            env: vec![
+                ("TERM".into(), "xterm-256color".into()),
+                ("PATH".into(), "/usr/bin:/bin".into()),
+            ],
+            cols: 80,
+            rows: 24,
+        };
+
+        open_home_shell_in(
+            &shells,
+            home.path(),
+            &spawner,
+            Box::new(ExitSink(out.clone(), Mutex::new(tx))),
+        )
+        .unwrap();
+        shells.lock().unwrap().write(&PaneId::home(), b"pwd\n").unwrap();
+
+        let want = want.to_str().unwrap();
+        let end = Instant::now() + Duration::from_secs(5);
+        loop {
+            let text = String::from_utf8_lossy(&out.lock().unwrap()).into_owned();
+            if text.lines().any(|l| l.trim_end_matches('\r') == want) {
+                break;
+            }
+            assert!(Instant::now() < end, "no {want} in {text:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let (tx, _rx) = mpsc::channel();
+        let second = Box::new(ExitSink(Arc::default(), Mutex::new(tx)));
+        assert_eq!(
+            open_home_shell_in(&shells, home.path(), &spawner, second),
+            Err("already_open".to_string())
+        );
+        for mut shell in shells.lock().unwrap().take_all() {
+            shell.close();
+        }
     }
 
     #[test]

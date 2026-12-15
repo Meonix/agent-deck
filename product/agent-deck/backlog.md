@@ -60,7 +60,7 @@ Nguồn: `SRS.md` Baselined v1.24 (2026-12-10), CR-001 thêm mục 9, 10, 11; CR
 | 50 | Session Chooser và cột trái theo remote, bỏ Plan và Xem file | update-sidebar-chooser | SRS-FR-007, SRS-FR-143, SRS-FR-146, SRS-FR-230, SRS-FR-231 | 47 | Should; CR-027; → /dev-update | todo |
 | 51 | Tạo folder | add-create-folder | SRS-FR-228, SRS-FR-229 | 50 | Should; CR-027; → /dev-feature | todo |
 | 52 | Terminal thường đóng cả cây process | update-pane-shell-tree | SRS-FR-062 | 37 | Should; CR-027; → /dev-update | todo |
-| 53 | Home Terminal | add-home-terminal | SRS-FR-225, SRS-FR-226, SRS-FR-227 | 52 | Should; CR-027; → /dev-feature | todo |
+| 53 | Home Terminal | add-home-terminal | SRS-FR-225, SRS-FR-226, SRS-FR-227 | 52 | Should; CR-027; → /dev-feature | archived |
 | 54 | Chat theo lượt | update-chat-turns | SRS-FR-149, SRS-FR-152, SRS-FR-216, SRS-FR-217, SRS-FR-218, SRS-FR-219, SRS-FR-220, SRS-FR-222 | 48 | Must; CR-027; → /dev-update | todo |
 | 55 | Duyệt quyền và câu hỏi qua hook | update-chat-approval | SRS-FR-163, SRS-FR-164, SRS-FR-165, SRS-FR-166, SRS-FR-167, SRS-FR-168, SRS-FR-223, SRS-FR-224 | 54 | Must; CR-027; → /dev-update; bước đầu là spike A-18 trên Windows và macOS | todo |
 | 56 | Panel lệnh trong Chat | add-command-panels | SRS-FR-221 | 54 | Should; CR-027; → /dev-feature | todo |

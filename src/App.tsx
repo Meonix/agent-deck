@@ -4,6 +4,7 @@ import type { SessionsClient } from "./api/sessions";
 import type { WorkspacesClient } from "./api/workspaces";
 import type { ZoomClient } from "./api/zoom";
 import { ConfirmDialog } from "./components/ConfirmDialog";
+import { HomeTerminal, useHomeTerminal } from "./components/HomeTerminal";
 import { PaneGrid } from "./components/PaneGrid";
 import { SessionChooser } from "./components/SessionChooser";
 import { SettingsDialog } from "./components/SettingsDialog";
@@ -52,7 +53,7 @@ function Workbench({ workspaces: workspacesClient, sessions, createTerminal: mak
   const createTerminal = terminals.factory;
   const workspaces = useWorkspaces(workspacesClient);
   const { refresh } = workspaces;
-  const paneArea = useRef<HTMLElement>(null);
+  const paneArea = useRef<HTMLDivElement>(null);
   const panes = useSessionPanes(
     sessions,
     createTerminal,
@@ -288,6 +289,8 @@ function Workbench({ workspaces: workspacesClient, sessions, createTerminal: mak
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
   // Hidden under a dialog, the Sidebar would take the opener that closing hands focus back to.
   const sidebar = useSidebarToggle(mac ?? false, chooserWorkspace !== null || dialog !== null || settingsOpen);
+  const home = useHomeTerminal(sessions, createTerminal);
+  const outlinedId = home.hasFocus ? null : panes.focusedId;
 
   return (
     <div className={`flex-1 min-h-0 relative grid gap-oneui p-oneui bg-canvas ${gridColumns(sidebar.shown)}`}>
@@ -295,56 +298,63 @@ function Workbench({ workspaces: workspacesClient, sessions, createTerminal: mak
         hidden={!sidebar.shown}
         workspaces={workspaces}
         tree={folderTree(panes.entries, workspaces.items ?? [], stash.items)}
-        focusedPaneId={panes.focusedId}
+        focusedPaneId={outlinedId}
         onJump={panes.jumpTo}
         onReopen={reopenStashed}
         onUnstash={stash.remove}
         onOpenChooser={chooser.open}
         onOpenSettings={() => setSettingsOpen(true)}
+        terminalShown={home.shown}
+        onToggleTerminal={home.toggle}
+        terminalToggle={home.toggleButton}
         covered={panes.maximizedId !== null}
       />
       {/* After the Sidebar, so Tab reaches its rows first; absolute, so it takes no grid column. */}
       <SidebarToggle shown={sidebar.shown} covered={panes.maximizedId !== null} onToggle={sidebar.toggle} />
-      <main ref={paneArea} className="min-h-0 min-w-0">
-        {panes.layout ? (
-          <PaneGrid
-            layout={panes.layout}
-            maximizedId={panes.maximizedId}
-            onResize={panes.resizeSplit}
-            onMove={panes.movePane}
-            panes={panes.entries.map((entry) => ({
-              id: entry.pane.paneId,
-              node: (
-                <TerminalPane
-                  entry={entry}
-                  client={sessions}
-                  focused={entry.pane.paneId === panes.focusedId}
-                  maximized={entry.pane.paneId === panes.maximizedId}
-                  textSize={textSize}
-                  othersBadge={entry.pane.paneId === panes.maximizedId ? othersBadge : null}
-                  onBadge={panes.restore}
-                  onFocus={panes.focusPane}
-                  onMaximize={panes.maximize}
-                  onRestore={panes.restore}
-                  canStash={hasHistory(entry)}
-                  onStash={(paneId) => void requestStash(paneId)}
-                  onClose={(paneId) => void requestClose(paneId)}
-                  onChooseView={(paneId, view) => void panes.chooseView(paneId, view)}
-                  onDismissShellFailure={panes.dismissShellFailure}
-                  onSent={panes.promptSent}
-                />
-              ),
-            }))}
-          />
-        ) : workspaces.items === null ? null : workspaces.items.length === 0 ? (
-          <CenteredState
-            title={labels.noFolders}
-            hint={labels.noFoldersHint}
-            action={{ label: labels.addFolder, onClick: () => void workspaces.addFolder() }}
-          />
-        ) : (
-          <CenteredState title={labels.noPanes} hint={labels.noPanesHint} />
-        )}
+      <main className="flex min-h-0 min-w-0 flex-col gap-oneui">
+        {/* The new pane's size is measured on this box, so the Home Terminal's height is not counted. */}
+        <div ref={paneArea} className="min-h-0 flex-1">
+          {panes.layout ? (
+            <PaneGrid
+              layout={panes.layout}
+              maximizedId={panes.maximizedId}
+              onResize={panes.resizeSplit}
+              onMove={panes.movePane}
+              panes={panes.entries.map((entry) => ({
+                id: entry.pane.paneId,
+                node: (
+                  <TerminalPane
+                    entry={entry}
+                    client={sessions}
+                    focused={entry.pane.paneId === outlinedId}
+                    maximized={entry.pane.paneId === panes.maximizedId}
+                    textSize={textSize}
+                    othersBadge={entry.pane.paneId === panes.maximizedId ? othersBadge : null}
+                    onBadge={panes.restore}
+                    onFocus={panes.focusPane}
+                    onMaximize={panes.maximize}
+                    onRestore={panes.restore}
+                    canStash={hasHistory(entry)}
+                    onStash={(paneId) => void requestStash(paneId)}
+                    onClose={(paneId) => void requestClose(paneId)}
+                    onChooseView={(paneId, view) => void panes.chooseView(paneId, view)}
+                    onDismissShellFailure={panes.dismissShellFailure}
+                    onSent={panes.promptSent}
+                  />
+                ),
+              }))}
+            />
+          ) : workspaces.items === null ? null : workspaces.items.length === 0 ? (
+            <CenteredState
+              title={labels.noFolders}
+              hint={labels.noFoldersHint}
+              action={{ label: labels.addFolder, onClick: () => void workspaces.addFolder() }}
+            />
+          ) : (
+            <CenteredState title={labels.noPanes} hint={labels.noPanesHint} />
+          )}
+        </div>
+        {(home.shell || home.failed) && <HomeTerminal home={home} client={sessions} textSize={textSize} covered={panes.maximizedId !== null} />}
       </main>
       {chooserWorkspace && (
         <SessionChooser

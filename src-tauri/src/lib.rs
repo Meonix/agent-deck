@@ -116,6 +116,7 @@ pub fn run() {
             prompt_file_commands::clear_prompt_files,
             pane_commands::close_pane,
             pane_commands::open_shell,
+            pane_commands::open_home_shell,
             pane_commands::shell_write,
             pane_commands::shell_resize,
             pane_commands::shell_activity,

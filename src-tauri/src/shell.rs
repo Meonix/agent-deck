@@ -462,6 +462,33 @@ mod tests {
     }
 
     #[test]
+    fn the_home_shell_opens_in_the_home_folder_beside_a_pane_shell() {
+        let mut reg = ShellRegistry::new();
+        let spawner = FakeSpawner::new(true);
+        open(&mut reg, "p1", &spawner).unwrap();
+
+        reg.open(
+            PaneId::home(),
+            Path::new("/home/me"),
+            &spawner,
+            Box::new(NullSink),
+        )
+        .unwrap();
+        reg.write(&PaneId::home(), b"ls\n").unwrap();
+        reg.resize(&PaneId::home(), 100, 10).unwrap();
+
+        assert_eq!(
+            *spawner.cwds.borrow(),
+            [PathBuf::from("/w/a"), PathBuf::from("/home/me")]
+        );
+        assert!(spawner.log(0).is_empty());
+        assert_eq!(
+            spawner.log(1),
+            [Call::Write(b"ls\n".to_vec()), Call::Resize(100, 10)]
+        );
+    }
+
+    #[test]
     fn an_unknown_pane_is_not_found() {
         let mut reg = ShellRegistry::new();
         let unknown = pane("nope");

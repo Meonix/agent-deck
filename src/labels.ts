@@ -170,6 +170,9 @@ export const labels = {
   shellCommandStops: "Lệnh trong shell sẽ bị dừng.",
 
   settings: "Cài đặt",
+  /** The Sidebar toggle and the panel it shows (SRS-FR-225). */
+  terminal: "Terminal",
+  resizeTerminal: "Đổi chiều cao Terminal",
   settingsApplyLater: "Áp cho phiên mở sau khi đổi; ô đang mở giữ như cũ",
   permissionHeading: "Chế độ quyền",
   permissionModes: { default: "Thủ công", acceptEdits: "Tự sửa file", auto: "Auto" },

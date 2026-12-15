@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import type { OpenedPane, PaneStatus, PaneStream, SessionsClient } from "../api/sessions";
+import { HOME_SHELL_ID, type OpenedPane, type PaneStatus, type PaneStream, type SessionsClient } from "../api/sessions";
 import type { Activity, ChatMessage } from "../components/chatState";
 import type { ScreenLine } from "../components/TerminalPane";
 import type { TerminalAdapter, TerminalSize } from "../components/TerminalPane";
@@ -150,6 +150,11 @@ export function fakeSessions(over: Partial<SessionsClient> & { started?: boolean
     openShell: vi.fn(async (paneId: string) => {
       const stream = fakeStream();
       client.shells.push({ paneId, stream });
+      return { stream };
+    }),
+    openHomeShell: vi.fn(async () => {
+      const stream = fakeStream();
+      client.shells.push({ paneId: HOME_SHELL_ID, stream });
       return { stream };
     }),
     shellWrite: vi.fn(async () => {}),

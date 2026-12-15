@@ -195,7 +195,7 @@ describe("New Session (5.4)", () => {
 
   it("opens the session at the size its pane will have (M1)", async () => {
     const { user, sessions, adapters } = setup([ws("a", "agent-deck")], fakeSessions(), { cols: 132, rows: 40 });
-    vi.spyOn(screen.getByRole("main"), "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 1000, 600));
+    vi.spyOn(screen.getByRole("main").firstElementChild!, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 1000, 600));
     await newSessionIn(user, "agent-deck");
     await screen.findByTestId("pane-grid");
 
