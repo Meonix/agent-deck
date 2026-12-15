@@ -2,7 +2,7 @@
 req-doc: srs
 slug: agent-deck
 scope: product
-status: Baselined v1.24 (2026-12-10)
+status: Baselined v1.25 (2026-12-15)
 source: product/agent-deck/BRD.md
 ---
 # SRS — agent-deck
@@ -377,7 +377,7 @@ If the user starts a new session in a `Missing` workspace, then the system shall
 
 - Luồng chính: 1. Người dùng mở thêm phiên (2.3, 2.4); mỗi phiên mở ra bằng cách chia đôi ô đang focus. 2. Người dùng kéo vách ngăn để đổi kích thước. 3. Người dùng gõ và dùng chuột trong từng ô như trong terminal thường. 4. Người dùng bấm × trên ô khi xong, chọn trong Close Dialog → SRS-FR-100.
 - Luồng thay thế: A1 người dùng kéo tiêu đề ô thả lên Drop Zone của ô khác → SRS-FR-080, SRS-FR-081, SRS-FR-082
-- Luồng thay thế: A2 phiên trong ô thoát bình thường → ô đóng → SRS-FR-083; thoát bất thường → ô báo "Session ended" → SRS-FR-028
+- Luồng thay thế: A2 phiên trong ô thoát bình thường → ô đóng → SRS-FR-083; thoát bất thường → Stopped Card → SRS-FR-028
 - Luồng ngoại lệ: E1 đóng ô khi phiên đang `Running` hoặc `Needs Approval` → Close Dialog thêm cảnh báo → SRS-FR-027
 - Luồng thay thế: A5 người dùng chọn Close and move to Trash → SRS-FR-101; không chuyển được vào Thùng rác → SRS-FR-102
 - Luồng thay thế: A3 người dùng phóng to một ô ra cả cửa sổ rồi thu về → SRS-FR-041, SRS-FR-042
@@ -483,9 +483,9 @@ If the history of a session closed with Close and move to Trash cannot be moved 
 - Nguồn: BR-08
 
 ### SRS-FR-030 — Pane header
-The system shall show the workspace name, the session title and the View Switch in the header of each pane.
-- Giải thích: Sửa ở CR-016: thêm View Switch.
-- Ví dụ: ô của phiên "Scaffold Tauri app" trong `agent-deck` → tiêu đề ô "agent-deck · Scaffold Tauri app" kèm View Switch Chat · Term · Shell.
+The system shall show the workspace name, the session name and the View Switch in the header of each pane.
+- Giải thích: Sửa ở CR-016: thêm View Switch. Sửa ở CR-028: tên phiên thay tiêu đề hội thoại (RULE-01).
+- Ví dụ: ô của phiên tên "Sửa login" trong `agent-deck` → tiêu đề ô "agent-deck · Sửa login" kèm View Switch Chat · Term · Shell.
 - Kiểm chứng: Demo
 - Ưu tiên: Must
 - Nguồn: BR-05
@@ -938,7 +938,7 @@ If the user chooses × on a pane whose Pane Shell is running a command, then the
 
 ### SRS-FR-064 — Shell outlives the session
 While the session in a pane has exited abnormally, the system shall keep that pane's Pane Shell running.
-- Ví dụ: Claude Code bị kill → Term hiện "Session ended" (SRS-FR-028), Shell vẫn chạy `npm run dev`.
+- Ví dụ: Claude Code bị kill → ô hiện Stopped Card (SRS-FR-028), chọn Shell → `npm run dev` vẫn chạy.
 - Ví dụ âm: gõ `/exit` → ô đóng, shell kết thúc theo (SRS-FR-083).
 - Kiểm chứng: Test
 - Ưu tiên: Should
@@ -1000,20 +1000,21 @@ When the Text Size changes, the system shall fit the content of every session te
 
 ## 2.12 Mở lại các ô khi mở app
 
-- Luồng chính: 1. Người dùng thoát app khi đang có ô → SRS-FR-084. 2. Người dùng mở lại app → các ô hiện lại đúng chỗ, phiên tiếp tục → SRS-FR-085.
+- Luồng chính: 1. Người dùng thoát app khi đang có ô → SRS-FR-084. 2. Người dùng mở lại app → các ô hiện lại đúng chỗ, phiên tiếp tục → SRS-FR-085. 3. Ô đã dừng từ trước hiện lại Stopped Card → SRS-FR-254.
 - Luồng ngoại lệ: E1 có phiên không mở lại được → SRS-FR-086
 
 ### SRS-FR-084 — Remember open panes
 The system shall keep the session of every open pane and the pane layout between application launches.
-- Giải thích: ô đã "Session ended" và ô của phiên mới chưa gửi yêu cầu nào không được nhớ (phiên đó chưa có trên máy, không resume được); không nhớ trạng thái phóng to và Pane Shell.
-- Ví dụ: 3 ô, ô 3 đang "Session ended", thoát app → nhớ ô 1, ô 2 cùng vị trí và tỉ lệ của chúng.
+- Giải thích: sửa ở CR-028: ô đang hiện Stopped Card cũng được nhớ (SRS-FR-254); trước thì không. Ô của phiên mới chưa gửi yêu cầu nào không được nhớ và phiên đó rời Session Book (chưa có trên máy, không resume được); không nhớ trạng thái phóng to và Pane Shell.
+- Ví dụ: 3 ô, ô 3 đang hiện Stopped Card, thoát app → nhớ cả 3 ô cùng vị trí và tỉ lệ của chúng.
+- Ví dụ âm: ô của phiên mới chưa gửi yêu cầu nào, thoát app → ô đó không được nhớ, chỗ của nó chia cho ô bên cạnh.
 - Kiểm chứng: Test
 - Ưu tiên: Should
 - Nguồn: BR-03
 
 ### SRS-FR-085 — Reopen panes at launch
-When the application starts, the system shall resume each remembered session in a pane at its remembered position and size.
-- Giải thích: resume như SRS-FR-013; không phóng to, không mở Pane Shell.
+When the application starts, the system shall resume each remembered session that had not exited in a pane at its remembered position and size.
+- Giải thích: resume như SRS-FR-013; không phóng to, không mở Pane Shell. Phiên đã dừng từ trước → SRS-FR-254 (CR-028). Sổ đang có hơn 10 phiên từ bản cũ → vẫn mở lại hết, chỉ từ chối phiên mở thêm (SRS-FR-192).
 - Ví dụ: thoát app khi có ô 1 | ô 2 chia 30/70, mở lại → 2 ô 30/70, cả hai phiên gõ tiếp được, 0 thao tác.
 - Kiểm chứng: Demo
 - Ưu tiên: Should
@@ -1023,6 +1024,15 @@ When the application starts, the system shall resume each remembered session in 
 If a remembered session cannot be resumed at launch, then the system shall open its pane with a Stopped Card that gives the reason.
 - Giải thích: sửa ở CR-027: trước bỏ ô và báo "<k> sessions could not be reopened".
 - Ví dụ: folder của phiên đã bị xoá → ô mở lại hiện thẻ "Không còn folder" chỉ có Bỏ (SRS-FR-196).
+- Kiểm chứng: Test
+- Ưu tiên: Should
+- Nguồn: BR-03
+
+### SRS-FR-254 — Keep a stopped pane across launches
+When the application starts, the system shall show each remembered session that had exited on a Stopped Card at its remembered position and size.
+- Giải thích: CR-028. Không tự resume phiên đã dừng; Mở lại → SRS-FR-194, Bỏ → SRS-FR-195, không mở lại được → SRS-FR-196.
+- Ví dụ: phiên "Sửa login" bị ngắt, thoát app, mở lại → ô vẫn ở chỗ cũ với thẻ "Sửa login · Bị ngắt", Mở lại và Bỏ.
+- Ví dụ âm: mở app → Claude Code không tự chạy cho phiên "Sửa login".
 - Kiểm chứng: Test
 - Ưu tiên: Should
 - Nguồn: BR-03
@@ -1102,7 +1112,7 @@ The system shall show a Stash button in the header of every pane immediately to 
 
 ### SRS-FR-104 — Stash a pane
 When the user chooses Stash on a pane that is not busy, the system shall close that pane and add its session to Stashed Sessions.
-- Giải thích: "không bận" = phiên không `Running`/`Needs Approval` và Pane Shell không chạy lệnh; đóng như SRS-FR-029, SRS-FR-062 (kết thúc phiên và shell); không hiện Close Dialog; phiên vẫn còn trong Session Chooser; ô đã đóng không được nhớ theo SRS-FR-084.
+- Giải thích: "không bận" = phiên không `Running`/`Needs Approval` và Pane Shell không chạy lệnh; đóng như SRS-FR-029, SRS-FR-062 (kết thúc phiên và shell); không hiện Close Dialog; phiên vẫn còn trong Session Chooser; ô đã đóng không được nhớ theo SRS-FR-084. Phiên rời Session Book; dòng để dành giữ tên phiên (CR-028).
 - Ví dụ: ô "Fix login bug" `Done`, bấm Stash → ô biến mất, nhóm "Để dành" có dòng "Fix login bug · mokairo".
 - Ví dụ âm: bấm Stash → phiên không bị xoá, vẫn còn trong Session Chooser.
 - Kiểm chứng: Test
@@ -1867,7 +1877,7 @@ When the user starts a new session, the system shall require a session name of 1
 
 ### SRS-FR-191 — Name a resumed session
 When the user resumes a session from the Session Chooser, the system shall name it by its conversation title cut to 60 characters.
-- Giải thích: phiên cũ chưa có tên trong Session Book lấy tiêu đề hội thoại (tôi chọn ở brainstorm).
+- Giải thích: phiên cũ chưa có tên trong Session Book lấy tiêu đề hội thoại (tôi chọn ở brainstorm). Mở lại từ Để dành (SRS-FR-108) → giữ tên đã để dành (CR-028).
 - Ví dụ: mở lại "Scaffold Tauri app" → tên phiên "Scaffold Tauri app".
 - Kiểm chứng: Test
 - Ưu tiên: Should
@@ -1883,7 +1893,7 @@ If the user starts or resumes a session while 10 sessions are in the Session Boo
 
 ### SRS-FR-193 — Keep the Session Book
 The system shall keep the Session Book (session name, workspace, conversation id, whether the process had exited) in the app data folder across launches.
-- Giải thích: sổ không đọc được → đổi tên thành `sessions.json.bad`, ghi một cảnh báo, bắt đầu sổ rỗng.
+- Giải thích: sổ không đọc được → đổi tên thành `sessions.json.bad`, ghi một cảnh báo, bắt đầu sổ rỗng. Đóng ô bằng ×, phiên thoát bình thường, Để dành hoặc Bỏ → phiên rời sổ. Lần đầu mở bản có sổ: các ô đang được nhớ vào sổ, tên lấy từ tiêu đề cắt còn 60 ký tự (CR-028).
 - Ví dụ: đặt tên "Sửa login", thoát app, mở lại → ô mở lại vẫn tên "Sửa login".
 - Kiểm chứng: Test
 - Ưu tiên: Must
@@ -1898,7 +1908,7 @@ When the user chooses Mở lại on a Stopped Card, the system shall resume the 
 
 ### SRS-FR-195 — Drop a stopped session
 When the user chooses Bỏ on a Stopped Card, the system shall remove the session from the Session Book and close its pane.
-- Giải thích: lịch sử hội thoại giữ nguyên, vẫn hiện trong Session Chooser.
+- Giải thích: lịch sử hội thoại giữ nguyên, vẫn hiện trong Session Chooser. Pane Shell của ô đang chạy lệnh → hỏi trước như SRS-FR-063 (CR-028).
 - Ví dụ: Bỏ thẻ "Sửa login" → ô đóng, phiên không còn trong Session Book.
 - Ví dụ âm: Bỏ → không file nào bị xoá.
 - Kiểm chứng: Test
@@ -2148,8 +2158,8 @@ Không còn Progress Tracking.
 | Trường | Nghĩa | Bắt buộc | Ràng buộc nghiệp vụ |
 | --- | --- | --- | --- |
 | Text Size | Cỡ chữ của cả cửa sổ | Có | 50%–150%, bước 10%, mặc định 100%; giữ lại giữa các lần mở app (SRS-FR-071) |
-| Open Panes | Phiên của từng ô và bố cục (vị trí, tỉ lệ) | Không | Giữ lại giữa các lần mở app (SRS-FR-084); không gồm phóng to, Pane Shell |
-| Stashed Sessions | Mã phiên, workspace, thời điểm stash của từng phiên để dành | Không | Giữ lại giữa các lần mở app (SRS-FR-111); không ghi vào dữ liệu phiên của Claude Code (SRS-NFR-005) |
+| Open Panes | Phiên của từng ô và bố cục (vị trí, tỉ lệ) | Không | Giữ lại giữa các lần mở app (SRS-FR-084); gồm ô đang hiện Stopped Card; không gồm phóng to, Pane Shell |
+| Stashed Sessions | Mã phiên, tên phiên, workspace, thời điểm stash của từng phiên để dành | Không | Giữ lại giữa các lần mở app (SRS-FR-111); không ghi vào dữ liệu phiên của Claude Code (SRS-NFR-005) |
 | Default permission mode | Chế độ quyền của phiên mới hoặc mở lại | Có | default · auto · acceptEdits, mặc định default (CR-027); giữ lại giữa các lần mở app (SRS-FR-177) |
 | Code Mode | Code Mode của phiên mới hoặc mở lại | Có | Bật · Tắt, mặc định Bật; giữ lại giữa các lần mở app (SRS-FR-181) |
 | Code Mode Sessions | Mã các phiên app đã chạy với Code Mode bật | Không | Dùng cho SRS-FR-182; không ghi vào dữ liệu phiên của Claude Code (SRS-NFR-005) |
@@ -2204,7 +2214,7 @@ Session Selection không được lưu: bỏ khi đóng Session Chooser (SRS-FR-
 
 | ID | Rule (câu khai báo) | Nguồn |
 | --- | --- | --- |
-| RULE-01 | Tiêu đề phiên là tiêu đề Claude Code đặt cho phiên; chưa có thì là yêu cầu gần nhất người dùng gõ trong phiên; cũng không có thì là "(untitled)". | BR-02 |
+| RULE-01 | Tiêu đề phiên là tiêu đề Claude Code đặt cho phiên; chưa có thì là yêu cầu gần nhất người dùng gõ trong phiên; cũng không có thì là "(untitled)". Phiên đang trong Session Book hoặc đang Để dành hiện Session Name thay cho tiêu đề này ở mọi chỗ trong app; tên không đổi khi Claude Code đổi tiêu đề (CR-028). | BR-02 |
 | RULE-02 | Một phiên thuộc workspace khi folder bắt đầu của phiên trùng đúng đường dẫn folder của workspace; phiên bắt đầu ở folder con không thuộc workspace cha. | BR-02 |
 | RULE-03 | Phiên ở `Running` khi Claude Code đang xử lý một yêu cầu của người dùng. | BR-06 |
 | RULE-04 | Phiên ở `Needs Approval` khi Claude Code đang dừng chờ người dùng cho phép một thao tác hoặc chọn một phương án (A-06). | BR-06 |
@@ -2264,7 +2274,7 @@ Phiên mới bắt đầu ở `Ready`. "—" là giữ nguyên → SRS-FR-035.
 | --- | --- | --- |
 | Cửa sổ chính · Sidebar | Tiêu đề Agent Deck, Folder Tree (workspace, Session Row, Other Folders, nhóm Để dành), Folder Menu, Thêm folder, nút Cài đặt | SRS-FR-001 đến SRS-FR-006, SRS-FR-032, SRS-FR-033, SRS-FR-034, SRS-FR-035, SRS-FR-037, SRS-FR-040, SRS-FR-051, SRS-FR-052, SRS-FR-099, SRS-FR-106 đến SRS-FR-112, SRS-FR-141 đến SRS-FR-145, SRS-FR-202, SRS-FR-228, SRS-FR-229, SRS-FR-231, SRS-FR-244, SRS-FR-250 đến SRS-FR-252, SRS-NFR-014 |
 | Session Chooser | Tên phiên và nút Mở, 4 phiên cũ gần nhất và Xem thêm, nhãn Đang mở, xoá một hoặc nhiều phiên | SRS-FR-007 đến SRS-FR-013, SRS-FR-016, SRS-FR-018, SRS-FR-019, SRS-FR-020, SRS-FR-047 đến SRS-FR-050, SRS-FR-054, SRS-FR-073 đến SRS-FR-079, SRS-FR-190, SRS-FR-191, SRS-FR-192, SRS-FR-230, SRS-NFR-003 |
-| Cửa sổ chính · Pane Grid | Làm việc với các phiên, kéo thả ô, đóng ô qua Close Dialog (có thể chuyển phiên vào Thùng rác), ô tự đóng khi phiên thoát bình thường, mở lại các ô khi mở app, phóng to/thu về (nút hoặc nhấp đúp tiêu đề), badge của ô phóng to, View Switch, Chat, Composer, Approval Strip, Question Card, Activity Bar, Command Panel, Context Ring, Quick Prompt, Next-Step Button, Stopped Card, Limit Card, Shell, Focus Outline của ô đang focus, nút Stash và Stash Dialog | SRS-FR-014, SRS-FR-015, SRS-FR-017, SRS-FR-021, SRS-FR-023, SRS-FR-024, SRS-FR-025, SRS-FR-026, SRS-FR-027, SRS-FR-028, SRS-FR-029, SRS-FR-030, SRS-FR-036, SRS-FR-041, SRS-FR-042, SRS-FR-043, SRS-FR-044, SRS-FR-045, SRS-FR-046, SRS-FR-055, SRS-FR-056, SRS-FR-057, SRS-FR-058, SRS-FR-060, SRS-FR-061, SRS-FR-062, SRS-FR-063, SRS-FR-064, SRS-FR-065, SRS-FR-066, SRS-FR-067, SRS-FR-072, SRS-FR-080, SRS-FR-081, SRS-FR-082, SRS-FR-083, SRS-FR-084, SRS-FR-085, SRS-FR-086, SRS-FR-087, SRS-FR-100, SRS-FR-101, SRS-FR-102, SRS-FR-103, SRS-FR-104, SRS-FR-105, SRS-FR-146 đến SRS-FR-168, SRS-FR-182, SRS-FR-188, SRS-FR-189, SRS-FR-193 đến SRS-FR-201, SRS-FR-203 đến SRS-FR-224, SRS-FR-245 đến SRS-FR-249, SRS-FR-253 |
+| Cửa sổ chính · Pane Grid | Làm việc với các phiên, kéo thả ô, đóng ô qua Close Dialog (có thể chuyển phiên vào Thùng rác), ô tự đóng khi phiên thoát bình thường, mở lại các ô khi mở app, phóng to/thu về (nút hoặc nhấp đúp tiêu đề), badge của ô phóng to, View Switch, Chat, Composer, Approval Strip, Question Card, Activity Bar, Command Panel, Context Ring, Quick Prompt, Next-Step Button, Stopped Card, Limit Card, Shell, Focus Outline của ô đang focus, nút Stash và Stash Dialog | SRS-FR-014, SRS-FR-015, SRS-FR-017, SRS-FR-021, SRS-FR-023, SRS-FR-024, SRS-FR-025, SRS-FR-026, SRS-FR-027, SRS-FR-028, SRS-FR-029, SRS-FR-030, SRS-FR-036, SRS-FR-041, SRS-FR-042, SRS-FR-043, SRS-FR-044, SRS-FR-045, SRS-FR-046, SRS-FR-055, SRS-FR-056, SRS-FR-057, SRS-FR-058, SRS-FR-060, SRS-FR-061, SRS-FR-062, SRS-FR-063, SRS-FR-064, SRS-FR-065, SRS-FR-066, SRS-FR-067, SRS-FR-072, SRS-FR-080, SRS-FR-081, SRS-FR-082, SRS-FR-083, SRS-FR-084, SRS-FR-085, SRS-FR-086, SRS-FR-087, SRS-FR-100, SRS-FR-101, SRS-FR-102, SRS-FR-103, SRS-FR-104, SRS-FR-105, SRS-FR-146 đến SRS-FR-168, SRS-FR-182, SRS-FR-188, SRS-FR-189, SRS-FR-193 đến SRS-FR-201, SRS-FR-203 đến SRS-FR-224, SRS-FR-245 đến SRS-FR-249, SRS-FR-253, SRS-FR-254 |
 | Files View | Deleted (CR-027) | |
 | Cửa sổ chính · Home Terminal | Panel đáy chạy shell ở thư mục nhà, đổi chiều cao | SRS-FR-225, SRS-FR-226, SRS-FR-227 |
 | Danh sách profile | Profile Mặc định và profile thêm, thêm profile, chọn profile | SRS-FR-234 đến SRS-FR-240 |
@@ -2277,7 +2287,8 @@ Phiên mới bắt đầu ở `Ready`. "—" là giữ nguyên → SRS-FR-035.
 | --- | --- |
 | Add Folder | Thêm folder |
 | Remove | Bỏ folder |
-| New Session | Phiên mới |
+| Session name | Tên phiên |
+| Open | Mở |
 | Resume | Mở lại |
 | Delete | Xoá |
 | Stash | Để dành |
@@ -2305,7 +2316,15 @@ Phiên mới bắt đầu ở `Ready`. "—" là giữ nguyên → SRS-FR-035.
 | "Folder is not a git repository" | "Folder không dùng git" |
 | "Claude Code could not be started" | "Không khởi động được Claude Code" |
 | "Session is still running." | "Phiên vẫn đang chạy." |
-| "Session ended" | "Phiên đã kết thúc" |
+| "Session interrupted" | "Phiên này bị ngắt" |
+| "Reopening…" | "Đang mở lại…" |
+| "Could not reopen" | "Không mở lại được" |
+| "Try again" | "Thử lại" |
+| "Drop" | "Bỏ" |
+| "Folder is gone" | "Không còn folder" |
+| "Conversation is gone" | "Không còn hội thoại" |
+| "Name is at most 60 characters" | "Tên tối đa 60 ký tự" |
+| "10 sessions already" | "Đã đủ 10 phiên" |
 | "Move "<title>" to Trash?" | "Chuyển "<title>" vào Thùng rác?" |
 | "Close "<title>" and move it to Trash?" | "Đóng "<title>" và chuyển vào Thùng rác?" |
 | "Session could not be deleted" | "Không xoá được phiên" |
@@ -2318,7 +2337,6 @@ Phiên mới bắt đầu ở `Ready`. "—" là giữ nguyên → SRS-FR-035.
 | "Move <n> sessions to Trash?" | "Chuyển <n> phiên vào Thùng rác?" |
 | "Close <k> open sessions and move <n> sessions to Trash?" | "Đóng <k> phiên đang mở và chuyển <n> phiên vào Thùng rác?" |
 | "<k> of <n> sessions deleted" | "Đã xoá <k>/<n> phiên" |
-| "<k> sessions could not be reopened" | "<k> phiên không mở lại được" |
 | "Close "<title>"?" | "Đóng "<title>"?" |
 | "Stash "<title>"?" | "Để dành "<title>"?" |
 | "Manual" | "Thủ công" |
@@ -2452,7 +2470,7 @@ The system shall not read, store or send any Claude login token.
 
 | SRS-ID | Cách | Tiêu chí đậu |
 | --- | --- | --- |
-| SRS-FR-001 đến SRS-FR-253 (trừ SRS-FR-169, SRS-FR-170, SRS-FR-171, SRS-FR-172, SRS-FR-173, SRS-FR-174, SRS-FR-175, SRS-FR-176, SRS-FR-183, SRS-FR-184, SRS-FR-185, SRS-FR-022, SRS-FR-031, SRS-FR-038, SRS-FR-039, SRS-FR-053, SRS-FR-059, SRS-FR-091, SRS-FR-092, SRS-FR-093, SRS-FR-094, SRS-FR-095, SRS-FR-096, SRS-FR-097, SRS-FR-098, SRS-FR-113, SRS-FR-114, SRS-FR-115, SRS-FR-116, SRS-FR-117, SRS-FR-118, SRS-FR-119, SRS-FR-120, SRS-FR-121, SRS-FR-122, SRS-FR-123, SRS-FR-124, SRS-FR-125, SRS-FR-126, SRS-FR-127, SRS-FR-128, SRS-FR-129, SRS-FR-130, SRS-FR-131, SRS-FR-132, SRS-FR-133, SRS-FR-134, SRS-FR-135, SRS-FR-136, SRS-FR-137, SRS-FR-138, SRS-FR-139, SRS-FR-140 đã xoá) | Theo dòng Kiểm chứng của từng FR | Mọi Ví dụ và Ví dụ âm của FR cho đúng kết quả ghi trong FR |
+| SRS-FR-001 đến SRS-FR-254 (trừ SRS-FR-169, SRS-FR-170, SRS-FR-171, SRS-FR-172, SRS-FR-173, SRS-FR-174, SRS-FR-175, SRS-FR-176, SRS-FR-183, SRS-FR-184, SRS-FR-185, SRS-FR-022, SRS-FR-031, SRS-FR-038, SRS-FR-039, SRS-FR-053, SRS-FR-059, SRS-FR-091, SRS-FR-092, SRS-FR-093, SRS-FR-094, SRS-FR-095, SRS-FR-096, SRS-FR-097, SRS-FR-098, SRS-FR-113, SRS-FR-114, SRS-FR-115, SRS-FR-116, SRS-FR-117, SRS-FR-118, SRS-FR-119, SRS-FR-120, SRS-FR-121, SRS-FR-122, SRS-FR-123, SRS-FR-124, SRS-FR-125, SRS-FR-126, SRS-FR-127, SRS-FR-128, SRS-FR-129, SRS-FR-130, SRS-FR-131, SRS-FR-132, SRS-FR-133, SRS-FR-134, SRS-FR-135, SRS-FR-136, SRS-FR-137, SRS-FR-138, SRS-FR-139, SRS-FR-140 đã xoá) | Theo dòng Kiểm chứng của từng FR | Mọi Ví dụ và Ví dụ âm của FR cho đúng kết quả ghi trong FR |
 | SRS-FR-034 | Test | 20 lần đổi trạng thái liên tiếp, mọi lần Status Highlight hiện ≤ 3 giây |
 | SRS-FR-150 | Test | 20 lần ghi hội thoại liên tiếp, mọi lần hiện trong Chat ≤ 1 giây |
 | SRS-NFR-001 đến SRS-NFR-015 (trừ SRS-NFR-009, SRS-NFR-010, SRS-NFR-011, SRS-NFR-012, SRS-NFR-013 đã xoá) | Theo dòng Kiểm chứng của từng NFR | Đạt đúng con số trong câu SHALL |
@@ -2715,6 +2733,7 @@ The system shall not read, store or send any Claude login token.
 | SRS-FR-251 | BR-20 | | Test | Baselined |
 | SRS-FR-252 | BR-20 | | Test | Baselined |
 | SRS-FR-253 | BR-12 | | Test | Baselined |
+| SRS-FR-254 | BR-03 | | Test | Baselined |
 | SRS-NFR-001 | BR-05 | | Test | Baselined |
 | SRS-NFR-002 | BR-05 | | Test | Baselined |
 | SRS-NFR-003 | BR-02 | | Test | Baselined |
@@ -2770,3 +2789,4 @@ The system shall not read, store or send any Claude login token.
 | v1.22 | 2026-11-30 | PO | CR-025: thêm SRS-FR-188 (gửi /btw, /usage khi `Running`), Giải thích SRS-FR-155; theo BRD v7.3 |
 | v1.23 | 2026-11-30 | PO | CR-026: SRS-FR-152 đếm thêm Monitor và workflow; thêm SRS-FR-189 (Activity Bar khi `Idle` còn tác vụ nền), A-17; theo BRD v7.3 |
 | v1.24 | 2026-12-10 | PO | CR-027: làm lại theo agent-deck-remote, chạy local; xoá SRS-FR-169 đến SRS-FR-176 (Plan, Files View), SRS-FR-183, SRS-FR-184, SRS-FR-185; sửa SRS-FR-007, SRS-FR-018, SRS-FR-028, SRS-FR-032, SRS-FR-052, SRS-FR-062, SRS-FR-086, SRS-FR-143, SRS-FR-146, SRS-FR-149, SRS-FR-152, SRS-FR-157 đến SRS-FR-168, SRS-FR-177 đến SRS-FR-180, SRS-FR-186, SRS-FR-187, SRS-FR-189, RULE-05, RULE-06, A-15, mục 5 Trạng thái; thêm SRS-FR-190 đến SRS-FR-253, SRS-NFR-015, RULE-13, A-18, A-19, A-20; theo BRD v8.0 |
+| v1.25 | 2026-12-15 | PO | CR-028: ô đã dừng được nhớ qua lần mở app; tên phiên thay tiêu đề; sửa SRS-FR-030, SRS-FR-084, SRS-FR-085, RULE-01, Giải thích SRS-FR-104, SRS-FR-191, SRS-FR-193, SRS-FR-195, ví dụ SRS-FR-064; thêm SRS-FR-254; theo BRD v8.0 |

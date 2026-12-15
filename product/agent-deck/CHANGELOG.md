@@ -1494,3 +1494,54 @@ Backlog — thêm (áp sau GATE CR):
 - 64 · Thẻ Máy này · add-machine-metrics · SRS-FR-250, SRS-FR-251, SRS-FR-252 · phụ thuộc 50 · Could; CR-027; → /dev-feature.
 
 Việc tiếp theo: /design-ui cho Stopped Card, Status Pill, Home Terminal, Account Card, Limit Card, thẻ Máy này → /dev-update update-session-book (mục 47), rồi lần lượt mục 48 đến 64.
+
+## CR-028 — Ô đã dừng được nhớ qua lần mở app; tên phiên thay tiêu đề; tách tự nhận hộp trust
+Ngày: 2026-12-15
+Yêu cầu: PO "duyệt" ở GATE 1 của mục 47, cho đề xuất: tách tự nhận hộp trust thành một dòng backlog riêng; sửa SRS-FR-084 để ô đã dừng được nhớ qua lần mở app sau; rồi viết spec cho update-session-book.
+Status: Approved (2026-12-15)
+Ảnh hưởng:
+- SRS-FR-084 còn viết theo "Session ended" đã bỏ ở CR-027 và không nhớ ô đã dừng, trái SRS-FR-193 (sổ giữ cả phiên đã thoát). SRS-FR-085 viết mọi phiên được nhớ đều chạy tiếp, cũng trái khi phiên đã dừng. Archived: add-pane-restore → /dev-update update-session-book. Code: `src/components/paneSnapshot.ts`, `src/components/useSessionPanes.ts`; test `src/App.test.tsx:1811`, `src/components/paneSnapshot.test.ts:37`.
+- Tên phiên (SRS-FR-190, SRS-FR-191) chưa nói hiện ở đâu: SRS-FR-030 và RULE-01 vẫn ghi tiêu đề phiên. Archived: add-session-pane, update-folder-tree, update-session-chooser → /dev-update update-session-book. Code: `src/components/TerminalPane.tsx`, `src/App.tsx`, `src/components/statusHighlight.ts`, `src/components/sessionList.ts`.
+- Để dành (SRS-FR-104, SRS-FR-108) chưa giữ tên phiên. Code: `src/components/stash.ts`.
+- SRS-FR-195 chưa nói Bỏ khi Pane Shell của ô còn chạy lệnh (SRS-FR-064 giữ shell sống sau khi phiên chết).
+- SRS-FR-197: backlog mục 47 `todo` → chuyển sang mục mới, chữ của SRS-FR-197 giữ nguyên. Đã đo trên Windows 11, Claude Code 2.1.347 ngày 2026-12-15; macOS chưa đo.
+- Chữ "Session ended" còn ở SRS 2.5 (A2), SRS-FR-064, Bảng nhãn. Design `design/agent-deck/cr027/` đã có Stopped Card, không đổi.
+Diff đề xuất:
+
+Phiên bản: SRS v1.24 → v1.25; BRD giữ v8.0.
+
+SRS:
+- SRS-FR-084 câu EARS giữ nguyên. Giải thích trước: "ô đã "Session ended" và ô của phiên mới chưa gửi yêu cầu nào không được nhớ (phiên đó chưa có trên máy, không resume được); không nhớ trạng thái phóng to và Pane Shell."
+  Sau: "sửa ở CR-028: ô đang hiện Stopped Card cũng được nhớ (SRS-FR-254); trước thì không. Ô của phiên mới chưa gửi yêu cầu nào không được nhớ và phiên đó rời Session Book (chưa có trên máy, không resume được); không nhớ trạng thái phóng to và Pane Shell."
+  - Ví dụ trước: "3 ô, ô 3 đang "Session ended", thoát app → nhớ ô 1, ô 2 cùng vị trí và tỉ lệ của chúng." Sau: "3 ô, ô 3 đang hiện Stopped Card, thoát app → nhớ cả 3 ô cùng vị trí và tỉ lệ của chúng."
+  - Thêm ví dụ âm: "ô của phiên mới chưa gửi yêu cầu nào, thoát app → ô đó không được nhớ, chỗ của nó chia cho ô bên cạnh."
+- SRS-FR-085 trước: "When the application starts, the system shall resume each remembered session in a pane at its remembered position and size."
+  Sau: "When the application starts, the system shall resume each remembered session that had not exited in a pane at its remembered position and size."
+  - Giải thích thêm: "phiên đã dừng từ trước → SRS-FR-254 (CR-028). Sổ đang có hơn 10 phiên từ bản cũ → vẫn mở lại hết, chỉ từ chối phiên mở thêm (SRS-FR-192)."
+- SRS-FR-254 — Keep a stopped pane across launches (mới, mục 2.12): "When the application starts, the system shall show each remembered session that had exited on a Stopped Card at its remembered position and size."
+  - Giải thích: không tự resume phiên đã dừng; Mở lại → SRS-FR-194, Bỏ → SRS-FR-195, không mở lại được → SRS-FR-196.
+  - Ví dụ: phiên "Sửa login" bị ngắt, thoát app, mở lại → ô vẫn ở chỗ cũ với thẻ "Sửa login · Bị ngắt", Mở lại và Bỏ.
+  - Ví dụ âm: mở app → Claude Code không tự chạy cho phiên "Sửa login".
+  - Kiểm chứng: Test · Ưu tiên: Should · Nguồn: BR-03
+- SRS 2.12 Luồng chính thêm: "3. Ô đã dừng từ trước hiện lại Stopped Card → SRS-FR-254."
+- SRS-FR-030 trước: "The system shall show the workspace name, the session title and the View Switch in the header of each pane."
+  Sau: "The system shall show the workspace name, the session name and the View Switch in the header of each pane."
+  - Ví dụ sau: ô của phiên tên "Sửa login" trong `agent-deck` → tiêu đề ô "agent-deck · Sửa login" kèm View Switch Chat · Term · Shell.
+- RULE-01 thêm cuối: "Phiên đang trong Session Book hoặc đang Để dành hiện Session Name thay cho tiêu đề này ở mọi chỗ trong app; tên không đổi khi Claude Code đổi tiêu đề (CR-028)."
+- SRS-FR-104 Giải thích thêm: "phiên rời Session Book; dòng để dành giữ tên phiên (CR-028)."
+- SRS-FR-191 Giải thích thêm: "mở lại từ Để dành (SRS-FR-108) → giữ tên đã để dành (CR-028)."
+- SRS-FR-193 Giải thích thêm: "đóng ô bằng ×, phiên thoát bình thường, Để dành hoặc Bỏ → phiên rời sổ. Lần đầu mở bản có sổ: các ô đang được nhớ vào sổ, tên lấy từ tiêu đề cắt còn 60 ký tự (CR-028)."
+- SRS-FR-195 Giải thích thêm: "Pane Shell của ô đang chạy lệnh → hỏi trước như SRS-FR-063 (CR-028)."
+- SRS 2.5 luồng A2: "thoát bất thường → ô báo "Session ended" → SRS-FR-028" → "thoát bất thường → Stopped Card → SRS-FR-028".
+- SRS-FR-064 ví dụ: "Claude Code bị kill → Term hiện "Session ended" (SRS-FR-028), Shell vẫn chạy `npm run dev`." → "Claude Code bị kill → ô hiện Stopped Card (SRS-FR-028), chọn Shell → `npm run dev` vẫn chạy."
+- Mục 3 Dữ liệu: Open Panes thêm "gồm ô đang hiện Stopped Card"; Stashed Sessions: "Mã phiên, tên phiên, workspace, thời điểm stash của từng phiên để dành".
+- Mục 7 Bảng nhãn: "New Session" → "Phiên mới" thành "Session name" → "Tên phiên" và "Open" → "Mở"; bỏ "Session ended" và "<k> sessions could not be reopened". Thêm chữ của Stopped Card (theo design CR-027, chờ PO duyệt ở đây): "Phiên này bị ngắt" · "Đang mở lại…" · "Không mở lại được" · "Thử lại" · "Bỏ" · "Không còn folder" · "Không còn hội thoại"; và "Tên tối đa 60 ký tự" · "Đã đủ 10 phiên".
+- Mục 7 Màn hình, Pane Grid: thêm SRS-FR-254. Mục 12: thêm SRS-FR-254 · BR-03 · · Test · Baselined; dòng gộp "SRS-FR-001 đến SRS-FR-253" → "… SRS-FR-254".
+- Mục 14: v1.25 · 2026-12-15 · PO · CR-028: ô đã dừng được nhớ qua lần mở app; sửa SRS-FR-030, SRS-FR-084, SRS-FR-085, RULE-01, Giải thích SRS-FR-104, SRS-FR-191, SRS-FR-193, SRS-FR-195, ví dụ SRS-FR-064; thêm SRS-FR-254; theo BRD v8.0.
+
+Backlog (áp sau GATE CR):
+- Mục 47 · Sổ phiên, tên phiên, thẻ phiên dừng · update-session-book · bỏ SRS-FR-197, thêm SRS-FR-030, SRS-FR-084, SRS-FR-085, SRS-FR-254; Lý do bỏ "trước đó đo mẫu hộp trust…", thêm CR-028.
+- Thêm mục 65 · Tự nhận hộp trust · add-trust-accept · SRS-FR-197 · phụ thuộc 47 · Should; CR-028 tách từ mục 47; đã đo trên Windows (2.1.347), còn đo macOS; trước khi viết spec hỏi PO có tự nhận khi folder có sẵn hook hoặc quyền không · todo.
+- Dòng Nguồn: SRS v1.25; "CR-028 tách mục 65 khỏi mục 47".
+
+Việc tiếp theo: /dev-update update-session-book.
