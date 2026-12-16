@@ -5,6 +5,7 @@ import type { WorkspacesClient } from "./api/workspaces";
 import App from "./App";
 import type { TerminalSize } from "./components/TerminalPane";
 import { HOME_TERMINAL_HEIGHT_KEY } from "./components/homeTerminalHeight";
+import { startSession } from "./test/chooser";
 import { fakeAdapter, fakeSessions, type FakeAdapter, type FakeSessions } from "./test/fakes";
 import { labels } from "./labels";
 
@@ -36,13 +37,13 @@ const toggle = () =>
 const panel = () => document.querySelector<HTMLElement>(`section[aria-label="${labels.terminal}"]`);
 const separator = () => screen.getByRole("separator", { name: labels.resizeTerminal });
 
-/** + on "agent-deck", then "Phiên mới"; resolves the new pane. */
+/** + on "agent-deck", a name, then "Mở"; resolves the new pane. */
 async function openPane(user: ReturnType<typeof userEvent.setup>) {
   const sidebar = within(screen.getByRole("complementary", { name: labels.sidebar }));
   const other = await sidebar.findByRole("button", { name: labels.otherFolders(1) });
   if (other.getAttribute("aria-expanded") === "false") await user.click(other);
   await user.click(sidebar.getByRole("button", { name: labels.openChooser("agent-deck") }));
-  await user.click(within(screen.getByRole("dialog", { name: "agent-deck" })).getByRole("button", { name: labels.newSession }));
+  startSession(screen.getByRole("dialog", { name: "agent-deck" }));
   return within(await screen.findByTestId("pane-grid")).getAllByRole("region")[0];
 }
 

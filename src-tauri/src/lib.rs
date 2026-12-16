@@ -13,6 +13,7 @@ pub mod panes;
 pub mod prompt_files;
 pub mod pty;
 mod session_commands;
+pub mod session_book;
 pub mod session_list;
 pub mod session_title;
 pub mod session_trash;
@@ -67,6 +68,10 @@ pub fn run() {
             );
             let data_dir = app.path().app_data_dir()?;
             let settings = settings::SettingsStore::load(data_dir.clone())?;
+            let (book, warning) = session_book::SessionBook::load(data_dir.clone());
+            if let Some(warning) = warning {
+                diag::warn("sessions", &warning);
+            }
             let store = WorkspaceStore::new(data_dir);
             let list = store.load()?;
             let launch = Arc::new(LaunchLookup::start());
@@ -75,6 +80,7 @@ pub fn run() {
                 store,
                 settings: Arc::new(settings),
                 panes: Mutex::new(PaneRegistry::new()),
+                book: Arc::new(book),
                 shells: Mutex::new(ShellRegistry::new()),
                 launch,
                 hooks: HookServer::start()
@@ -104,10 +110,13 @@ pub fn run() {
             claude_version::claude_version_info,
             claude_version::update_claude_code,
             pane_commands::open_pane,
+            pane_commands::session_book,
+            pane_commands::import_sessions,
+            pane_commands::hold_pane,
+            pane_commands::reopen_pane,
             pane_commands::pane_write,
             pane_commands::pane_resize,
             pane_commands::pane_turn_stopped,
-            pane_commands::pane_title,
             pane_commands::list_commands,
             pane_commands::list_files,
             prompt_file_commands::save_prompt_file,

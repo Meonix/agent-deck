@@ -13,25 +13,15 @@ export function needsUser(state: SessionState): state is WaitingState {
 // Most urgent first (SRS-FR-052).
 const URGENCY: SessionState[] = ["Error", "Needs Approval", "Running"];
 
-// A session resumed after its pane ended has two panes; the live one speaks for it.
-function currentPanes(entries: PaneEntry[]): PaneEntry[] {
-  const bySession = new Map<string, PaneEntry>();
-  for (const entry of entries) {
-    const seen = bySession.get(entry.pane.sessionId);
-    if (!seen || seen.ended || !entry.ended) bySession.set(entry.pane.sessionId, entry);
-  }
-  return [...bySession.values()];
-}
-
 type Waiting = { paneId: string; title: string; state: WaitingState; since: number };
 
 // The SRS-FR-045 ordering: Error first, then the longest waiting.
 function waitingQueue(panes: PaneEntry[], excludePaneId?: string): Waiting[] {
   const waiting: Waiting[] = [];
-  for (const { pane, title, status } of panes) {
+  for (const { pane, name, status } of panes) {
     if (pane.paneId === excludePaneId || !status.tracked) continue;
     if (needsUser(status.state)) {
-      waiting.push({ paneId: pane.paneId, title, state: status.state, since: status.since });
+      waiting.push({ paneId: pane.paneId, title: name, state: status.state, since: status.since });
     }
   }
   return waiting.sort((a, b) => URGENCY.indexOf(a.state) - URGENCY.indexOf(b.state) || a.since - b.since);
@@ -41,7 +31,7 @@ export type MaximizedBadge = { count: number; state: WaitingState; paneId: strin
 
 /** The other sessions that need the user while a pane is maximized, and which one to jump to (SRS-FR-044, SRS-FR-045). */
 export function maximizedBadge(entries: PaneEntry[], maximizedPaneId: string): MaximizedBadge | null {
-  const waiting = waitingQueue(currentPanes(entries), maximizedPaneId);
+  const waiting = waitingQueue(entries, maximizedPaneId);
   if (waiting.length === 0) return null;
   return { count: waiting.length, state: waiting[0].state, paneId: waiting[0].paneId };
 }
@@ -65,20 +55,30 @@ export type CountTone = WaitingState | "grey";
 export type WorkspaceNode = { workspace: Workspace; rows: SessionRow[]; count: { n: number; tone: CountTone } };
 export type FolderTree = { open: WorkspaceNode[]; other: Workspace[]; stash: StashedSession[] };
 
+/** False only for a pane whose Claude Code never started: it holds no session of the Session Book. */
+export function hasSession({ pane, stopped }: Pick<PaneEntry, "pane" | "stopped">): boolean {
+  return pane.started || stopped !== null;
+}
+
+/** A session has nothing on disk to trash or to reopen before its first prompt. */
+export function hasHistory(entry: PaneEntry): boolean {
+  return hasSession(entry) && (entry.prompted || entry.chat.items.length > 0);
+}
+
 /** The state a pane is taken to be in: an untracked pane's state is unknown, so it counts as Idle (SRS-FR-036). */
 export function knownState(status: PaneStatus): SessionState {
   return status.tracked ? status.state : "Idle";
 }
 
-function sessionRow({ pane, workspaceId, title, openedAt, ended, status }: PaneEntry): SessionRow {
+function sessionRow({ pane, workspaceId, name, openedAt, stopped, status }: PaneEntry): SessionRow {
   // After an abnormal exit the row keeps its Error.
   const known = knownState(status);
-  const state: SessionState = known === "Error" ? "Error" : ended ? "Ended" : known;
+  const state: SessionState = known === "Error" ? "Error" : stopped ? "Ended" : known;
   return {
     paneId: pane.paneId,
     sessionId: pane.sessionId,
     workspaceId,
-    title,
+    title: name,
     state,
     since: status.tracked ? status.since : openedAt,
     reason: status.tracked ? status.reason : null,
@@ -95,8 +95,8 @@ function count(rows: SessionRow[]): WorkspaceNode["count"] {
 
 /** The Folder Tree: workspaces with open sessions, the Other Folders and the stash (SRS-FR-051, SRS-FR-052, SRS-FR-141). */
 export function folderTree(entries: PaneEntry[], workspaces: Workspace[], stashed: StashedSession[]): FolderTree {
-  // A pane that never started has no session, so it must not hide that session's earlier pane.
-  const rows = currentPanes(entries.filter((entry) => entry.pane.started))
+  const rows = entries
+    .filter(hasSession)
     .map(sessionRow)
     .sort((a, b) => ACTIVE_ORDER.indexOf(a.state) - ACTIVE_ORDER.indexOf(b.state) || a.since - b.since);
   const nodes: WorkspaceNode[] = [];

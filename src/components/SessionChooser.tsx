@@ -1,5 +1,5 @@
-import { Plus, Trash, Close } from "./icons";
-import { type FocusEvent as ReactFocusEvent, type KeyboardEvent, type RefObject, useLayoutEffect, useRef } from "react";
+import { Trash, Close } from "./icons";
+import { type FocusEvent as ReactFocusEvent, type KeyboardEvent, type RefObject, useId, useLayoutEffect, useRef, useState } from "react";
 import { labels } from "../labels";
 import { ICON, ICON_SM } from "./icon";
 import { formatWhen, type ListedSession, mergeSessions, type OpenSession } from "./sessionList";
@@ -28,7 +28,8 @@ type Props = {
   blocked: boolean;
   /** Gets focus once the chooser goes; null when a pane takes it instead. */
   returnFocusTo: RefObject<HTMLElement | null>;
-  onNewSession(): void;
+  /** `name` is ready to use: 1 to 60 characters, trimmed. */
+  onNewSession(name: string): void;
   onResume: RowAction;
   onDelete: RowAction;
   /** ×, Esc or a click outside: closed without opening a pane. */
@@ -38,9 +39,9 @@ type Props = {
 /** A workspace's sessions in a dialog over the workbench, opened from + on its row (SRS-FR-007, SRS-FR-054). */
 export function SessionChooser({ workspaceName, blocked, returnFocusTo, onNewSession, onClose, ...list }: Props) {
   const dialog = useRef<HTMLDivElement>(null);
-  const newSession = useRef<HTMLButtonElement>(null);
+  const nameField = useRef<HTMLInputElement>(null);
   // Off while blocked: its listeners sit on the document, where a stacked confirm's stopPropagation cannot reach them.
-  useModalFocus(dialog, newSession, onClose, { active: !blocked, returnTo: returnFocusTo });
+  useModalFocus(dialog, nameField, onClose, { active: !blocked, returnTo: returnFocusTo });
   // The row last holding focus, so a delete that removes it can hand focus on instead of dropping it on body.
   const lastRow = useRef<{ row: HTMLElement; index: number } | null>(null);
   const rowsNow = () => [...(dialog.current?.querySelectorAll<HTMLElement>(ROW) ?? [])];
@@ -55,7 +56,7 @@ export function SessionChooser({ workspaceName, blocked, returnFocusTo, onNewSes
     lastRow.current = null;
     // The row now at its place is the next one; past the end, the previous one.
     const rows = rowsNow();
-    (rows[Math.min(last.index, rows.length - 1)]?.querySelector("button") ?? newSession.current)?.focus();
+    (rows[Math.min(last.index, rows.length - 1)]?.querySelector("button") ?? nameField.current)?.focus();
   });
   return (
     <div
@@ -83,20 +84,58 @@ export function SessionChooser({ workspaceName, blocked, returnFocusTo, onNewSes
             <Close {...ICON} />
           </button>
         </div>
-        <div className="shrink-0">
-          <button
-            ref={newSession}
-            onClick={onNewSession}
-            onKeyDown={onEnter(onNewSession)}
-            className="send rounded-pill flex h-11 w-full items-center justify-center gap-2 text-[13px] font-medium hover:opacity-90 transition-opacity"
-          >
-            <Plus {...ICON} />
-            {labels.newSession}
-          </button>
-        </div>
+        <NewSession fieldRef={nameField} onStart={onNewSession} />
         <div className="side-label shrink-0 px-1 text-[11px]">{labels.oldSessions}</div>
         <SessionList {...list} />
       </div>
+    </div>
+  );
+}
+
+const MAX_NAME = 60;
+
+/** The name of a new session and the button that starts it; Enter in the field does the same (SRS-FR-018, SRS-FR-190). */
+function NewSession({ fieldRef, onStart }: { fieldRef: RefObject<HTMLInputElement | null>; onStart(name: string): void }) {
+  const id = useId();
+  const [typed, setTyped] = useState("");
+  const name = typed.replace(/\p{Cc}+/gu, " ").trim();
+  // Counted as the backend counts: one character per code point.
+  const tooLong = [...name].length > MAX_NAME;
+  const ready = name !== "" && !tooLong;
+  const start = () => ready && onStart(name);
+  return (
+    <div className="flex shrink-0 flex-col gap-1.5">
+      <label htmlFor={id} className="side-label px-1 text-[11px]">
+        {labels.sessionName}
+      </label>
+      <div className="flex gap-2">
+        <input
+          ref={fieldRef}
+          id={id}
+          type="text"
+          autoComplete="off"
+          spellCheck={false}
+          value={typed}
+          onChange={(e) => setTyped(e.target.value)}
+          onKeyDown={onEnter(start)}
+          aria-invalid={tooLong || undefined}
+          aria-describedby={tooLong ? `${id}-error` : undefined}
+          className={`h-11 min-w-0 flex-1 rounded-pill bg-canvas px-4 text-[13px] text-foreground ${FOCUS}`}
+        />
+        <button
+          type="button"
+          disabled={!ready}
+          onClick={start}
+          className="send rounded-pill! h-11 shrink-0 px-6 text-[13px] font-medium hover:opacity-90 transition-opacity"
+        >
+          {labels.openSession}
+        </button>
+      </div>
+      {tooLong && (
+        <div id={`${id}-error`} role="status" className="w-err px-1 text-[12px]">
+          {labels.nameTooLong}
+        </div>
+      )}
     </div>
   );
 }
@@ -215,9 +254,10 @@ function SessionRows({ workspaceId, rows, now, onResume, onDelete, ticked, onTic
 }
 
 // Acting on keydown, with the default stopped, keeps the rest of that Enter out of the terminal the pane focuses.
+// An Enter that ends a composition belongs to the input method.
 function onEnter(act: () => void) {
   return (e: KeyboardEvent) => {
-    if (e.key !== "Enter") return;
+    if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
     e.preventDefault();
     act();
   };

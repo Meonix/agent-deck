@@ -40,6 +40,12 @@ Traces: SRS-FR-015 ← BR-03 ← BO-02
 - **THEN** the Session Chooser closes and pane 2 has keyboard focus
 - **AND** there are still 3 panes
 
+#### Scenario: Session on a Stopped Card
+- **GIVEN** "Scaffold Tauri app" is on a Stopped Card in pane 2 of 3 panes
+- **WHEN** the user clicks its row in the Session Chooser
+- **THEN** pane 2 has keyboard focus and reopens the session (SRS-FR-194)
+- **AND** there are still 3 panes
+
 ### Requirement: Reject resuming in a missing workspace (SRS-FR-016)
 If the user resumes a session of a `Missing` workspace, then the system SHALL reject the request and show the message "Folder not found".
 

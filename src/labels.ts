@@ -58,7 +58,10 @@ export const labels = {
   noFoldersHint: "Thêm folder bạn hay làm việc với Claude Code để mở phiên.",
   noPanes: "Chưa mở phiên nào",
   noPanesHint: "Bấm + trên dòng folder để mở phiên mới hoặc mở lại phiên cũ.",
-  newSession: "Phiên mới",
+  sessionName: "Tên phiên",
+  openSession: "Mở",
+  nameTooLong: "Tên tối đa 60 ký tự",
+  sessionLimit: "Đã đủ 10 phiên",
 
   loadingSessions: "Đang tải phiên",
   folderGone: "Folder này không còn trên máy.",
@@ -94,7 +97,22 @@ export const labels = {
   codeModeBlocked: "Bật Code Mode để mở lại",
   codeModeBlockedHint: "Phiên này từng chạy với Code Mode. Claude Code không mở lại phiên Code Mode khi Code Mode đang tắt.",
   startFailedHint: "Kiểm tra Claude Code đã được cài và có trong PATH.",
-  sessionEnded: "Phiên đã kết thúc",
+
+  /** The Stopped Card (SRS-FR-028, SRS-FR-194 to SRS-FR-196); `when` is a time of day, with the date when it was not today. */
+  interrupted: (when: string | null) => (when ? `Bị ngắt · ${when}` : "Bị ngắt"),
+  stoppedTitle: "Phiên này bị ngắt",
+  stoppedReason: (when: string, code: number | null) =>
+    `Claude Code thoát bất thường${code === null ? "" : ` (mã thoát ${code})`} lúc ${when}.`,
+  conversationKept: "Nội dung phiên vẫn còn; mở lại để làm tiếp từ chỗ cũ.",
+  reopen: "Mở lại",
+  reopening: "Đang mở lại…",
+  retry: "Thử lại",
+  drop: "Bỏ",
+  dropTitle: (title: string) => `Bỏ “${title}”?`,
+  cannotReopen: "Không mở lại được",
+  folderLost: "Không còn folder",
+  conversationLost: "Không còn hội thoại",
+  dropHint: "Bỏ phiên này để dọn danh sách.",
 
   viewSwitch: "Chế độ của ô",
   views: { chat: "Chat", term: "Term", shell: "Shell", plan: "Plan" },
@@ -222,7 +240,6 @@ export const labels = {
   removeFolderFailed: "Không bỏ được folder",
   openFailed: "Không mở được phiên",
   closeFailed: "Không đóng được phiên",
-  reopenFailed: (n: number) => `${n} phiên không mở lại được`,
   deleteFailed: "Không xoá được phiên",
   deletedSome: (k: number, n: number) => `Đã xoá ${k}/${n} phiên`,
 };

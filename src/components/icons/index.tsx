@@ -27,6 +27,7 @@ import {
   PencilEdit01Icon,
   PlayIcon,
   PowerIcon,
+  Refresh01Icon,
   Search01Icon,
   SentIcon,
   Settings01Icon,
@@ -92,3 +93,4 @@ export const ChevronDown = icon("chevron-down", ArrowDown01Icon);
 export const Maximize = icon("maximize", ArrowExpand01Icon);
 export const Minimize = icon("minimize", ArrowShrink01Icon);
 export const Close = icon("close", Cancel01Icon);
+export const Reopen = icon("reopen", Refresh01Icon);

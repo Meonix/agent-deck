@@ -4,12 +4,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Workspace, WorkspacesClient } from "./api/workspaces";
 import type { ZoomClient } from "./api/zoom";
 import App from "./App";
-import type { PaneStatus, SessionsClient } from "./api/sessions";
+import type { PaneStatus } from "./api/sessions";
 import type { ChatItem, ToolDetail } from "./components/chatState";
 import type { ScreenLine, TerminalSize } from "./components/TerminalPane";
-import { readSnapshot, writeSnapshot, type Snapshot } from "./components/paneSnapshot";
 import * as claude from "./components/fixtures/claude-screens";
 import type { CountTone } from "./components/statusHighlight";
+import { nameField, openButton, startSession as startNamed } from "./test/chooser";
 import { fakeAdapter, fakeSessions, type FakeAdapter, type FakeSessions } from "./test/fakes";
 import { labels } from "./labels";
 import indexCss from "./index.css?raw";
@@ -25,12 +25,17 @@ function workspacesClient(items: Workspace[]): WorkspacesClient {
   };
 }
 
+/** The client of the app on screen; it knows what the next new session is called. */
+let onScreen: FakeSessions | null = null;
+const startSession = (dialog: HTMLElement) => startNamed(dialog, onScreen?.nextName());
+
 function setup(
   items: Workspace[],
   sessions: FakeSessions = fakeSessions(),
   size?: TerminalSize,
   more: { zoom?: ZoomClient; mac?: boolean } = {},
 ) {
+  onScreen = sessions;
   const adapters: FakeAdapter[] = [];
   const createTerminal = vi.fn(() => {
     const a = fakeAdapter(size);
@@ -39,6 +44,16 @@ function setup(
   });
   render(<App workspaces={workspacesClient(items)} sessions={sessions} createTerminal={createTerminal} {...more} />);
   return { user: userEvent.setup(), sessions, adapters, createTerminal };
+}
+
+/** Quits and starts the app again, every session having had a prompt. */
+function relaunch(): FakeSessions {
+  const last = onScreen!;
+  for (const { stream } of last.opened) act(() => stream.status({ state: "Running" }));
+  cleanup();
+  const sessions = fakeSessions({ book: last.book });
+  setup([ws("a", "agent-deck")], sessions);
+  return sessions;
 }
 
 const sidebar = () => screen.getByRole("complementary", { name: labels.sidebar });
@@ -77,8 +92,6 @@ const viewItem = (pane: HTMLElement, name: string) =>
 /** The Composer of a pane, which has the keyboard while the pane shows Chat (SRS-FR-147). */
 const composerOf = (pane: HTMLElement) => within(pane).getByRole("textbox", { name: labels.composerLabel });
 const GRID = new DOMRect(0, 0, 1200, 800);
-/** The Term layer of the only pane, which holds the Session ended note. */
-const termLayer = () => document.querySelector<HTMLElement>("[data-view=term]")!;
 type DropSide = "left" | "right" | "top" | "bottom";
 
 /** Pixel box of a pane in a 1200 x 800 grid, from the percentages the grid places it with. */
@@ -116,10 +129,18 @@ async function closeChooser(user: ReturnType<typeof userEvent.setup>, name = "ag
   await user.click(within(chooser(name)).getByRole("button", { name: labels.close }));
 }
 
-/** + on the workspace row, then "Phiên mới". */
+/** + on the workspace row, a name, then "Mở". */
 async function newSessionIn(user: ReturnType<typeof userEvent.setup>, name = "agent-deck") {
   const dialog = await openChooser(user, name);
-  await user.click(within(dialog).getByRole("button", { name: labels.newSession }));
+  startSession(dialog);
+  // The chooser answers its next opening once this session has its pane.
+  await act(async () => {});
+}
+
+/** A session has a history once its first prompt was sent. */
+function promptOnce(stream: FakeSessions["opened"][number]["stream"]) {
+  act(() => stream.status({ state: "Running" }));
+  act(() => stream.status({ state: "Idle" }));
 }
 
 /** × on the pane (the only one, or `pane`), then `choice` in its Close Dialog. */
@@ -146,22 +167,18 @@ describe("New Session (5.4)", () => {
     expect(adapters[0].dispose).toHaveBeenCalled();
   });
 
-  it("opens a pane titled after the folder, focuses it, then shows the session title", async () => {
-    let resolveTitle: (t: string) => void = () => {};
-    const sessions = fakeSessions({ title: vi.fn(() => new Promise<string>((r) => (resolveTitle = r))) });
+  it("opens a pane named after the folder and the session, and focuses it", async () => {
+    const sessions = fakeSessions();
     const { user } = setup([ws("a", "agent-deck")], sessions);
     await newSessionIn(user, "agent-deck");
-    expect(await screen.findByRole("region", { name: `agent-deck · ${labels.title("(untitled)")}` })).toBeInTheDocument();
-    await act(async () => resolveTitle("Fix login"));
-    expect(screen.getByRole("region", { name: "agent-deck · Fix login" })).toBeInTheDocument();
-    expect(sessions.open).toHaveBeenCalledWith("a", 80, 24, undefined);
+    expect(await screen.findByRole("region", { name: "agent-deck · Fix login" })).toBeInTheDocument();
+    expect(sessions.open).toHaveBeenCalledWith("a", "Fix login", 80, 24, undefined);
     expect(composerOf(panes()[0])).toHaveFocus();
     expect(screen.queryByText(labels.noPanes)).not.toBeInTheDocument();
   });
 
   it("puts each new pane right of the focused one and focuses it", async () => {
-    const sessions = fakeSessions();
-    sessions.title = vi.fn(async (id: string) => id);
+    const sessions = fakeSessions({ names: (n) => `p${n}` });
     const { user } = setup([ws("a", "agent-deck")], sessions);
     const lefts = () => panes().map((p) => [p.getAttribute("aria-label"), parseFloat(p.parentElement!.style.left)]);
     await newSessionIn(user, "agent-deck");
@@ -199,7 +216,7 @@ describe("New Session (5.4)", () => {
     await newSessionIn(user, "agent-deck");
     await screen.findByTestId("pane-grid");
 
-    expect(sessions.open).toHaveBeenCalledWith("a", 132, 40, undefined);
+    expect(sessions.open).toHaveBeenCalledWith("a", "Fix login", 132, 40, undefined);
     const [first] = adapters;
     const probe = vi.mocked(first.open).mock.calls[0][0];
     expect([probe.style.width, probe.style.height]).toEqual(["974px", "545px"]);
@@ -216,19 +233,6 @@ describe("New Session (5.4)", () => {
     await newSessionIn(user);
     await vi.waitFor(() => expect(adapters).toHaveLength(2));
     expect(vi.mocked(adapters[1].open).mock.calls[0][0].style.width).toBe("478px");
-  });
-
-  it("keeps earlier output and shows Session ended when the session exits", async () => {
-    const { user, sessions, adapters } = setup([ws("a", "agent-deck")]);
-    await newSessionIn(user, "agent-deck");
-    await screen.findByTestId("pane-grid");
-    act(() => sessions.opened[0].stream.emit("Done."));
-    act(() => sessions.opened[0].stream.exit(1));
-    expect(within(termLayer()).getByText(labels.sessionEnded)).toBeInTheDocument();
-    expect(adapters[0].written).toEqual(["Done."]);
-    expect(adapters[0].dispose).not.toHaveBeenCalled();
-    adapters[0].type("x");
-    expect(sessions.write).not.toHaveBeenCalled();
   });
 
   it("closes the pane through the client after Close and removes it (SRS-FR-029)", async () => {
@@ -252,8 +256,7 @@ describe("Close pane on normal exit (1.2)", () => {
   };
 
   async function startPanes(count: number) {
-    const sessions = fakeSessions();
-    sessions.title = vi.fn(async (id: string) => id);
+    const sessions = fakeSessions({ names: (n) => `p${n}` });
     const ctx = setup([ws("a", "agent-deck")], sessions);
     await newSessionIn(ctx.user, "agent-deck");
     await screen.findByRole("region", { name: "agent-deck · p1" });
@@ -273,7 +276,7 @@ describe("Close pane on normal exit (1.2)", () => {
     expect(sessions.close).toHaveBeenCalledWith("p2");
     await vi.waitFor(() => expect(paneNamed("p2")).toBeNull());
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.queryByText(labels.sessionEnded)).not.toBeInTheDocument();
+    expect(screen.queryByText(labels.stoppedTitle)).not.toBeInTheDocument();
     expect(rectOf("p1")).toEqual([0, 0, 50, 100]);
     expect(rectOf("p3")).toEqual([50, 0, 50, 100]);
     expect(sessions.opened[1].stream.dispose).toHaveBeenCalled();
@@ -309,26 +312,12 @@ describe("Close pane on normal exit (1.2)", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
-  it("keeps the pane with Session ended when closing it after a normal exit fails", async () => {
-    const { sessions } = await startPanes(1);
-    vi.mocked(sessions.close).mockRejectedValueOnce("io");
-    act(() => sessions.opened[0].stream.exit(0));
-    expect(await within(termLayer()).findByText(labels.sessionEnded)).toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveTextContent(labels.closeFailed);
-  });
-
-  it("keeps the pane with Session ended when the process dies from a signal (SRS-FR-028)", async () => {
-    const { sessions } = await startPanes(1);
-    act(() => sessions.opened[0].stream.exit(null));
-    expect(within(termLayer()).getByText(labels.sessionEnded)).toBeInTheDocument();
-    expect(sessions.close).not.toHaveBeenCalled();
-  });
 });
 
 describe("Pane state (4.2 to 4.4)", () => {
   afterEach(() => vi.useRealTimers());
 
-  async function openPane(sessions = fakeSessions({ titles: ["Scaffold Tauri app"] })) {
+  async function openPane(sessions = fakeSessions({ names: ["Scaffold Tauri app"] })) {
     const ctx = setup([ws("a", "agent-deck")], sessions);
     await newSessionIn(ctx.user, "agent-deck");
     await screen.findByTestId("pane-grid");
@@ -341,7 +330,7 @@ describe("Pane state (4.2 to 4.4)", () => {
     const settle = () => act(async () => vi.advanceTimersByTimeAsync(0));
     await settle();
     fireEvent.click(plusOf("agent-deck"));
-    fireEvent.click(within(chooser()).getByRole("button", { name: labels.newSession }));
+    startSession(chooser());
     await settle();
     return { stream: sessions.opened[0].stream };
   }
@@ -361,30 +350,6 @@ describe("Pane state (4.2 to 4.4)", () => {
     expect(pane().getByText(labels.state["Running"])).toBeInTheDocument();
   });
 
-  it("refreshes the title every 10 s and stops once the session has ended", async () => {
-    vi.useFakeTimers();
-    const sessions = fakeSessions({ titles: ["Fix login", "Fix login redirect"] });
-    const { stream } = await openWithFakeClock(sessions);
-    expect(sessions.title).toHaveBeenCalledTimes(1);
-    await act(async () => vi.advanceTimersByTimeAsync(9_999));
-    expect(sessions.title).toHaveBeenCalledTimes(1);
-    await act(async () => vi.advanceTimersByTimeAsync(1));
-    expect(sessions.title).toHaveBeenCalledTimes(2);
-    expect(screen.getByRole("region", { name: "agent-deck · Fix login redirect" })).toBeInTheDocument();
-    act(() => stream.exit(1));
-    await act(async () => vi.advanceTimersByTimeAsync(30_000));
-    expect(sessions.title).toHaveBeenCalledTimes(2);
-    expect(screen.getByRole("region", { name: "agent-deck · Fix login redirect" })).toBeInTheDocument();
-  });
-
-  it("never asks for the title of a pane that did not start", async () => {
-    const sessions = fakeSessions({ started: false });
-    setup([ws("a", "agent-deck")], sessions);
-    await newSessionIn(userEvent.setup(), "agent-deck");
-    await screen.findAllByText(labels.startFailed);
-    expect(sessions.title).not.toHaveBeenCalled();
-  });
-
   it("leaves no timer behind once its pane is closed", async () => {
     vi.useFakeTimers();
     const sessions = fakeSessions();
@@ -400,19 +365,6 @@ describe("Pane state (4.2 to 4.4)", () => {
     expect(vi.getTimerCount()).toBe(1);
   });
 
-  it("does not refetch the first pane's title when a second pane opens", async () => {
-    const sessions = fakeSessions({ titles: ["Fix login"] });
-    const { user } = await openPane(sessions);
-    await screen.findByRole("region", { name: "agent-deck · Fix login" });
-    expect(sessions.title).toHaveBeenCalledTimes(1);
-    await newSessionIn(user);
-    await vi.waitFor(() => expect(panes()).toHaveLength(2));
-    await act(async () => {});
-    expect(sessions.title).toHaveBeenCalledTimes(2);
-    expect(sessions.title).toHaveBeenNthCalledWith(1, "p1");
-    expect(sessions.title).toHaveBeenNthCalledWith(2, "p2");
-  });
-
   describe("Close Dialog (SRS-FR-100, SRS-FR-027)", () => {
     const dialog = () => screen.getByRole("dialog");
     const titled = () => screen.findByRole("region", { name: "agent-deck · Scaffold Tauri app" });
@@ -420,7 +372,7 @@ describe("Pane state (4.2 to 4.4)", () => {
     it("asks before closing an Idle pane, with three buttons and no warning", async () => {
       const { user, sessions, stream } = await openPane();
       await titled();
-      act(() => stream.status({ state: "Idle" }));
+      promptOnce(stream);
       await user.click(screen.getByRole("button", { name: labels.closePane }));
       expect(dialog()).toHaveAttribute("aria-modal", "true");
       expect(dialog()).toHaveAccessibleName(labels.closeTitle("Scaffold Tauri app"));
@@ -459,7 +411,7 @@ describe("Pane state (4.2 to 4.4)", () => {
     });
 
     it("offers no Trash for a session that has no prompt yet", async () => {
-      const { user } = await openPane(fakeSessions({ title: vi.fn(() => new Promise<string>(() => {})) }));
+      const { user } = await openPane(fakeSessions());
       await user.click(screen.getByRole("button", { name: labels.closePane }));
       expect(within(dialog()).getAllByRole("button").map((b) => b.textContent)).toEqual([labels.cancel, labels.close]);
     });
@@ -525,8 +477,9 @@ describe("Pane state (4.2 to 4.4)", () => {
     });
 
     it("keeps Tab and Shift+Tab inside the dialog across its three buttons (M4)", async () => {
-      const { user } = await openPane();
+      const { user, stream } = await openPane();
       await titled();
+      promptOnce(stream);
       await user.click(screen.getByRole("button", { name: labels.closePane }));
       const [cancel, close, trash] = within(dialog()).getAllByRole("button");
       expect(cancel).toHaveFocus();
@@ -572,7 +525,7 @@ describe("Folder Tree (CR-016)", () => {
   const count = (name: string, n: number, countTone: CountTone) =>
     within(workspaceRow(name)).getByRole("img", { name: labels.folderCount(n, countTone) });
 
-  async function openPane(sessions = fakeSessions({ titles: ["Scaffold Tauri app"] })) {
+  async function openPane(sessions = fakeSessions({ names: ["Scaffold Tauri app"] })) {
     const ctx = setup([ws("a", "agent-deck")], sessions);
     await newSessionIn(ctx.user, "agent-deck");
     await screen.findByRole("region", { name: "agent-deck · Scaffold Tauri app" });
@@ -581,8 +534,8 @@ describe("Folder Tree (CR-016)", () => {
   }
 
   /** `agent-deck` then `mokairo` in the Workspace List, with `perFolder` panes opened in each. */
-  async function twoFolders(perFolder: [number, number], titles: string[]) {
-    const ctx = setup([ws("a", "agent-deck"), ws("m", "mokairo")], fakeSessions({ titles }));
+  async function twoFolders(perFolder: [number, number], names: string[]) {
+    const ctx = setup([ws("a", "agent-deck"), ws("m", "mokairo")], fakeSessions({ names }));
     for (const [i, name] of (["agent-deck", "mokairo"] as const).entries()) {
       for (let k = 0; k < perFolder[i]; k++) await newSessionIn(ctx.user, name);
     }
@@ -693,7 +646,7 @@ describe("Folder Tree (CR-016)", () => {
   it("drops the row of an Error pane the user closes (RULE-08)", async () => {
     const listed = { sessions: [{ id: "s1", title: "Scaffold Tauri app", lastActivity: since }], unreadable: 0 };
     const { user, sessions, stream } = await openPane(
-      fakeSessions({ titles: ["Scaffold Tauri app"], list: vi.fn(async () => listed) }),
+      fakeSessions({ names: ["Scaffold Tauri app"], list: vi.fn(async () => listed) }),
     );
     act(() => stream.status({ state: "Error", since, reason: "overloaded" }));
     expect(sessionRow("Scaffold Tauri app")).toHaveClass("row-err");
@@ -704,7 +657,7 @@ describe("Folder Tree (CR-016)", () => {
 
   it("keeps the Error tint after an abnormal exit", async () => {
     const listed = { sessions: [{ id: "s1", title: "Scaffold Tauri app", lastActivity: since }], unreadable: 0 };
-    const { stream } = await openPane(fakeSessions({ titles: ["Scaffold Tauri app"], list: vi.fn(async () => listed) }));
+    const { stream } = await openPane(fakeSessions({ names: ["Scaffold Tauri app"], list: vi.fn(async () => listed) }));
     act(() => stream.status({ state: "Running", since }));
     act(() => stream.status({ state: "Error", since, reason: "exit code 1" }));
     act(() => stream.exit(1));
@@ -724,7 +677,7 @@ describe("Folder Tree (CR-016)", () => {
 
   it("keeps the Status Highlight off the Session Chooser row, which stays Live (SRS-FR-012)", async () => {
     const listed = { sessions: [{ id: "s1", title: "Scaffold Tauri app", lastActivity: since }], unreadable: 0 };
-    const { user, stream } = await openPane(fakeSessions({ titles: ["Scaffold Tauri app"], list: vi.fn(async () => listed) }));
+    const { user, stream } = await openPane(fakeSessions({ names: ["Scaffold Tauri app"], list: vi.fn(async () => listed) }));
     act(() => stream.status({ state: "Needs Approval", since, reason: "Edit src/main.rs" }));
     await openChooser(user);
     await vi.waitFor(() => expect(within(chooserRow("Scaffold Tauri app")).getByText(labels.live)).toBeInTheDocument());
@@ -847,7 +800,7 @@ describe("Session list (2.1, 2.2)", () => {
   it("puts a new session on top as Live and drops the label when its pane closes", async () => {
     vi.spyOn(Date, "now").mockReturnValue(now);
     const list = listing([{ id: "old", title: "Init repo", lastActivity: now - 3_600_000 }]);
-    const sessions = fakeSessions({ list, titles: ["Fix login"] });
+    const sessions = fakeSessions({ list, names: ["Fix login"] });
     const { user } = setup([ws("a", "agent-deck")], sessions);
     await newSessionIn(user, "agent-deck");
     await openChooser(user);
@@ -904,7 +857,7 @@ describe("Session Chooser (CR-016)", () => {
   const grid = () => screen.getByRole("main").parentElement!;
 
   describe("open (3.2 to 3.5)", () => {
-    it("opens from + with the folder name, ×, Phiên mới, Mở lại phiên cũ and the rows newest first (SRS-FR-007 to SRS-FR-009)", async () => {
+    it("opens from + with the folder name, ×, Tên phiên, Mở, Mở lại phiên cũ and the rows newest first (SRS-FR-007 to SRS-FR-009)", async () => {
       vi.spyOn(Date, "now").mockReturnValue(now);
       const list = listOf({ a: three });
       const { user } = setup([ws("a", "agent-deck")], fakeSessions({ list }));
@@ -917,7 +870,8 @@ describe("Session Chooser (CR-016)", () => {
       expect(dialog).toHaveClass("dlg", "w-[440px]");
       expect(dialog.parentElement).toHaveClass("scrim", "items-center", "justify-center");
       expect(within(dialog).getByRole("button", { name: labels.close })).toBeInTheDocument();
-      expect(within(dialog).getByRole("button", { name: labels.newSession })).toHaveClass("send", "rounded-pill", "w-full");
+      expect(nameField(dialog)).toBeInTheDocument();
+      expect(openButton(dialog)).toHaveClass("send", "rounded-pill!");
       expect(within(dialog).getByRole("list", { name: labels.oldSessions })).toHaveClass("bg-canvas", "rounded-group");
       expect(within(dialog).getByText(labels.oldSessions)).toHaveClass("side-label");
       await within(dialog).findByText("Scaffold Tauri app");
@@ -934,7 +888,7 @@ describe("Session Chooser (CR-016)", () => {
     });
 
     it("opens from + on a workspace inside Folder khác (SRS-FR-007)", async () => {
-      const { user } = setup([ws("a", "agent-deck"), ws("m", "mokairo")], fakeSessions({ titles: ["Work"] }));
+      const { user } = setup([ws("a", "agent-deck"), ws("m", "mokairo")], fakeSessions({ names: ["Work"] }));
       await newSessionIn(user, "agent-deck");
       await within(sidebar()).findByRole("button", { name: labels.otherFolders(1) });
       expect(await openChooser(user, "mokairo")).toBeInTheDocument();
@@ -978,15 +932,16 @@ describe("Session Chooser (CR-016)", () => {
       expect(within(skeleton).getAllByRole("listitem")).toHaveLength(4);
       expect(skeleton.querySelector(".skel")).not.toBeNull();
       expect(chooser()).not.toHaveTextContent(/Đang tải/);
-      expect(within(chooser()).getByRole("button", { name: labels.newSession })).toBeInTheDocument();
+      expect(nameField(chooser())).toBeInTheDocument();
     });
 
-    it("says Chưa có phiên nào under Mở lại phiên cũ and still offers Phiên mới (SRS-FR-010)", async () => {
+    it("says Chưa có phiên nào under Mở lại phiên cũ and still offers a new session (SRS-FR-010)", async () => {
       const { user } = setup([ws("a", "agent-deck")], fakeSessions({ list: listOf({}) }));
       await openChooser(user);
       const empty = await within(chooser()).findByText(labels.noSessions);
       expect(within(chooser()).getByText(labels.oldSessions).compareDocumentPosition(empty) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      expect(within(chooser()).getByRole("button", { name: labels.newSession })).toBeInTheDocument();
+      expect(nameField(chooser())).toBeInTheDocument();
+      expect(openButton(chooser())).toBeInTheDocument();
     });
 
     it("lists 8 sessions and says 2 phiên không đọc được (SRS-FR-011)", async () => {
@@ -1000,7 +955,7 @@ describe("Session Chooser (CR-016)", () => {
     it("shows Đang mở in place of the time on an open session's row (SRS-FR-012)", async () => {
       vi.spyOn(Date, "now").mockReturnValue(now);
       const listed = [{ id: "s1", title: "Fix login", lastActivity: now - 2 * 60_000 }];
-      const { user } = setup([ws("a", "agent-deck")], fakeSessions({ titles: ["Fix login"], list: listOf({ a: listed }) }));
+      const { user } = setup([ws("a", "agent-deck")], fakeSessions({ names: ["Fix login"], list: listOf({ a: listed }) }));
       await newSessionIn(user);
       await screen.findByRole("region", { name: "agent-deck · Fix login" });
       await openChooser(user);
@@ -1020,12 +975,10 @@ describe("Session Chooser (CR-016)", () => {
   });
 
   describe("close, focus and open a pane (4.1 to 4.4)", () => {
-    const newSessionOf = () => within(chooser()).getByRole("button", { name: labels.newSession });
-
-    it("puts focus on Phiên mới when it opens and back on + after × (SRS-FR-018, SRS-FR-054)", async () => {
+    it("puts focus on Tên phiên when it opens and back on + after × (SRS-FR-018, SRS-FR-054)", async () => {
       const { user } = setup([ws("a", "agent-deck")], fakeSessions({ list: listOf({ a: three }) }));
       await openChooser(user);
-      expect(newSessionOf()).toHaveFocus();
+      expect(nameField(chooser())).toHaveFocus();
 
       await closeChooser(user);
 
@@ -1077,7 +1030,7 @@ describe("Session Chooser (CR-016)", () => {
       await user.tab({ shift: true });
       expect(close).toHaveFocus();
       await user.tab();
-      expect(newSessionOf()).toHaveFocus();
+      expect(nameField(chooser())).toHaveFocus();
       for (let i = 0; i < 12; i++) {
         await user.tab();
         expect(chooser()).toContainElement(document.activeElement as HTMLElement);
@@ -1092,18 +1045,18 @@ describe("Session Chooser (CR-016)", () => {
       const { user } = setup([ws("a", "agent-deck")]);
       await openChooser(user);
       act(() => within(sidebar()).getByRole("button", { name: labels.addFolder }).focus());
-      expect(newSessionOf()).toHaveFocus();
+      expect(nameField(chooser())).toHaveFocus();
     });
 
-    it("closes and opens a focused pane in that folder on Phiên mới (SRS-FR-018, SRS-FR-014)", async () => {
+    it("closes and opens a focused pane in that folder on Mở (SRS-FR-018, SRS-FR-014)", async () => {
       const { user, sessions } = setup([ws("a", "agent-deck"), ws("m", "mokairo")]);
       await openChooser(user, "mokairo");
 
-      await user.click(within(chooser("mokairo")).getByRole("button", { name: labels.newSession }));
+      startSession(chooser("mokairo"));
 
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
       await screen.findByTestId("pane-grid");
-      expect(sessions.open).toHaveBeenCalledWith("m", 80, 24, undefined);
+      expect(sessions.open).toHaveBeenCalledWith("m", "Fix login", 80, 24, undefined);
       expect(composerOf(panes()[0])).toHaveFocus();
     });
 
@@ -1111,7 +1064,7 @@ describe("Session Chooser (CR-016)", () => {
       const { user, sessions } = setup([ws("a", "agent-deck")]);
       await openChooser(user);
 
-      await user.keyboard("{Enter}");
+      await user.keyboard("Sửa login{Enter}");
 
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
       await screen.findByTestId("pane-grid");
@@ -1122,7 +1075,7 @@ describe("Session Chooser (CR-016)", () => {
       const { user, sessions } = setup([ws("g", "gone", true)]);
       await openChooser(user, "gone");
 
-      await user.click(within(chooser("gone")).getByRole("button", { name: labels.newSession }));
+      startSession(chooser("gone"));
 
       expect(await screen.findByText(labels.folderNotFound)).toBeInTheDocument();
       expect(sessions.open).not.toHaveBeenCalled();
@@ -1131,14 +1084,14 @@ describe("Session Chooser (CR-016)", () => {
     });
 
     it("closes and resumes the clicked row in a focused pane (SRS-FR-013)", async () => {
-      const { user, sessions } = setup([ws("a", "agent-deck")], fakeSessions({ list: listOf({ a: three }), titles: ["Scaffold Tauri app"] }));
+      const { user, sessions } = setup([ws("a", "agent-deck")], fakeSessions({ list: listOf({ a: three }), names: ["Scaffold Tauri app"] }));
       await openChooser(user);
 
       await user.click(await within(chooser()).findByRole("button", { name: /^Scaffold Tauri app/ }));
 
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
       expect(await screen.findByRole("region", { name: "agent-deck · Scaffold Tauri app" })).toBeInTheDocument();
-      expect(sessions.open).toHaveBeenCalledWith("a", 80, 24, "s-a");
+      expect(sessions.open).toHaveBeenCalledWith("a", "Scaffold Tauri app", 80, 24, "s-a");
       expect(composerOf(panes()[0])).toHaveFocus();
     });
 
@@ -1151,13 +1104,13 @@ describe("Session Chooser (CR-016)", () => {
 
       expect(notPrevented).toBe(false);
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-      await vi.waitFor(() => expect(sessions.open).toHaveBeenCalledWith("a", 80, 24, "s-b"));
+      await vi.waitFor(() => expect(sessions.open).toHaveBeenCalledWith("a", "Fix login bug", 80, 24, "s-b"));
       expect(sessions.open).toHaveBeenCalledTimes(1);
     });
 
     it("focuses the pane of an Đang mở row without a second pane (SRS-FR-015, SRS-FR-037)", async () => {
       const listed = [{ id: "s1", title: "Refactor API client", lastActivity: now }];
-      const sessions = fakeSessions({ list: listOf({ a: listed }), titles: ["Refactor API client", "Other"] });
+      const sessions = fakeSessions({ list: listOf({ a: listed }), names: ["Refactor API client", "Other"] });
       const { user } = setup([ws("a", "agent-deck")], sessions);
       await newSessionIn(user);
       await screen.findByRole("region", { name: "agent-deck · Refactor API client" });
@@ -1237,7 +1190,7 @@ describe("Session Chooser (CR-016)", () => {
       expect(sessions.deleteSession).not.toHaveBeenCalled();
     });
 
-    it("moves focus to the next row, else the previous one, else Phiên mới once the deleted row goes (SRS-FR-048)", async () => {
+    it("moves focus to the next row, else the previous one, else Tên phiên once the deleted row goes (SRS-FR-048)", async () => {
       let rows = [...three];
       const { user } = await chooserWith(three, {
         list: vi.fn(async () => ({ sessions: [...rows], unreadable: 0 })),
@@ -1257,7 +1210,7 @@ describe("Session Chooser (CR-016)", () => {
       expect(resumeButton("Scaffold Tauri app")).toHaveFocus();
 
       await deleteAndWait("Scaffold Tauri app");
-      expect(within(chooser()).getByRole("button", { name: labels.newSession })).toHaveFocus();
+      expect(nameField(chooser())).toHaveFocus();
     });
 
     it("shows Không xoá được phiên above the scrim when the move fails (SRS-FR-050)", async () => {
@@ -1318,7 +1271,10 @@ describe("Session Chooser (CR-016)", () => {
         () => closeChooser(user),
         () => user.keyboard("{Escape}"),
         async () => void fireEvent.mouseDown(chooser().parentElement!),
-        () => user.click(within(chooser()).getByRole("button", { name: labels.newSession })),
+        async () => {
+          startSession(chooser());
+          await act(async () => {});
+        },
         () => user.click(within(chooser()).getByRole("button", { name: /^Scaffold Tauri app/ })),
       ];
       for (const close of closers) {
@@ -1351,11 +1307,10 @@ describe("Resume (2.1, 2.2)", () => {
   }
 
   it("opens the session with its id in a focused pane titled after the row", async () => {
-    const title = vi.fn(() => new Promise<string>(() => {}));
-    const { user, sessions } = setup([ws("a", "agent-deck")], fakeSessions({ list: list(), title }));
+    const { user, sessions } = setup([ws("a", "agent-deck")], fakeSessions({ list: list() }));
     await resumeRow(user, "agent-deck", "Scaffold");
     expect(await screen.findByRole("region", { name: "agent-deck · Scaffold Tauri app" })).toBeInTheDocument();
-    expect(sessions.open).toHaveBeenCalledWith("a", 80, 24, SCAFFOLD);
+    expect(sessions.open).toHaveBeenCalledWith("a", "Scaffold Tauri app", 80, 24, SCAFFOLD);
     expect(composerOf(panes()[0])).toHaveFocus();
     expect(panes()).toHaveLength(1);
     await openChooser(user);
@@ -1364,7 +1319,7 @@ describe("Resume (2.1, 2.2)", () => {
   });
 
   it("focuses the pane that already holds the session instead of opening another", async () => {
-    const sessions = fakeSessions({ list: list(), title: vi.fn(async (id: string) => (id === "p1" ? "Scaffold Tauri app" : "Other")) });
+    const sessions = fakeSessions({ list: list(), names: ["Other"] });
     const { user } = setup([ws("a", "agent-deck")], sessions);
     await resumeRow(user, "agent-deck", "Scaffold");
     await screen.findByRole("region", { name: "agent-deck · Scaffold Tauri app" });
@@ -1381,9 +1336,7 @@ describe("Resume (2.1, 2.2)", () => {
   });
 
   it("moves keyboard focus to the pane even when it is already the focused one", async () => {
-    // A title that never answers keeps the row named after the listed session.
-    const title = vi.fn(() => new Promise<string>(() => {}));
-    const { user } = setup([ws("a", "agent-deck")], fakeSessions({ list: list(), title }));
+    const { user } = setup([ws("a", "agent-deck")], fakeSessions({ list: list() }));
     await resumeRow(user, "agent-deck", "Scaffold");
     await screen.findByRole("region", { name: /agent-deck/ });
     await resumeRow(user, "agent-deck", "Scaffold");
@@ -1408,34 +1361,35 @@ describe("Resume (2.1, 2.2)", () => {
   });
 
   it("opens a pane with the Code Mode blocked message and starts nothing when the backend says code_mode_off (SRS-FR-182)", async () => {
-    const sessions = fakeSessions({ list: list(), open: vi.fn(async () => Promise.reject("code_mode_off")) });
+    const sessions = fakeSessions({ list: list(), codeMode: false });
     const { user } = setup([ws("a", "agent-deck")], sessions);
     await resumeRow(user, "agent-deck", "Scaffold");
     expect(await screen.findAllByText(labels.codeModeBlocked)).toHaveLength(2);
     expect(screen.queryByText(labels.openFailed)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: labels.reopen })).not.toBeInTheDocument();
     await closeVia(user);
     await vi.waitFor(() => expect(screen.queryByTestId("pane-grid")).not.toBeInTheDocument());
-    expect(sessions.close).not.toHaveBeenCalled();
+    expect(sessions.book).toEqual([]);
   });
 
   it("keeps one blocked pane when the same session is resumed again with Code Mode still off", async () => {
-    const sessions = fakeSessions({ list: list(), open: vi.fn(async () => Promise.reject("code_mode_off")) });
+    const sessions = fakeSessions({ list: list(), codeMode: false });
     const { user } = setup([ws("a", "agent-deck")], sessions);
     await resumeRow(user, "agent-deck", "Scaffold");
     expect(await screen.findAllByText(labels.codeModeBlocked)).toHaveLength(2);
     await resumeRow(user, "agent-deck", "Scaffold");
-    await vi.waitFor(() => expect(sessions.open).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(sessions.reopenPane).toHaveBeenCalledTimes(1));
+    expect(sessions.open).toHaveBeenCalledTimes(1);
     expect(screen.getAllByRole("region")).toHaveLength(1);
-    expect(screen.getAllByText(labels.codeModeBlocked)).toHaveLength(2);
+    expect(await screen.findAllByText(labels.codeModeBlocked)).toHaveLength(2);
   });
 
-  it("replaces the blocked pane with the real one once the resume succeeds", async () => {
-    const base = fakeSessions({ list: list() });
-    const open = vi.fn<SessionsClient["open"]>(base.open).mockRejectedValueOnce("code_mode_off");
-    const sessions = { ...base, open } as FakeSessions;
+  it("resumes in the blocked pane once Code Mode is on", async () => {
+    const sessions = fakeSessions({ list: list(), codeMode: false });
     const { user } = setup([ws("a", "agent-deck")], sessions);
     await resumeRow(user, "agent-deck", "Scaffold");
     expect(await screen.findAllByText(labels.codeModeBlocked)).toHaveLength(2);
+    sessions.codeMode = true;
     await resumeRow(user, "agent-deck", "Scaffold");
     await vi.waitFor(() => expect(screen.queryByText(labels.codeModeBlocked)).not.toBeInTheDocument());
     expect(screen.getAllByRole("region")).toHaveLength(1);
@@ -1452,7 +1406,7 @@ describe("Resume (2.1, 2.2)", () => {
   it("resumes in the workspace the row belongs to", async () => {
     const { user, sessions } = setup([ws("a", "alpha"), ws("b", "beta")], fakeSessions({ list: list() }));
     await resumeRow(user, "beta", "Scaffold");
-    await vi.waitFor(() => expect(sessions.open).toHaveBeenCalledWith("b", 80, 24, SCAFFOLD));
+    await vi.waitFor(() => expect(sessions.open).toHaveBeenCalledWith("b", "Scaffold Tauri app", 80, 24, SCAFFOLD));
   });
 });
 
@@ -1469,8 +1423,7 @@ describe("Split layout (2.1 to 2.3)", () => {
   };
 
   async function startOne() {
-    const sessions = fakeSessions();
-    sessions.title = vi.fn(async (id: string) => id);
+    const sessions = fakeSessions({ names: (n) => `p${n}` });
     const ctx = setup([ws("a", "agent-deck")], sessions);
     await newSessionIn(ctx.user, "agent-deck");
     await screen.findByRole("region", { name: "agent-deck · p1" });
@@ -1480,7 +1433,7 @@ describe("Split layout (2.1 to 2.3)", () => {
   it("puts the new session to the right of the focused pane and focuses it (SRS-FR-021)", async () => {
     const { user, sessions } = await startOne();
     await newSession(user, "p2");
-    expect(sessions.open).toHaveBeenLastCalledWith("a", 80, 24, undefined);
+    expect(sessions.open).toHaveBeenLastCalledWith("a", "p2", 80, 24, undefined);
     expect(rectOf(paneNamed("p1"))).toEqual([0, 0, 50, 100]);
     expect(rectOf(paneNamed("p2"))).toEqual([50, 0, 50, 100]);
     expect(composerOf(paneNamed("p2"))).toHaveFocus();
@@ -1629,8 +1582,7 @@ describe("Drag a pane (3.1 to 3.3)", () => {
   const header = (title: string) => paneNamed(title).querySelector("header")!;
 
   async function start(count: number) {
-    const sessions = fakeSessions();
-    sessions.title = vi.fn(async (id: string) => id);
+    const sessions = fakeSessions({ names: (n) => `p${n}` });
     const ctx = setup([ws("a", "agent-deck")], sessions);
     await newSessionIn(ctx.user, "agent-deck");
     await screen.findByRole("region", { name: "agent-deck · p1" });
@@ -1741,165 +1693,6 @@ describe("Drag a pane (3.1 to 3.3)", () => {
   });
 });
 
-describe("Reopen panes at launch (2.2 to 2.4)", () => {
-  const paneNamed = (title: string) => screen.getByRole("region", { name: `agent-deck · ${title}` });
-  const wrapper = (title: string) => paneNamed(title).parentElement!;
-  const rectOf = (title: string) => {
-    const { left, top, width, height } = wrapper(title).style;
-    return [left, top, width, height].map((v) => Math.round(parseFloat(v)));
-  };
-  const titledSessions = () => {
-    const sessions = fakeSessions();
-    sessions.title = vi.fn(async (id: string) => id);
-    return sessions;
-  };
-  const remembered = () => Object.values(readSnapshot()?.panes ?? {}).map((p) => p.sessionId);
-
-  async function firstLaunch(count: number, sessions = titledSessions()) {
-    const ctx = setup([ws("a", "agent-deck")], sessions);
-    await newSessionIn(ctx.user, "agent-deck");
-    await screen.findByRole("region", { name: "agent-deck · p1" });
-    for (let n = 2; n <= count; n++) {
-      await newSessionIn(ctx.user);
-      await screen.findByRole("region", { name: `agent-deck · p${n}` });
-    }
-    return ctx;
-  }
-
-  function relaunch(items = [ws("a", "agent-deck")], sessions = titledSessions()) {
-    cleanup();
-    return setup(items, sessions);
-  }
-
-  function saved(panes: Record<string, string>, layout: Snapshot["layout"]) {
-    writeSnapshot({
-      version: 1,
-      layout,
-      panes: Object.fromEntries(
-        Object.entries(panes).map(([id, workspaceId]) => [id, { workspaceId, sessionId: `old-${id}`, title: `Saved ${id}` }]),
-      ),
-    });
-  }
-  const row = (a: string, b: string, c?: string): Snapshot["layout"] => {
-    const tail: Snapshot["layout"] = c ? { split: "right", ratio: 0.5, first: { pane: b }, second: { pane: c } } : { pane: b };
-    return { split: "right", ratio: 0.5, first: { pane: a }, second: tail };
-  };
-
-  it("remembers the panes as they open, resize and close (SRS-FR-084)", async () => {
-    const { user } = await firstLaunch(2);
-    await vi.waitFor(() => expect(remembered()).toEqual(["s1", "s2"]));
-
-    vi.spyOn(screen.getByTestId("pane-grid"), "getBoundingClientRect").mockReturnValue(GRID);
-    const divider = screen.getByRole("separator");
-    fireEvent.pointerDown(divider, { clientX: 600, pointerId: 1 });
-    fireEvent.pointerMove(divider, { clientX: 360, pointerId: 1 });
-    fireEvent.pointerUp(divider, { clientX: 360, pointerId: 1 });
-    expect(readSnapshot()!.layout).toMatchObject({ split: "right", ratio: 0.3 });
-
-    await closeVia(user, labels.close, paneNamed("p2"));
-    await vi.waitFor(() => expect(remembered()).toEqual(["s1"]));
-  });
-
-  it("remembers the session Claude Code moved to after /clear (SRS-FR-084)", async () => {
-    const sessions = titledSessions();
-    await firstLaunch(1, sessions);
-    await vi.waitFor(() => expect(remembered()).toEqual(["s1"]));
-    act(() => sessions.opened[0].stream.session("after-clear"));
-    expect(remembered()).toEqual(["after-clear"]);
-  });
-
-  it("does not remember a new session that never got a prompt, nor an ended one (SRS-FR-084)", async () => {
-    const sessions = fakeSessions({ titles: ["(untitled)"] });
-    const { user } = setup([ws("a", "agent-deck")], sessions);
-    await newSessionIn(user, "agent-deck");
-    await vi.waitFor(() => expect(sessions.title).toHaveBeenCalled());
-    expect(readSnapshot()).toBeNull();
-
-    act(() => sessions.opened[0].stream.status({ state: "Running" }));
-    expect(remembered()).toEqual(["s1"]);
-    act(() => sessions.opened[0].stream.exit(1));
-    expect(readSnapshot()).toBeNull();
-  });
-
-  it("keeps the saved panes while the folder list has not loaded", async () => {
-    saved({ x1: "a" }, { pane: "x1" });
-    const before = localStorage.getItem("adOpenPanes");
-    const client = workspacesClient([]);
-    client.list = vi.fn(() => new Promise<Workspace[]>(() => {}));
-    render(<App workspaces={client} sessions={fakeSessions()} createTerminal={() => fakeAdapter()} />);
-    await act(async () => {});
-    expect(localStorage.getItem("adOpenPanes")).toBe(before);
-  });
-
-  it("resumes the remembered sessions in their places, unmaximized and without a shell (SRS-FR-085)", async () => {
-    const first = await firstLaunch(2);
-    vi.spyOn(screen.getByTestId("pane-grid"), "getBoundingClientRect").mockReturnValue(GRID);
-    const divider = screen.getByRole("separator");
-    fireEvent.pointerDown(divider, { clientX: 600, pointerId: 1 });
-    fireEvent.pointerMove(divider, { clientX: 360, pointerId: 1 });
-    fireEvent.pointerUp(divider, { clientX: 360, pointerId: 1 });
-    await first.user.click(viewItem(paneNamed("p1"), labels.views.shell));
-    await first.user.click(within(paneNamed("p2")).getByRole("button", { name: labels.maximizePane }));
-
-    const { sessions } = relaunch();
-
-    await screen.findByRole("region", { name: "agent-deck · p2" });
-    expect(vi.mocked(sessions.open).mock.calls.map((c) => c[3])).toEqual(["s1", "s2"]);
-    expect(rectOf("p1")).toEqual([0, 0, 30, 100]);
-    expect(rectOf("p2")).toEqual([30, 0, 70, 100]);
-    expect(wrapper("p2")).not.toHaveClass("fixed");
-    expect(sessions.openShell).not.toHaveBeenCalled();
-    expect(paneNamed("p2")).toHaveClass("pane-focus");
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  });
-
-  it("keeps a session the backend refuses for Code Mode as a blocked pane at launch (SRS-FR-182)", async () => {
-    saved({ x1: "a" }, { pane: "x1" });
-    const sessions = titledSessions();
-    sessions.open = vi.fn(async () => Promise.reject("code_mode_off")) as typeof sessions.open;
-    relaunch([ws("a", "agent-deck")], sessions);
-
-    expect(await screen.findAllByText(labels.codeModeBlocked)).toHaveLength(2);
-    expect(screen.getAllByRole("region")).toHaveLength(1);
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    await vi.waitFor(() => expect(Object.values(readSnapshot()!.panes)).toEqual([
-      { workspaceId: "a", sessionId: "old-x1", title: "Saved x1" },
-    ]));
-  });
-
-  it("leaves out the pane of a missing folder and reports it (SRS-FR-086)", async () => {
-    saved({ x1: "a", x2: "b", x3: "a" }, row("x1", "x2", "x3"));
-    const { sessions } = relaunch([ws("a", "agent-deck"), ws("b", "mokairo", true)]);
-
-    expect(await screen.findByRole("alert")).toHaveTextContent(labels.reopenFailed(1));
-    expect(vi.mocked(sessions.open).mock.calls.map((c) => c[3])).toEqual(["old-x1", "old-x3"]);
-    await screen.findByRole("region", { name: "agent-deck · p2" });
-    expect(rectOf("p1")).toEqual([0, 0, 50, 100]);
-    expect(rectOf("p2")).toEqual([50, 0, 50, 100]);
-  });
-
-  it("counts a folder no longer in the list and a session that cannot be resumed (SRS-FR-086)", async () => {
-    saved({ x1: "a", x2: "gone", x3: "a" }, row("x1", "x2", "x3"));
-    const sessions = titledSessions();
-    vi.mocked(sessions.open).mockRejectedValueOnce("invalid_session");
-    relaunch([ws("a", "agent-deck")], sessions);
-
-    expect(await screen.findByRole("alert")).toHaveTextContent(labels.reopenFailed(2));
-    await screen.findByRole("region", { name: "agent-deck · p1" });
-    expect(rectOf("p1")).toEqual([0, 0, 100, 100]);
-  });
-
-  it("counts a session whose Claude Code does not start and closes its pane (SRS-FR-086)", async () => {
-    saved({ x1: "a", x2: "a" }, row("x1", "x2"));
-    const sessions = fakeSessions({ started: false });
-    relaunch([ws("a", "agent-deck")], sessions);
-
-    expect(await screen.findByRole("alert")).toHaveTextContent(labels.reopenFailed(2));
-    expect(sessions.close).toHaveBeenCalledTimes(2);
-    expect(screen.queryByTestId("pane-grid")).not.toBeInTheDocument();
-  });
-});
-
 describe("Maximize pane (2.1 to 2.4)", () => {
   const paneNamed = (title: string) => screen.getByRole("region", { name: `agent-deck · ${title}` });
   const wrapper = (title: string) => paneNamed(title).parentElement!;
@@ -1907,8 +1700,7 @@ describe("Maximize pane (2.1 to 2.4)", () => {
   const styleOf = (title: string) => wrapper(title).getAttribute("style");
 
   async function threePanes() {
-    const sessions = fakeSessions();
-    sessions.title = vi.fn(async (id: string) => id);
+    const sessions = fakeSessions({ names: (n) => `p${n}` });
     const ctx = setup([ws("a", "agent-deck")], sessions);
     await newSessionIn(ctx.user, "agent-deck");
     await screen.findByRole("region", { name: "agent-deck · p1" });
@@ -1959,8 +1751,7 @@ describe("Maximize pane (2.1 to 2.4)", () => {
   });
 
   it("keeps an error toast above the maximized pane", async () => {
-    const sessions = fakeSessions();
-    sessions.title = vi.fn(async (id: string) => id);
+    const sessions = fakeSessions({ names: (n) => `p${n}` });
     const ctx = setup([ws("a", "agent-deck")], sessions);
     await newSessionIn(ctx.user, "agent-deck");
     await screen.findByRole("region", { name: "agent-deck · p1" });
@@ -1969,7 +1760,7 @@ describe("Maximize pane (2.1 to 2.4)", () => {
 
     // The Sidebar is inert under the maximized pane; jsdom ignores inert, so the + is clicked directly.
     fireEvent.click(plusOf("agent-deck"));
-    await ctx.user.click(within(chooser()).getByRole("button", { name: labels.newSession }));
+    startSession(chooser());
 
     const toast = await screen.findByRole("alert");
     expect(wrapper("p1")).toHaveClass("z-10");
@@ -2011,7 +1802,7 @@ describe("Maximize pane (2.1 to 2.4)", () => {
 
     // Clicked directly, as jsdom ignores inert: the guard must hold whatever starts the session.
     fireEvent.click(plusOf("agent-deck"));
-    await user.click(within(chooser()).getByRole("button", { name: labels.newSession }));
+    startSession(chooser());
 
     await screen.findByRole("region", { name: "agent-deck · p4" });
     expect(wrapper("p1")).not.toHaveClass("fixed");
@@ -2366,7 +2157,7 @@ describe("Jump from the Folder Tree (2.3)", () => {
 
   async function twoPanesSecondAsking() {
     const listed = { sessions: [{ id: "old", title: "Old work", lastActivity: 1 }], unreadable: 0 };
-    const sessions = fakeSessions({ titles: ["First", "Second"], list: vi.fn(async () => listed) });
+    const sessions = fakeSessions({ names: ["First", "Second"], list: vi.fn(async () => listed) });
     const ctx = setup([ws("a", "agent-deck")], sessions);
     await newSessionIn(ctx.user, "agent-deck");
     await newSessionIn(ctx.user);
@@ -2427,7 +2218,7 @@ describe("Row Focus Mark (2.3)", () => {
   const marked = () => [...sidebar().querySelectorAll(".side-on")];
 
   async function twoIdlePanes() {
-    const sessions = fakeSessions({ titles: ["First", "Second"] });
+    const sessions = fakeSessions({ names: ["First", "Second"] });
     const ctx = setup([ws("a", "agent-deck")], sessions);
     await newSessionIn(ctx.user, "agent-deck");
     await newSessionIn(ctx.user);
@@ -2496,7 +2287,7 @@ describe("Delete a session (2.2 to 2.4)", () => {
       { id: "keep", title: "Init repo", lastActivity: 1 },
     ];
     const sessions = fakeSessions({
-      titles: ["Live work"],
+      names: ["Live work"],
       list: vi.fn(async () => ({ sessions: [...rows], unreadable: 0 })),
       deleteSession: vi.fn(async (_ws: string, id: string) => {
         rows = rows.filter((r) => r.id !== id);
@@ -2509,10 +2300,11 @@ describe("Delete a session (2.2 to 2.4)", () => {
     return { ...ctx, drop: (id: string) => (rows = rows.filter((r) => r.id !== id)) };
   }
 
-  /** "Phiên mới" in the open chooser; with `reopen`, the chooser again once the pane runs "Live work". */
+  /** A new session from the open chooser; with `reopen`, the chooser again once the pane runs "Live work". */
   async function startLiveWork(user: ReturnType<typeof userEvent.setup>, reopen = true) {
-    await user.click(within(chooser()).getByRole("button", { name: labels.newSession }));
+    startSession(chooser());
     await screen.findByRole("region", { name: "agent-deck · Live work" });
+    promptOnce(onScreen!.opened[0].stream);
     if (!reopen) return;
     await openChooser(user);
     await within(chooser()).findByText("Live work");
@@ -2715,7 +2507,7 @@ describe("Delete selected sessions (1.1, 1.2)", () => {
       { id: "s-c", title: "Init repo", lastActivity: 1 },
     ];
     const sessions = fakeSessions({
-      titles: ["Live work"],
+      names: ["Live work"],
       list: vi.fn(async (workspaceId: string) => ({ sessions: workspaceId === "a" ? [...rows] : [], unreadable: 0 })),
       deleteSession: vi.fn(async (_ws: string, id: string) => {
         rows = rows.filter((r) => r.id !== id);
@@ -2774,7 +2566,7 @@ describe("Delete selected sessions (1.1, 1.2)", () => {
 
   it("closes the open one and deletes each selected session in turn (SRS-FR-077, SRS-FR-078)", async () => {
     const { user, sessions } = await folderWithSessions();
-    await user.click(within(chooser()).getByRole("button", { name: labels.newSession }));
+    startSession(chooser());
     await screen.findByRole("region", { name: "agent-deck · Live work" });
     await openChooser(user);
     await within(chooser()).findByText("Live work");
@@ -2885,7 +2677,7 @@ describe("Delete selected sessions (1.1, 1.2)", () => {
 describe("Diagnostics report (2.1)", () => {
   afterEach(() => vi.useRealTimers());
 
-  it("reports terminals, title timers and live panes to the diagnostic log every minute", async () => {
+  it("reports its terminals to the diagnostic log every minute", async () => {
     vi.useFakeTimers();
     const diag = { log: vi.fn(async () => {}), report: vi.fn(async () => {}) };
     const sessions = fakeSessions();
@@ -2893,16 +2685,16 @@ describe("Diagnostics report (2.1)", () => {
     const settle = () => act(async () => vi.advanceTimersByTimeAsync(0));
     await settle();
     fireEvent.click(plusOf("agent-deck"));
-    fireEvent.click(within(chooser()).getByRole("button", { name: labels.newSession }));
+    startSession(chooser());
     await settle();
 
     expect(diag.report).not.toHaveBeenCalled();
     await act(async () => vi.advanceTimersByTimeAsync(60_000));
-    expect(diag.report).toHaveBeenLastCalledWith({ terminals: 1, expectedTerminals: 1, titleTimers: 1, livePanes: 1 });
+    expect(diag.report).toHaveBeenLastCalledWith({ terminals: 1, expectedTerminals: 1 });
 
     act(() => sessions.opened[0].stream.exit(1));
     await act(async () => vi.advanceTimersByTimeAsync(60_000));
-    expect(diag.report).toHaveBeenLastCalledWith({ terminals: 1, expectedTerminals: 1, titleTimers: 0, livePanes: 0 });
+    expect(diag.report).toHaveBeenLastCalledWith({ terminals: 1, expectedTerminals: 1 });
   });
 });
 
@@ -2979,10 +2771,11 @@ describe("Stashed Sessions (CR-011)", () => {
     expect(within(sidebar()).getByText(labels.stashedCount(2))).toBeInTheDocument();
   });
 
-  async function openPane(sessions = fakeSessions({ titles: ["Fix login bug"] }), title = "Fix login bug") {
+  async function openPane(sessions = fakeSessions({ names: ["Fix login bug"] }), prompted = true) {
     const ctx = setup([ws("a", "agent-deck")], sessions);
     await newSessionIn(ctx.user, "agent-deck");
-    await screen.findByRole("region", { name: `agent-deck · ${labels.title(title)}` });
+    await screen.findByRole("region", { name: "agent-deck · Fix login bug" });
+    if (prompted) promptOnce(sessions.opened[0].stream);
     return { ...ctx, stream: sessions.opened[0].stream };
   }
   const stashButton = () => screen.getByRole("button", { name: labels.stashSession });
@@ -2999,7 +2792,7 @@ describe("Stashed Sessions (CR-011)", () => {
   });
 
   it("disables Stash while the session has no history yet (SRS-FR-103)", async () => {
-    const { user, sessions } = await openPane(fakeSessions({ title: vi.fn(() => new Promise<string>(() => {})) }), "(untitled)");
+    const { user, sessions } = await openPane(undefined, false);
     expect(stashButton()).toBeDisabled();
     await user.click(stashButton());
     expect(sessions.close).not.toHaveBeenCalled();
@@ -3019,7 +2812,7 @@ describe("Stashed Sessions (CR-011)", () => {
   });
 
   it("does not stash a pane whose close failed", async () => {
-    const { user } = await openPane(fakeSessions({ titles: ["Fix login bug"], close: vi.fn(async () => Promise.reject("io")) }));
+    const { user } = await openPane(fakeSessions({ names: ["Fix login bug"], close: vi.fn(async () => Promise.reject("io")) }));
     await user.click(stashButton());
     await screen.findByText(new RegExp(labels.closeFailed));
     expect(screen.getByRole("region", { name: "agent-deck · Fix login bug" })).toBeInTheDocument();
@@ -3044,7 +2837,7 @@ describe("Stashed Sessions (CR-011)", () => {
 
   it("asks before stashing a pane whose shell runs a command (SRS-FR-105)", async () => {
     const { user } = await openPane(
-      fakeSessions({ titles: ["Fix login bug"], shellActivity: vi.fn(async () => ({ busy: true, command: "npm run dev" })) }),
+      fakeSessions({ names: ["Fix login bug"], shellActivity: vi.fn(async () => ({ busy: true, command: "npm run dev" })) }),
     );
     await user.click(viewItem(panes()[0], labels.views.shell));
     await user.click(stashButton());
@@ -3054,10 +2847,10 @@ describe("Stashed Sessions (CR-011)", () => {
 
   it("resumes a stashed session in a new pane and drops its row (SRS-FR-108, SRS-FR-109)", async () => {
     seed(stashed("old-1", "Fix login bug"));
-    const { user, sessions } = setup([ws("a", "agent-deck")], fakeSessions({ titles: ["Fix login bug"], list: onDisk("old-1") }));
+    const { user, sessions } = setup([ws("a", "agent-deck")], fakeSessions({ names: ["Fix login bug"], list: onDisk("old-1") }));
     await user.click(await within(stashList()).findByRole("button", { name: /^Fix login bug/ }));
     expect(await screen.findByRole("region", { name: "agent-deck · Fix login bug" })).toBeInTheDocument();
-    expect(sessions.open).toHaveBeenCalledWith("a", expect.any(Number), expect.any(Number), "old-1");
+    expect(sessions.open).toHaveBeenCalledWith("a", "Fix login bug", expect.any(Number), expect.any(Number), "old-1");
     expectNoStashGroup();
     // useStash writes storage in an effect, which React may run after this render.
     await vi.waitFor(() => expect(stored()).toEqual([]));
@@ -3093,7 +2886,7 @@ describe("Stashed Sessions (CR-011)", () => {
   it("drops the row when the session is resumed from the Session Chooser (SRS-FR-109)", async () => {
     seed(stashed("old-1", "Fix login bug"));
     const list = vi.fn(async () => ({ sessions: [{ id: "old-1", title: "Fix login bug", lastActivity: 1 }], unreadable: 0 }));
-    const { user } = setup([ws("a", "agent-deck")], fakeSessions({ list, titles: ["Fix login bug"] }));
+    const { user } = setup([ws("a", "agent-deck")], fakeSessions({ list, names: ["Fix login bug"] }));
     await openChooser(user);
     await user.click(await within(chooser()).findByRole("button", { name: /^Fix login bug/ }));
     await screen.findByRole("region", { name: "agent-deck · Fix login bug" });
@@ -3168,7 +2961,7 @@ describe("No Status Summary (CR-014)", () => {
   const since = new Date(2026, 9, 16, 14, 2).getTime();
 
   async function openPanes(count: number) {
-    const sessions = fakeSessions({ titles: ["First", "Second", "Third"] });
+    const sessions = fakeSessions({ names: ["First", "Second", "Third"] });
     const ctx = setup([ws("a", "agent-deck")], sessions);
     await newSessionIn(ctx.user, "agent-deck");
     for (let n = 2; n <= count; n++) {
@@ -3222,7 +3015,7 @@ describe("No Status Summary (CR-014)", () => {
 
 describe("Confirm dialog focus", () => {
   it("returns focus to the pane on Cancel", async () => {
-    const sessions = fakeSessions({ titles: ["First"] });
+    const sessions = fakeSessions({ names: ["First"] });
     const { user } = setup([ws("a", "agent-deck")], sessions);
     await newSessionIn(user, "agent-deck");
     await within(sidebar()).findByText("First");
@@ -3268,7 +3061,6 @@ describe("Vietnamese labels (SRS-NFR-008)", () => {
 
   it("shows no English label with the Session Chooser, an open pane and the Close Dialog", async () => {
     const sessions = fakeSessions({
-      titles: ["(untitled)"],
       list: vi.fn(async () => ({ sessions: [{ id: "old", title: "Viết BRD", lastActivity: Date.now() - 120_000 }], unreadable: 1 })),
     });
     const { user } = setup([ws("a", "agent-deck"), ws("b", "cũ", true)], sessions);
@@ -3276,7 +3068,7 @@ describe("Vietnamese labels (SRS-NFR-008)", () => {
     await within(chooser()).findByText("Viết BRD");
     expectNoEnglish();
 
-    await user.click(within(chooser()).getByRole("button", { name: labels.newSession }));
+    startSession(chooser());
     await screen.findByTestId("pane-grid");
     act(() => sessions.opened[0].stream.status({ state: "Running" }));
     expectNoEnglish();
@@ -3292,8 +3084,7 @@ describe("Floating cards on a canvas (app-theme, SC-1)", () => {
   const rule = (selector: string) => indexCss.match(new RegExp(`${selector.replace(/[.:]/g, "\\$&")}\\s*\\{([^}]*)\\}`))?.[1] ?? "";
 
   async function twoPanes() {
-    const sessions = fakeSessions();
-    sessions.title = vi.fn(async (id: string) => id);
+    const sessions = fakeSessions({ names: (n) => `p${n}` });
     const ctx = setup([ws("a", "agent-deck")], sessions);
     await newSessionIn(ctx.user);
     await screen.findByRole("region", { name: "agent-deck · p1" });
@@ -3374,7 +3165,7 @@ describe("View Switch (CR-016)", () => {
 
   /** `count` panes, each switched from Chat, where it opens, to Term unless `inTerm` is false. */
   async function start(count: number, sessions = fakeSessions(), inTerm = true) {
-    sessions.title = vi.fn(async (id: string) => id);
+    sessions.nextName = () => `p${sessions.opened.length + 1}`;
     const ctx = setup([ws("a", "agent-deck")], sessions);
     for (let n = 1; n <= count; n++) {
       await newSessionIn(ctx.user);
@@ -3415,14 +3206,10 @@ describe("View Switch (CR-016)", () => {
 
   it("reopens panes in Chat without a shell after a relaunch (SRS-FR-085, SRS-FR-147)", async () => {
     const { user } = await start(1);
-    await vi.waitFor(() => expect(readSnapshot()).not.toBeNull());
     await user.click(viewItem(paneNamed("p1"), labels.views.shell));
     await vi.waitFor(() => expect(pressed("p1")).toEqual([labels.views.shell]));
 
-    cleanup();
-    const sessions = fakeSessions();
-    sessions.title = vi.fn(async (id: string) => id);
-    setup([ws("a", "agent-deck")], sessions);
+    const sessions = relaunch();
 
     await screen.findByRole("region", { name: "agent-deck · p1" });
     expect(pressed("p1")).toEqual([labels.views.chat]);
@@ -3535,8 +3322,7 @@ describe("Chat view (CR-016)", () => {
 
   /** Panes switched to Term, so each test chooses Chat itself. */
   async function start(count = 1) {
-    const sessions = fakeSessions();
-    sessions.title = vi.fn(async (id: string) => id);
+    const sessions = fakeSessions({ names: (n) => `p${n}` });
     const ctx = setup([ws("a", "agent-deck")], sessions);
     for (let n = 1; n <= count; n++) {
       await newSessionIn(ctx.user);
@@ -3691,7 +3477,7 @@ describe("Composer (CR-016)", () => {
   const SENT = "\x1b[200~chạy lại test\x1b[201~\r";
 
   async function start(count = 1, sessions = fakeSessions()) {
-    sessions.title = vi.fn(async (id: string) => id);
+    sessions.nextName = () => `p${sessions.opened.length + 1}`;
     const ctx = setup([ws("a", "agent-deck")], sessions);
     for (let n = 1; n <= count; n++) {
       await newSessionIn(ctx.user);
@@ -3793,12 +3579,10 @@ describe("Composer (CR-016)", () => {
     await reads(labels.composerLockApproval);
   });
 
-  it("locks as unrecognized for text typed in Term, and when the session ended", async () => {
-    const { adapters, stream } = await ready();
+  it("locks as unrecognized for text typed in Term", async () => {
+    const { adapters } = await ready();
     act(() => adapters[0].showScreen(claude.typed));
     await reads(labels.composerLockUnrecognized);
-    act(() => stream.exit(1));
-    await reads(labels.composerLockEnded);
   });
 
   it("delivers nothing when a dialog appeared after the last render (SC-3, SRS-FR-156)", async () => {
@@ -3990,7 +3774,6 @@ describe("Composer (CR-016)", () => {
 
   it("does not rewrite the remembered panes on each keystroke", async () => {
     const { user } = await ready();
-    await vi.waitFor(() => expect(readSnapshot()).not.toBeNull());
     const setItem = vi.spyOn(Storage.prototype, "setItem");
     try {
       await user.type(composer(), "chạy lại test");
@@ -4023,7 +3806,7 @@ describe("Composer (CR-016)", () => {
       expect(composer("p2")).toHaveFocus();
     });
 
-    it("puts what is typed right after Phiên mới in the Composer", async () => {
+    it("puts what is typed right after Mở in the Composer", async () => {
       const { user, sessions } = await start();
       await user.keyboard("xin chào");
       expect(composer()).toHaveValue("xin chào");
@@ -4033,7 +3816,6 @@ describe("Composer (CR-016)", () => {
     it("opens a resumed pane in Chat with the keyboard in its Composer", async () => {
       const sessions = fakeSessions({
         list: vi.fn(async () => ({ sessions: [{ id: "old-1", title: "Scaffold Tauri app", lastActivity: 1 }], unreadable: 0 })),
-        title: vi.fn(async () => "Scaffold Tauri app"),
       });
       const { user } = setup([ws("a", "agent-deck")], sessions);
       await openChooser(user);
@@ -4045,14 +3827,10 @@ describe("Composer (CR-016)", () => {
 
     it("reopens panes in Chat at launch, the keyboard in the last one's Composer (SC-6)", async () => {
       const { user } = await start(2);
-      await vi.waitFor(() => expect(readSnapshot()).not.toBeNull());
       await user.click(viewItem(paneNamed("p1"), labels.views.term));
       await user.click(viewItem(paneNamed("p2"), labels.views.shell));
 
-      cleanup();
-      const sessions = fakeSessions();
-      sessions.title = vi.fn(async (id: string) => id);
-      setup([ws("a", "agent-deck")], sessions);
+      relaunch();
 
       await screen.findByRole("region", { name: "agent-deck · p2" });
       expect(pressed("p1")).toEqual([labels.views.chat]);
@@ -4128,8 +3906,7 @@ describe("Approval (CR-016)", () => {
     });
 
   async function showing(lines: ScreenLine[], items: ChatItem[], status: Partial<PaneStatus> = {}) {
-    const sessions = fakeSessions();
-    sessions.title = vi.fn(async (id: string) => id);
+    const sessions = fakeSessions({ names: (n) => `p${n}` });
     const ctx = setup([ws("a", "agent-deck")], sessions);
     await newSessionIn(ctx.user);
     await screen.findByRole("region", { name: "agent-deck · p1" });

@@ -1,7 +1,28 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { Activity, ChatMessage } from "../components/chatState";
 
-export type OpenedPane = { paneId: string; sessionId: string; started: boolean };
+export type OpenedPane = {
+  paneId: string;
+  sessionId: string;
+  started: boolean;
+  /** The session name, as the Session Book keeps it. */
+  name: string;
+  /** Why the session got its pane without being started. */
+  refused: "code_mode_off" | null;
+};
+
+/** A session of the Session Book; its `id` is also the id of its pane, at every launch (SRS-FR-193). */
+export type BookEntry = {
+  id: string;
+  name: string;
+  workspace: string;
+  conversation: string;
+  prompted: boolean;
+  /** When its process exited abnormally; null while it has not. */
+  exitedAt: number | null;
+};
+/** A pane remembered by a version that had no Session Book. */
+export type RememberedPane = { workspaceId: string; sessionId: string; title: string };
 
 export type SessionState = "Running" | "Needs Approval" | "Idle" | "Error" | "Ended";
 
@@ -62,9 +83,13 @@ export const HOME_SHELL_ID = "home";
 export type ShellActivity = { busy: boolean; command: string | null };
 
 export interface SessionsClient {
-  /** Passing `resumeSessionId` continues that session; rejects with "already_open" while a pane runs it. */
+  /**
+   * Passing `resumeSessionId` continues that session; rejects with "already_open" while a pane runs it,
+   * and with "session_limit" when the Session Book is full.
+   */
   open(
     workspaceId: string,
+    name: string,
     cols: number,
     rows: number,
     resumeSessionId?: string,
@@ -74,7 +99,17 @@ export interface SessionsClient {
   turnStopped(paneId: string): Promise<void>;
   resize(paneId: string, cols: number, rows: number): Promise<void>;
   close(paneId: string): Promise<void>;
-  title(paneId: string): Promise<string>;
+  /** The sessions to show at launch. */
+  sessionBook(): Promise<BookEntry[]>;
+  /** Puts remembered panes in the Session Book; resolves with the id each has there, null for one that cannot be resumed. */
+  importSessions(panes: RememberedPane[]): Promise<(string | null)[]>;
+  /** Gives a session of the book its pane without starting it, and says what keeps it from being resumed. */
+  holdPane(paneId: string): Promise<"folder_missing" | "conversation_missing" | null>;
+  /**
+   * Resumes the session of a pane that runs none, in that pane.
+   * Rejects with "folder_missing", "conversation_missing", "code_mode_off", "start_failed" or an io message.
+   */
+  reopenPane(paneId: string, cols: number, rows: number): Promise<{ pane: OpenedPane; stream: PaneStream }>;
   /** Commands and skills Claude Code offers after "/", without the built-in ones; rejects with "not_found" or "folder_missing". */
   listCommands(paneId: string): Promise<CommandItem[]>;
   /** The workspace's files for "@"; rejects with "not_found" or "folder_missing". */
@@ -299,12 +334,12 @@ function createStream(channel: Channel<unknown>): PaneStream {
   };
 }
 
-async function startShell(command: string, args: Record<string, unknown>): Promise<{ stream: ShellStream }> {
+/** Runs a command that starts a process, with the stream its output arrives on. */
+async function start<T>(command: string, args: Record<string, unknown>): Promise<{ answer: T; stream: PaneStream }> {
   const output = new Channel<unknown>();
   const stream = createStream(output);
   try {
-    await invoke<void>(command, { ...args, output });
-    return { stream };
+    return { answer: await invoke<T>(command, { ...args, output }), stream };
   } catch (e) {
     // The backend may still send `{"exited": null}` on this channel after a failed start.
     stream.dispose();
@@ -312,23 +347,22 @@ async function startShell(command: string, args: Record<string, unknown>): Promi
   }
 }
 
+async function startPane(command: string, args: Record<string, unknown>) {
+  const { answer, stream } = await start<OpenedPane>(command, args);
+  return { pane: answer, stream };
+}
+
 export const tauriSessionsClient: SessionsClient = {
-  async open(workspaceId, cols, rows, resumeSessionId) {
-    const output = new Channel<unknown>();
-    const stream = createStream(output);
-    try {
-      const pane = await invoke<OpenedPane>("open_pane", { workspaceId, cols, rows, resumeSessionId: resumeSessionId ?? null, output });
-      return { pane, stream };
-    } catch (e) {
-      stream.dispose();
-      throw e;
-    }
-  },
+  open: (workspaceId, name, cols, rows, resumeSessionId) =>
+    startPane("open_pane", { workspaceId, name, cols, rows, resumeSessionId: resumeSessionId ?? null }),
   write: (paneId, data) => invoke<void>("pane_write", { paneId, data }),
   turnStopped: (paneId) => invoke<void>("pane_turn_stopped", { paneId }),
   resize: (paneId, cols, rows) => invoke<void>("pane_resize", { paneId, cols, rows }),
   close: (paneId) => invoke<void>("close_pane", { paneId }),
-  title: (paneId) => invoke<string>("pane_title", { paneId }),
+  sessionBook: () => invoke<BookEntry[]>("session_book"),
+  importSessions: (panes) => invoke<(string | null)[]>("import_sessions", { panes }),
+  holdPane: (paneId) => invoke<"folder_missing" | "conversation_missing" | null>("hold_pane", { paneId }),
+  reopenPane: (paneId, cols, rows) => startPane("reopen_pane", { paneId, cols, rows }),
   listCommands: (paneId) => invoke<CommandItem[]>("list_commands", { paneId }),
   listFiles: (paneId) => invoke<FileList>("list_files", { paneId }),
   savePromptFile: (name, bytes, paneId) =>
@@ -346,8 +380,8 @@ export const tauriSessionsClient: SessionsClient = {
   list: (workspaceId) => invoke<SessionListing>("list_sessions", { workspaceId }),
   deleteSession: (workspaceId, sessionId, paneId) =>
     invoke<void>("delete_session", { workspaceId, sessionId, paneId: paneId ?? null }),
-  openShell: (paneId, cols, rows) => startShell("open_shell", { paneId, cols, rows }),
-  openHomeShell: (cols, rows) => startShell("open_home_shell", { cols, rows }),
+  openShell: (paneId, cols, rows) => start("open_shell", { paneId, cols, rows }),
+  openHomeShell: (cols, rows) => start("open_home_shell", { cols, rows }),
   shellWrite: (paneId, data) => invoke<void>("shell_write", { paneId, data }),
   shellResize: (paneId, cols, rows) => invoke<void>("shell_resize", { paneId, cols, rows }),
   shellActivity: (paneId) => invoke<ShellActivity>("shell_activity", { paneId }),

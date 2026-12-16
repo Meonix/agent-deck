@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { Workspace, WorkspacesClient } from "../api/workspaces";
 import App from "../App";
+import { startSession } from "../test/chooser";
 import { fakeAdapter, fakeSessions } from "../test/fakes";
 import { labels } from "../labels";
 import type { FolderTree } from "./statusHighlight";
@@ -27,7 +28,7 @@ const item = (name: string) => within(menu()).getByRole("menuitem", { name });
 
 async function openPaneIn(user: ReturnType<typeof userEvent.setup>, name: string) {
   await user.click(within(sidebar()).getByRole("button", { name: labels.openChooser(name) }));
-  await user.click(within(screen.getByRole("dialog", { name })).getByRole("button", { name: labels.newSession }));
+  startSession(screen.getByRole("dialog", { name }));
   await within(sidebar()).findByRole("button", { name: labels.collapse(name) });
 }
 

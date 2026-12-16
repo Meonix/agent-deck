@@ -7,7 +7,7 @@ import type { Activity, ChatState } from "./chatState";
 import { ActivityBar } from "./ActivityBar";
 import { ApprovalStrip } from "./ApprovalStrip";
 import { ChatView } from "./ChatView";
-import { CodeModeBlocked, type StartError } from "./CodeModeBlocked";
+import { CodeModeBlocked } from "./CodeModeBlocked";
 import { Composer } from "./Composer";
 import { PlanCard } from "./PlanCard";
 import { QuestionCard, type QuestionKeys } from "./QuestionCard";
@@ -17,8 +17,9 @@ import { afterEsc } from "./turnStop";
 import { ICON } from "./icon";
 import { mayTakeFocus } from "./paneFocus";
 import { ShellArea, ShellFailure } from "./PaneShell";
-import { knownState, type MaximizedBadge, needsUser } from "./statusHighlight";
+import { hasHistory, hasSession, knownState, type MaximizedBadge, needsUser } from "./statusHighlight";
 import { type Mark, RoundMark, tone } from "./statusTone";
+import { type Stopped, StoppedCard } from "./StoppedCard";
 import { registerDropTarget } from "./dropTargets";
 import { type AttachResult, rejectedAttach } from "./attachments";
 import { useComposer } from "./useComposer";
@@ -89,11 +90,13 @@ export type PaneEntry = {
   adapter: TerminalAdapter | null;
   stream: PaneStream;
   openedSize: TerminalSize;
-  ended: boolean;
+  /** Null while its Claude Code runs. */
+  stopped: Stopped | null;
   status: PaneStatus;
   chat: ChatState;
   activity: Activity | null;
-  title: string;
+  /** The session name; Claude Code's own title never replaces it (RULE-01). */
+  name: string;
   /** The wait for a first status is over; set once, never cleared. */
   graceOver: boolean;
   shell: ShellEntry | null;
@@ -107,8 +110,6 @@ export type PaneEntry = {
   returnView: PaneView;
   /** Prompts sent from this pane's Composer, oldest first (SRS-FR-158). Never saved. */
   sentPrompts: string[];
-  /** Set on a pane the backend refused to start; the pane has no session and nothing to close there. */
-  startError?: StartError;
 };
 
 // Like the session's, the shell's adapter outlives a hide: output keeps flowing into it (SRS-FR-057).
@@ -118,8 +119,6 @@ export type ShellEntry = {
   /** Last answer of the activity poll; null until the first one. */
   activity: ShellActivity | null;
 };
-
-export const UNTITLED = "(untitled)";
 
 type Props = {
   entry: PaneEntry;
@@ -141,6 +140,8 @@ type Props = {
   onDismissShellFailure(paneId: string): void;
   /** A prompt from the Composer reached the session and joins the pane's history. */
   onSent(paneId: string, prompt: string): void;
+  onReopen(paneId: string): void;
+  onDrop(paneId: string): void;
 };
 
 export function TerminalPane({
@@ -160,12 +161,15 @@ export function TerminalPane({
   onChooseView,
   onDismissShellFailure,
   onSent,
+  onReopen,
+  onDrop,
 }: Props) {
-  const { pane, workspaceName, adapter, openedSize, ended, status, title, graceOver, shell, shellFailed, view, chat, activity, sentPrompts, startError } =
-    entry;
+  const { pane, workspaceName, adapter, openedSize, stopped, status, name, graceOver, shell, shellFailed, view, chat, activity, sentPrompts } = entry;
+  const ended = stopped !== null;
   const paneId = pane.paneId;
   const body = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
+  const card = useRef<HTMLDivElement>(null);
   const questionKeys = useRef<QuestionKeys>(null);
   const endedRef = useRef(ended);
   const runningRef = useRef(false);
@@ -176,13 +180,17 @@ export function TerminalPane({
   const lastView = useRef(view);
   const refit = useRef<(() => void) | null>(null);
 
+  // A new pane takes the keyboard even from the sidebar it was opened from (SRS-FR-014).
+  const placed = useRef(false);
   useEffect(() => {
     const container = body.current;
     if (!adapter || !container) return;
     adapter.open(container);
-    // A new pane takes the keyboard even from the sidebar it was opened from (SRS-FR-014).
-    if (lastView.current === "term") adapter.focus();
-    else composer.current?.focus();
+    lastSize.current = openedSize;
+    if (!placed.current) {
+      if (lastView.current === "term") adapter.focus();
+      else composer.current?.focus();
+    }
 
     // Write and resize failures mean the session is gone; the pane shows that on exit.
     const fit = () => {
@@ -209,7 +217,8 @@ export function TerminalPane({
       stopBinary();
       observer?.disconnect();
     };
-  }, [adapter, client, paneId]);
+  }, [adapter, openedSize, client, paneId]);
+  useEffect(() => void (placed.current = true), []);
 
   useEffect(() => {
     const bar = header.current;
@@ -243,13 +252,23 @@ export function TerminalPane({
     if (lastView.current === view) return;
     lastView.current = view;
     if (view === "chat") {
-      if (mayTakeFocus(composer.current)) composer.current?.focus();
+      const target = composer.current ?? card.current;
+      if (mayTakeFocus(target)) target?.focus();
       return;
     }
     if (view !== "term") return;
     refit.current?.();
     if (mayTakeFocus(body.current)) adapter?.focus();
   }, [adapter, view]);
+
+  // The Stopped Card and the Composer take each other's place, and the keyboard goes along.
+  const wasEnded = useRef(ended);
+  useEffect(() => {
+    if (wasEnded.current === ended) return;
+    wasEnded.current = ended;
+    const target = composer.current ?? card.current;
+    if (view === "chat" && mayTakeFocus(target)) target?.focus();
+  }, [ended, view]);
 
   // An ended pane locks as ended even after an Error exit; an untracked one counts as Idle (SRS-FR-036).
   const state = ended ? "Ended" : knownState(status);
@@ -297,7 +316,8 @@ export function TerminalPane({
 
   // After an abnormal exit the header keeps the Error chip, matching the session row.
   const endedBadge = ended && !(status.tracked && status.state === "Error");
-  const badge = !pane.started
+  const neverStarted = !hasSession(entry);
+  const badge = neverStarted
     ? labels.notStarted
     : endedBadge
       ? labels.state.Ended
@@ -307,10 +327,10 @@ export function TerminalPane({
   const mark: Mark =
     badge === labels.statusUnavailable
       ? { kind: "unavailable" }
-      : !pane.started || !status.tracked
+      : neverStarted || (!status.tracked && !ended)
         ? { kind: "history" }
         : { kind: "state", state: endedBadge ? "Ended" : status.state };
-  const attention = pane.started && !endedBadge && status.tracked && needsUser(status.state);
+  const attention = !neverStarted && !endedBadge && status.tracked && needsUser(status.state);
   const frame = !attention ? "" : status.state === "Error" ? "pane-err" : "pane-app";
   const dim = focused || maximized || attention ? "" : "opacity-pane-dim";
   const outline = focused ? "pane-focus" : "";
@@ -322,7 +342,7 @@ export function TerminalPane({
   return (
     <section
       data-pane={paneId}
-      aria-label={`${workspaceName} · ${labels.title(title)}`}
+      aria-label={`${workspaceName} · ${labels.title(name)}`}
       onFocus={() => onFocus(paneId)}
       className={`pane-frame ${frame} ${outline} ${dim} relative flex flex-col min-h-0 min-w-0 rounded-card bg-surface overflow-hidden transition-opacity`}
     >
@@ -346,7 +366,7 @@ export function TerminalPane({
           <RoundMark mark={mark} />
           {/* Basis 0: the title takes only the room the controls leave, so it gives way first. */}
           <span className="mx-1 flex-1 basis-0 min-w-0 truncate text-[13px] leading-12 font-medium text-foreground">
-            <span className="font-normal text-muted-foreground">{workspaceName} ·</span> {labels.title(title)}
+            <span className="font-normal text-muted-foreground">{workspaceName} ·</span> {labels.title(name)}
           </span>
             {othersBadge && (
               <button
@@ -406,49 +426,69 @@ export function TerminalPane({
           and Chat its scroll and open cards. */}
       <div className="relative flex-1 min-h-0 min-w-0">
         <ViewLayer view="chat" shown={view === "chat"} className="flex flex-col bg-surface">
-          <ChatView chat={chat} started={pane.started} startError={startError} />
-          <ActivityBar state={ended ? "Ended" : status.state} activity={activity} />
-          {/* Only one dialog is on screen, so at most one of these shows. Removing the focused strip blurs
-              with no relatedTarget, so only a move to another element clears the flag. */}
-          <div
-            className="contents"
-            onFocus={() => (focusInDialog.current = true)}
-            onBlur={(e) => {
-              if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) focusInDialog.current = false;
-            }}
-          >
-            {dialog.strip && (
-              <ApprovalStrip
-                strip={dialog.strip}
-                onAllow={() => dialog.answer({ kind: "allow" })}
-                onDeny={() => dialog.answer({ kind: "deny" })}
+          {stopped ? (
+            stopped.obstacle?.kind === "code_mode_off" ? (
+              <div ref={card} data-stopped={paneId} tabIndex={-1} className="flex-1 min-h-0 overflow-y-auto p-4 outline-none">
+                <CodeModeBlocked />
+              </div>
+            ) : (
+              <StoppedCard
+                paneId={paneId}
+                name={labels.title(name)}
+                stopped={stopped}
+                hasHistory={hasHistory(entry)}
+                focusRef={card}
+                onReopen={() => onReopen(paneId)}
+                onDrop={() => onDrop(paneId)}
               />
-            )}
-            {/* Keyed by the question, so a choice made for one question is not carried to the next. */}
-            {dialog.question && <QuestionCard key={dialog.question.text} question={dialog.question} onAnswer={dialog.answer} keysRef={questionKeys} />}
-            {dialog.plan && (
-              <PlanCard
-                plan={dialog.plan}
-                onApprove={() => dialog.answer({ kind: "approvePlan" })}
-                onKeepPlanning={(feedback) => dialog.answer({ kind: "keepPlanning", feedback })}
+            )
+          ) : (
+            <>
+              <ChatView chat={chat} started={pane.started} />
+              <ActivityBar state={status.state} activity={activity} />
+              {/* Only one dialog is on screen, so at most one of these shows. Removing the focused strip blurs
+                  with no relatedTarget, so only a move to another element clears the flag. */}
+              <div
+                className="contents"
+                onFocus={() => (focusInDialog.current = true)}
+                onBlur={(e) => {
+                  if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) focusInDialog.current = false;
+                }}
+              >
+                {dialog.strip && (
+                  <ApprovalStrip
+                    strip={dialog.strip}
+                    onAllow={() => dialog.answer({ kind: "allow" })}
+                    onDeny={() => dialog.answer({ kind: "deny" })}
+                  />
+                )}
+                {/* Keyed by the question, so a choice made for one question is not carried to the next. */}
+                {dialog.question && <QuestionCard key={dialog.question.text} question={dialog.question} onAnswer={dialog.answer} keysRef={questionKeys} />}
+                {dialog.plan && (
+                  <PlanCard
+                    plan={dialog.plan}
+                    onApprove={() => dialog.answer({ kind: "approvePlan" })}
+                    onKeepPlanning={(feedback) => dialog.answer({ kind: "keepPlanning", feedback })}
+                  />
+                )}
+              </div>
+              {panel !== null && <PanelCard text={panel} paneId={paneId} client={client} />}
+              <Composer
+                paneId={paneId}
+                inputRef={composer}
+                textSize={textSize}
+                onEnterQuestion={dialog.question ? () => questionKeys.current?.enter() : undefined}
+                {...composerState}
               />
-            )}
-          </div>
-          {panel !== null && <PanelCard text={panel} paneId={paneId} client={client} />}
-          <Composer
-            paneId={paneId}
-            inputRef={composer}
-            textSize={textSize}
-            onEnterQuestion={dialog.question ? () => questionKeys.current?.enter() : undefined}
-            {...composerState}
-          />
+            </>
+          )}
         </ViewLayer>
         <ViewLayer view="term" shown={view === "term"} className="flex flex-col">
-          {startError ? (
+          {stopped?.obstacle?.kind === "code_mode_off" ? (
             <div className="flex-1 m-3 mt-0">
               <CodeModeBlocked />
             </div>
-          ) : pane.started ? (
+          ) : !neverStarted ? (
             // FitAddon sizes from the parent of the terminal and ignores that parent's padding,
             // so the padding sits on a wrapper and xterm gets an unpadded container.
             <div className="flex-1 min-h-0 min-w-0 flex m-3 mt-0 rounded-xl bg-term p-2">
@@ -459,9 +499,6 @@ export function TerminalPane({
               <div>{labels.startFailed}</div>
               <div className="mt-5">{labels.startFailedHint}</div>
             </div>
-          )}
-          {ended && (
-            <div className="border-t border-border bg-muted px-3 py-1.5 text-xs text-muted-foreground">{labels.sessionEnded}</div>
           )}
         </ViewLayer>
         {shell && (

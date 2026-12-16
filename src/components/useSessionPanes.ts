@@ -1,18 +1,21 @@
 import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
-import type { PaneStatus, SessionsClient } from "../api/sessions";
+import { flushSync } from "react-dom";
+import type { BookEntry, OpenedPane, PaneStream, SessionsClient } from "../api/sessions";
 import type { Workspace } from "../api/workspaces";
 import { labels } from "../labels";
 import { applyChat, initialChat } from "./chatState";
 import { latencyLogEnabled, withLatencyLog } from "./latencyLog";
-import { readSnapshot, rebuildLayout, snapshotOf, writeSnapshot } from "./paneSnapshot";
+import { placePanes, readSnapshot, renamePanes, writeLayout } from "./paneSnapshot";
 import { SHELL_OPEN_SIZE } from "./PaneShell";
 import { type Layout, type Side, type SplitPath, movePane as moveInLayout, paneOrder, removePane, setRatio, splitPane } from "./paneTree";
-import { type PaneEntry, type ShellEntry, type TerminalAdapter, type TerminalAdapterFactory, type TerminalSize, UNTITLED } from "./TerminalPane";
+import { hasSession } from "./statusHighlight";
+import type { Obstacle, Stopped } from "./StoppedCard";
+import type { PaneEntry, ShellEntry, TerminalAdapter, TerminalAdapterFactory, TerminalSize } from "./TerminalPane";
 import { useToast } from "./Toast";
 import { isAvailable, type PaneView } from "./ViewSwitch";
 import { errorDetail } from "./useWorkspaces";
 
-const TITLE_REFRESH_MS = 10_000;
+const MAX_SESSIONS = 10;
 const SHELL_ACTIVITY_MS = 1_000;
 // How long a pane may stay untracked before the UI says its status is unavailable.
 const STATUS_GRACE_MS = 5_000;
@@ -33,10 +36,14 @@ const CHROME_HEIGHT = CHROME_WIDTH + PANE_HEADER;
 type PanesState = { entries: PaneEntry[]; layout: Layout | null; focusedId: string | null; maximizedId: string | null };
 
 export type SessionPanes = PanesState & {
+  /** 10 sessions have a pane, so no other can open (SRS-FR-192). */
+  full: boolean;
   /** False when no pane opened or took focus. */
-  newSession(workspace: Workspace): Promise<boolean>;
+  newSession(workspace: Workspace, name: string): Promise<boolean>;
   /** False when no pane opened or took focus. */
   resume(workspace: Workspace, session: { id: string; title: string }): Promise<boolean>;
+  /** Continues a stopped session in its own pane (SRS-FR-194). */
+  reopen(paneId: string): Promise<void>;
   /** False when the session could not be closed; the pane then stays. */
   closePane(paneId: string): Promise<boolean>;
   focusPane(paneId: string): void;
@@ -52,41 +59,59 @@ export type SessionPanes = PanesState & {
   dismissShellFailure(paneId: string): void;
   /** A prompt reached the session from the pane's Composer (SRS-FR-154, SRS-FR-158). */
   promptSent(paneId: string, prompt: string): void;
-  /** Once per launch: resumes the panes remembered from the last one (SRS-FR-085, SRS-FR-086). */
+  /** Once per launch: gives every session of the Session Book its pane back (SRS-FR-085, SRS-FR-086, SRS-FR-254). */
   reopenPanes(workspaces: Workspace[]): Promise<void>;
   /** Counts for the diagnostic report. */
-  diagnostics(): { expectedTerminals: number; titleTimers: number; livePanes: number };
+  diagnostics(): { expectedTerminals: number };
 };
 
-/** The pane of a resume the backend refused: no session, no stream, no backend pane id. */
-function blockedEntry(
-  workspace: Workspace,
-  resumed: { id: string; title: string },
-  openedSize: TerminalSize,
+const stoppedWith = (stopped: Partial<Stopped>): Stopped => ({ at: null, code: null, opening: false, obstacle: null, ...stopped });
+
+/** What a pane starts with each time Claude Code starts in it. */
+const freshRun = () => ({
+  stopped: null,
+  status: { state: "Idle" as const, since: Date.now(), reason: null, tracked: false },
+  chat: initialChat,
+  activity: null,
+  graceOver: false,
+});
+
+function paneEntry(
+  pane: OpenedPane,
+  workspace: { id: string; name: string },
+  over: Pick<PaneEntry, "adapter" | "stream" | "openedSize" | "prompted"> & Partial<PaneEntry>,
 ): PaneEntry {
-  const none = () => {};
   return {
-    pane: { paneId: `blocked-${crypto.randomUUID()}`, sessionId: resumed.id, started: false },
+    pane,
     workspaceId: workspace.id,
     workspaceName: workspace.name,
+    name: pane.name,
     openedAt: Date.now(),
-    adapter: null,
-    stream: { onOutput: none, onExit: none, onStatus: none, onSession: none, onChat: none, onActivity: none, dispose: none },
-    openedSize,
-    ended: false,
-    status: { state: "Idle", since: Date.now(), reason: null, tracked: false },
-    chat: { ...initialChat, loading: false },
-    activity: null,
-    title: resumed.title,
-    graceOver: false,
+    ...freshRun(),
     shell: null,
     shellFailed: false,
-    prompted: true,
     view: "chat",
     returnView: "chat",
     sentPrompts: [],
-    startError: "code_mode_off",
+    ...over,
   };
+}
+
+/** The stream of a pane with no process: nothing ever arrives on it. */
+const SILENT: PaneStream = {
+  onOutput() {},
+  onExit() {},
+  onStatus() {},
+  onSession() {},
+  onChat() {},
+  onActivity() {},
+  dispose() {},
+};
+
+/** Why `reopenPane` refused, as the Stopped Card tells it. */
+function obstacleOf(reason: unknown): Obstacle {
+  if (reason === "folder_missing" || reason === "conversation_missing" || reason === "code_mode_off") return { kind: reason };
+  return { kind: "failed", detail: reason === "start_failed" ? labels.startFailed : errorDetail(reason) };
 }
 
 export function useSessionPanes(
@@ -97,7 +122,8 @@ export function useSessionPanes(
 ): SessionPanes {
   const [layout, setLayout] = useState<PanesState>({ entries: [], layout: null, focusedId: null, maximizedId: null });
   const showToast = useToast();
-  const opening = useRef(false);
+  /** Settles once the panes being opened right now are on screen; null while none is. */
+  const opening = useRef<Promise<void> | null>(null);
   const entries = useRef(layout.entries);
   entries.current = layout.entries;
   const current = useRef(layout);
@@ -112,44 +138,10 @@ export function useSessionPanes(
     [],
   );
 
-  // One interval per live pane, started once and stopped when the pane ends or closes,
-  // so other panes opening never restart it. A failed lookup keeps the last title.
-  const titleTimers = useRef(new Map<string, () => void>());
-
   const graceTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
-  const polled = layout.entries
-    .filter((e) => e.pane.started && !e.ended)
-    .map((e) => e.pane.paneId)
-    .join(",");
   useEffect(() => {
-    const wanted = new Set(polled ? polled.split(",") : []);
-    for (const [paneId, stop] of titleTimers.current) {
-      if (wanted.has(paneId)) continue;
-      stop();
-      titleTimers.current.delete(paneId);
-    }
-    for (const paneId of wanted) {
-      if (titleTimers.current.has(paneId)) continue;
-      let live = true;
-      const load = () =>
-        client.title(paneId).then(
-          (title) => live && update(paneId, () => ({ title })),
-          () => {},
-        );
-      void load();
-      const timer = setInterval(load, TITLE_REFRESH_MS);
-      titleTimers.current.set(paneId, () => {
-        live = false;
-        clearInterval(timer);
-      });
-    }
-  }, [client, polled, update]);
-  useEffect(() => {
-    const titles = titleTimers.current;
     const graces = graceTimers.current;
     return () => {
-      titles.forEach((stop) => stop());
-      titles.clear();
       graces.forEach(clearTimeout);
       graces.clear();
     };
@@ -180,8 +172,7 @@ export function useSessionPanes(
   const closePane = useCallback(
     async (paneId: string) => {
       try {
-        // A refused open never registered a pane in the backend.
-        if (!entries.current.find((e) => e.pane.paneId === paneId)?.startError) await client.close(paneId);
+        await client.close(paneId);
       } catch (e) {
         showToast(`${labels.closeFailed}: ${errorDetail(e)}`);
         return false;
@@ -206,33 +197,31 @@ export function useSessionPanes(
 
   /** Starts the session of a new pane; the caller places the entry, then wires it. */
   const startPane = useCallback(
-    async (workspace: Workspace, measuring: TerminalAdapter, openedSize: TerminalSize, resumed?: { id: string; title: string }) => {
-      const { pane, stream } = await client.open(workspace.id, openedSize.cols, openedSize.rows, resumed?.id);
-      const status: PaneStatus = { state: "Idle", since: Date.now(), reason: null, tracked: false };
-      const entry: PaneEntry = {
-        pane,
-        workspaceId: workspace.id,
-        workspaceName: workspace.name,
-        openedAt: Date.now(),
-        adapter: pane.started ? measuring : null,
-        stream,
-        openedSize,
-        ended: false,
-        status,
-        chat: pane.started ? initialChat : { ...initialChat, loading: false },
-        activity: null,
-        title: resumed?.title ?? UNTITLED,
-        graceOver: false,
-        shell: null,
-        shellFailed: false,
-        prompted: resumed !== undefined,
-        view: "chat",
-        returnView: "chat",
-        sentPrompts: [],
-      };
+    async (workspace: Workspace, measuring: TerminalAdapter, openedSize: TerminalSize, session: { name: string; resumed?: string }) => {
+      const { pane, stream } = await client.open(workspace.id, session.name, openedSize.cols, openedSize.rows, session.resumed);
+      const entry = paneEntry(pane, workspace, { adapter: pane.started ? measuring : null, stream, openedSize, prompted: session.resumed !== undefined });
+      if (!pane.started) entry.chat = { ...initialChat, loading: false };
+      if (pane.refused) entry.stopped = stoppedWith({ obstacle: { kind: pane.refused } });
       return entry;
     },
     [client],
+  );
+
+  /** Starts Claude Code again in a pane that runs none; resolves with what changes in its entry. */
+  const restartPane = useCallback(
+    async ({ pane, stopped }: PaneEntry, size: (measuring: TerminalAdapter) => TerminalSize): Promise<Partial<PaneEntry>> => {
+      // A terminal of its own: the last run may have left the old one in any mode.
+      const adapter = terminal(createTerminal);
+      try {
+        const openedSize = size(adapter);
+        const started = await client.reopenPane(pane.paneId, openedSize.cols, openedSize.rows);
+        return { ...started, adapter, openedSize, ...freshRun() };
+      } catch (e) {
+        adapter.dispose();
+        return { stopped: stoppedWith({ ...stopped, opening: false, obstacle: obstacleOf(e) }) };
+      }
+    },
+    [client, createTerminal],
   );
 
   // Called after the insert so an exit already queued finds the entry.
@@ -240,21 +229,25 @@ export function useSessionPanes(
     ({ pane, stream, adapter }: PaneEntry) => {
       if (adapter) stream.onOutput((bytes) => adapter.write(bytes));
       stream.onStatus((next) => {
-        // A prompt was sent, so the session now has a history to resume (SRS-FR-084).
+        // A prompt was sent, so the session now has a history (SRS-FR-103).
         const prompted = next.state === "Running" || next.state === "Needs Approval";
         update(pane.paneId, (e) => ({ status: next, prompted: e.prompted || prompted }));
       });
       stream.onChat((message) => update(pane.paneId, (e) => ({ chat: applyChat(e.chat, message) })));
       stream.onActivity((activity) => update(pane.paneId, () => ({ activity })));
-      // After `/clear` the pane holds a new session; reopening must resume that one (SRS-FR-084).
-      stream.onSession((sessionId) => update(pane.paneId, (e) => ({ pane: { ...e.pane, sessionId } })));
-      // SRS-FR-083: a normal exit takes its pane along; any other exit, or a failed close, leaves
-      // "Session ended" (SRS-FR-028).
-      const markEnded = () => update(pane.paneId, () => ({ ended: true }));
+      // After `/clear` the pane holds a new session, with no prompt yet.
+      stream.onSession((sessionId) =>
+        update(pane.paneId, (e) => (e.pane.sessionId === sessionId ? {} : { pane: { ...e.pane, sessionId }, prompted: false })),
+      );
+      // SRS-FR-083: a normal exit takes its pane along; any other exit, or a failed close, leaves the
+      // Stopped Card (SRS-FR-028). It shows in Chat, so a pane on Term goes there, and one on Shell will.
+      const stop = (stopped: Partial<Stopped>) =>
+        update(pane.paneId, (e) => ({ stopped: stoppedWith(stopped), view: e.view === "term" ? "chat" : e.view, returnView: "chat" }));
       stream.onExit((code) => {
-        if (code !== 0) markEnded();
-        else void closePane(pane.paneId).then((closed) => closed || markEnded());
+        if (code !== 0) stop({ at: Date.now(), code });
+        else void closePane(pane.paneId).then((closed) => closed || stop({}));
       });
+      clearTimeout(graceTimers.current.get(pane.paneId));
       graceTimers.current.set(
         pane.paneId,
         setTimeout(() => update(pane.paneId, () => ({ graceOver: true })), STATUS_GRACE_MS),
@@ -263,79 +256,93 @@ export function useSessionPanes(
     [closePane, update],
   );
 
+  const reopen = useCallback(
+    async (paneId: string) => {
+      const entry = entries.current.find((e) => e.pane.paneId === paneId);
+      if (!entry?.stopped || entry.stopped.opening) return;
+      update(paneId, (e) => ({ stopped: e.stopped && { ...e.stopped, opening: true, obstacle: null } }));
+      const change = await restartPane(entry, (measuring) => measure(measuring, bodyBox(paneArea.current, paneId)));
+      // Closing the pane meanwhile ended the session in the backend, whichever came first there.
+      if (!entries.current.some((e) => e.pane.paneId === paneId)) {
+        change.stream?.dispose();
+        change.adapter?.dispose();
+        return;
+      }
+      if (change.stream) {
+        entry.stream.dispose();
+        entry.adapter?.dispose();
+      }
+      update(paneId, () => change);
+      if (change.stream) wirePane({ ...entry, ...change });
+    },
+    [paneArea, restartPane, update, wirePane],
+  );
+
   const openPane = useCallback(
-    async (workspace: Workspace, target: string | null, resumed?: { id: string; title: string }): Promise<boolean> => {
+    async (workspace: Workspace, session: { name: string; resumed?: string }): Promise<boolean> => {
       if (workspace.missing) {
         showToast(labels.folderNotFound);
         return false;
       }
-      if (resumed) {
-        const open = openHolder(entries.current, resumed.id);
-        if (open) {
-          focusHolder(open);
-          return true;
-        }
+      const holder = () => (session.resumed ? entries.current.find((e) => hasSession(e) && e.pane.sessionId === session.resumed) : undefined);
+      let held = holder();
+      // One at a time: each pane takes its place beside those already there.
+      while (!held && opening.current) {
+        await opening.current;
+        held = holder();
       }
-      // A pane left by an earlier refused resume of this session: reused while refused, replaced on success.
-      const stale = resumed && entries.current.find((e) => e.startError && e.pane.sessionId === resumed.id);
-      if (opening.current) return false;
-      opening.current = true;
-      if (stale) target = stale.pane.paneId;
+      if (held) {
+        focusHolder(held);
+        void reopen(held.pane.paneId);
+        return true;
+      }
+      const opened = turn(opening);
+      const target = current.current.focusedId;
       // Made before the session so the session starts at the size the pane will have.
       const measuring = terminal(createTerminal);
       let kept = false;
       try {
-        const openedSize = measureOpenSize(measuring, paneArea.current, current.current.layout, target);
-        const entry = await startPane(workspace, measuring, openedSize, resumed);
+        const openedSize = measure(measuring, newBodySize(paneArea.current, current.current.layout, target));
+        const entry = await startPane(workspace, measuring, openedSize, session);
         kept = entry.pane.started;
-        setLayout((l) => {
-          const placed = splitPane(l.layout, target, entry.pane.paneId, "right");
-          return {
-            entries: [...l.entries.filter((e) => e.pane.paneId !== stale?.pane.paneId), entry],
-            layout: stale ? removePane(placed, stale.pane.paneId) : placed,
-            focusedId: entry.pane.paneId,
-            // SRS-FR-046: the new pane takes its place in the restored layout.
-            maximizedId: null,
-          };
-        });
-        wirePane(entry);
-        return true;
-      } catch (e) {
-        const holder = e === "already_open" && resumed ? openHolder(entries.current, resumed.id) : undefined;
-        if (e === "folder_missing") {
-          showToast(labels.folderNotFound);
-          onFolderMissing();
-        } else if (holder) {
-          focusHolder(holder);
-          return true;
-        } else if (e === "code_mode_off" && resumed && stale) {
-          focusHolder(stale);
-          return true;
-        } else if (e === "code_mode_off" && resumed) {
-          // Nothing started and the backend holds no pane, so the entry is made here (SRS-FR-182).
-          const entry = blockedEntry(workspace, resumed, measureOpenSize(measuring, paneArea.current, current.current.layout, target));
+        // Rendered at once, so a session waiting its turn sees this pane.
+        flushSync(() =>
           setLayout((l) => ({
             entries: [...l.entries, entry],
             layout: splitPane(l.layout, target, entry.pane.paneId, "right"),
             focusedId: entry.pane.paneId,
+            // SRS-FR-046: the new pane takes its place in the restored layout.
             maximizedId: null,
-          }));
+          })),
+        );
+        wirePane(entry);
+        return true;
+      } catch (e) {
+        const open = e === "already_open" ? holder() : undefined;
+        if (open) {
+          focusHolder(open);
           return true;
+        }
+        if (e === "folder_missing") {
+          showToast(labels.folderNotFound);
+          onFolderMissing();
+        } else if (e === "session_limit") {
+          showToast(labels.sessionLimit);
         } else {
-          const detail = e === "already_open" || e === "invalid_session" ? "" : errorDetail(e);
+          const detail = e === "already_open" || e === "invalid_session" || e === "name_invalid" ? "" : errorDetail(e);
           showToast(detail ? `${labels.openFailed}: ${detail}` : labels.openFailed);
         }
         return false;
       } finally {
         if (!kept) measuring.dispose();
-        opening.current = false;
+        opened();
       }
     },
-    [createTerminal, focusHolder, onFolderMissing, paneArea, showToast, startPane, wirePane],
+    [createTerminal, focusHolder, onFolderMissing, paneArea, reopen, showToast, startPane, wirePane],
   );
 
-  // SRS-FR-084: the panes are written down as they change, so the last state before quitting is kept.
-  // Not before the launch reopen has read them, nor once the page goes away and its sessions die.
+  // SRS-FR-084: the layout is written down as it changes, so the last one before quitting is kept.
+  // Not before the launch has read it, nor once the page goes away and its sessions die.
   const [reopened, setReopened] = useState(false);
   const leaving = useRef(false);
   useEffect(() => {
@@ -344,80 +351,47 @@ export function useSessionPanes(
     return () => window.removeEventListener("pagehide", leave);
   }, []);
   useEffect(() => {
-    if (reopened && !leaving.current) writeSnapshot(snapshotOf(layout.layout, layout.entries));
-  }, [reopened, layout.layout, layout.entries]);
+    if (reopened && !leaving.current) writeLayout(layout.layout);
+  }, [reopened, layout.layout]);
 
   const reopenStarted = useRef(false);
   const reopenPanes = useCallback(
     async (workspaces: Workspace[]) => {
       if (reopenStarted.current) return;
       reopenStarted.current = true;
-      const snapshot = readSnapshot();
-      if (!snapshot || current.current.layout !== null || opening.current) {
-        setReopened(true);
-        return;
-      }
-      opening.current = true;
-      const started: PaneEntry[] = [];
-      const ids: Record<string, string | null> = {};
-      let failed = 0;
+      const opened = turn(opening);
       try {
-        for (const old of paneOrder(snapshot.layout)) {
-          const saved = snapshot.panes[old];
-          const workspace = workspaces.find((w) => w.id === saved.workspaceId);
-          ids[old] = null;
-          if (!workspace || workspace.missing) {
-            failed += 1;
-            continue;
-          }
-          const measuring = terminal(createTerminal);
-          try {
-            // Each pane fits itself once mounted and resizes its session to match.
-            const entry = await startPane(workspace, measuring, FALLBACK_SIZE, { id: saved.sessionId, title: saved.title });
-            if (entry.pane.started) {
-              started.push(entry);
-              ids[old] = entry.pane.paneId;
-              continue;
-            }
-            client.close(entry.pane.paneId).catch(() => {});
-          } catch (e) {
-            if (e === "code_mode_off") {
-              // Kept as a blocked pane so the next launch with Code Mode on can resume it (SRS-FR-182).
-              const entry = blockedEntry(workspace, { id: saved.sessionId, title: saved.title }, FALLBACK_SIZE);
-              started.push(entry);
-              ids[old] = entry.pane.paneId;
-              measuring.dispose();
-              continue;
-            }
-            // Counted below like a missing folder.
-          }
-          measuring.dispose();
-          failed += 1;
+        const remembered = await readLayout(client);
+        const book = await client.sessionBook();
+        const placed = placePanes(remembered, book.map((e) => e.id));
+        const held: PaneEntry[] = [];
+        for (const id of paneOrder(placed)) {
+          const entry = await holdSession(client, book.find((e) => e.id === id)!, workspaces);
+          // Each pane fits itself once mounted and resizes its session to match.
+          held.push(entry.stopped?.opening ? { ...entry, ...(await restartPane(entry, () => FALLBACK_SIZE)) } : entry);
         }
-        const last = started[started.length - 1];
-        setLayout({
-          entries: started,
-          layout: rebuildLayout(snapshot.layout, ids),
-          focusedId: last?.pane.paneId ?? null,
-          maximizedId: null,
-        });
-        started.filter((e) => e.pane.started).forEach(wirePane);
-        if (failed > 0) showToast(labels.reopenFailed(failed));
-      } finally {
-        opening.current = false;
+        flushSync(() =>
+          setLayout({ entries: held, layout: placed, focusedId: held[held.length - 1]?.pane.paneId ?? null, maximizedId: null }),
+        );
+        held.filter((e) => e.pane.started).forEach(wirePane);
         setReopened(true);
+      } catch (e) {
+        // The layout on disk stays as it is, for the next launch.
+        showToast(`${labels.openFailed}: ${errorDetail(e)}`);
+      } finally {
+        opened();
       }
     },
-    [client, createTerminal, showToast, startPane, wirePane],
+    [client, restartPane, showToast, wirePane],
   );
 
   const newSession = useCallback(
-    (workspace: Workspace) => openPane(workspace, current.current.focusedId),
+    (workspace: Workspace, name: string) => openPane(workspace, { name }),
     [openPane],
   );
   const resume = useCallback(
     (workspace: Workspace, session: { id: string; title: string }) =>
-      openPane(workspace, current.current.focusedId, session),
+      openPane(workspace, { name: session.title, resumed: session.id }),
     [openPane],
   );
   const movePane = useCallback(
@@ -460,8 +434,7 @@ export function useSessionPanes(
   const chooseView = useCallback(
     async (paneId: string, view: PaneView) => {
       const entry = entries.current.find((e) => e.pane.paneId === paneId);
-      // A refused pane has no session to give a shell a place.
-      if (!entry || (entry.startError && view === "shell")) return;
+      if (!entry) return;
       // Another view chosen while the shell starts: the user no longer waits for it.
       const starting = shellOpening.current.get(paneId);
       if (starting && view !== "shell") starting.show = false;
@@ -548,16 +521,16 @@ export function useSessionPanes(
     () => ({
       expectedTerminals:
         entries.current.filter((e) => e.adapter !== null).length + entries.current.filter((e) => e.shell !== null).length,
-      titleTimers: titleTimers.current.size,
-      livePanes: entries.current.filter((e) => e.pane.started && !e.ended).length,
     }),
     [],
   );
 
   return {
     ...layout,
+    full: layout.entries.filter(hasSession).length >= MAX_SESSIONS,
     newSession,
     resume,
+    reopen,
     closePane,
     focusPane,
     jumpTo,
@@ -575,16 +548,47 @@ export function useSessionPanes(
 
 /** What takes the keyboard in the view the pane shows; the other layers are inert and cannot take focus. */
 function shownView(entry: PaneEntry): { focus(): void } | null {
-  if (entry.view === "chat") return composerOf(entry.pane.paneId);
+  if (entry.view === "chat") return chatFocusOf(entry.pane.paneId);
   return entry.view === "shell" ? (entry.shell?.adapter ?? null) : entry.adapter;
 }
 
-function composerOf(paneId: string): HTMLElement | null {
-  return document.querySelector<HTMLElement>(`[data-composer="${CSS.escape(paneId)}"]`);
+/** The Composer, or the Stopped Card that stands in its place. */
+function chatFocusOf(paneId: string): HTMLElement | null {
+  const id = CSS.escape(paneId);
+  return document.querySelector<HTMLElement>(`[data-composer="${id}"], [data-stopped="${id}"]`);
 }
 
-function openHolder(entries: PaneEntry[], sessionId: string): PaneEntry | undefined {
-  return entries.find((e) => e.pane.sessionId === sessionId && e.pane.started && !e.ended);
+/** The remembered layout, under the ids of the Session Book; panes of a version without the book are put in it. */
+async function readLayout(client: SessionsClient): Promise<Layout | null> {
+  const snapshot = readSnapshot();
+  if (snapshot?.version !== 1) return snapshot?.layout ?? null;
+  const old = paneOrder(snapshot.layout);
+  const ids = await client.importSessions(old.map((id) => snapshot.panes[id]));
+  return renamePanes(snapshot.layout, Object.fromEntries(old.map((id, i) => [id, ids[i]])));
+}
+
+/** A remembered session in its pane, not started; `opening` when it had not exited and can be resumed. */
+async function holdSession(client: SessionsClient, saved: BookEntry, workspaces: Workspace[]): Promise<PaneEntry> {
+  const obstacle = await client.holdPane(saved.id).then((kind) => kind && { kind }, obstacleOf);
+  const workspace = workspaces.find((w) => w.id === saved.workspace) ?? { id: saved.workspace, name: labels.missing };
+  const pane: OpenedPane = { paneId: saved.id, sessionId: saved.conversation, started: false, name: saved.name, refused: null };
+  return paneEntry(pane, workspace, {
+    adapter: null,
+    stream: SILENT,
+    openedSize: FALLBACK_SIZE,
+    prompted: saved.prompted,
+    stopped: stoppedWith({ at: saved.exitedAt, opening: saved.exitedAt === null && obstacle === null, obstacle }),
+  });
+}
+
+/** Fills `busy` until the returned function is called. */
+function turn(busy: RefObject<Promise<void> | null>): () => void {
+  let settle = () => {};
+  busy.current = new Promise<void>((resolve) => (settle = resolve));
+  return () => {
+    busy.current = null;
+    settle();
+  };
 }
 
 function terminal(createTerminal: TerminalAdapterFactory) {
@@ -592,14 +596,8 @@ function terminal(createTerminal: TerminalAdapterFactory) {
   return latencyLogEnabled() ? withLatencyLog(adapter) : adapter;
 }
 
-/** Fits the terminal inside an offscreen box as large as the new pane's terminal area. */
-function measureOpenSize(
-  adapter: TerminalAdapter,
-  area: HTMLElement | null,
-  layout: Layout | null,
-  target: string | null,
-): TerminalSize {
-  const body = newBodySize(area, layout, target);
+/** Fits the terminal inside an offscreen box as large as the pane's terminal area. */
+function measure(adapter: TerminalAdapter, body: { width: number; height: number }): TerminalSize {
   if (body.width === 0 || body.height === 0) return FALLBACK_SIZE;
   const probe = document.createElement("div");
   Object.assign(probe.style, {
@@ -619,10 +617,17 @@ function measureOpenSize(
   }
 }
 
+const NO_BOX = { width: 0, height: 0 };
+
+/** The terminal box of a pane on screen. */
+function bodyBox(area: HTMLElement | null, paneId: string): { width: number; height: number } {
+  const box = [...(area?.querySelectorAll("[data-pane-body]") ?? [])].find((e) => e.getAttribute("data-pane-body") === paneId);
+  return box?.getBoundingClientRect() ?? NO_BOX;
+}
+
 /** The new pane's terminal box: the whole area for the first pane, else the right half of the target's. */
 function newBodySize(area: HTMLElement | null, layout: Layout | null, target: string | null) {
-  const none = { width: 0, height: 0 };
-  if (!area) return none;
+  if (!area) return NO_BOX;
   if (layout === null) {
     const { width, height } = area.getBoundingClientRect();
     return {
@@ -632,9 +637,7 @@ function newBodySize(area: HTMLElement | null, layout: Layout | null, target: st
   }
   const order = paneOrder(layout);
   const id = target !== null && order.includes(target) ? target : order[order.length - 1];
-  const box = [...area.querySelectorAll("[data-pane-body]")].find((e) => e.getAttribute("data-pane-body") === id);
-  if (!box) return none;
-  const { width, height } = box.getBoundingClientRect();
-  if (width === 0 || height === 0) return none;
+  const { width, height } = bodyBox(area, id);
+  if (width === 0 || height === 0) return NO_BOX;
   return { width: Math.max(0, Math.floor((width + CHROME_WIDTH - PANE_GAP) / 2 - CHROME_WIDTH)), height };
 }

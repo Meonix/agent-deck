@@ -6,7 +6,7 @@ import { fakeAdapter, fakeSessions, fakeStream } from "../test/fakes";
 import { initialChat } from "./chatState";
 import { routeDrop } from "./dropTargets";
 import * as claude from "./fixtures/claude-screens";
-import { TerminalPane, UNTITLED, type PaneEntry } from "./TerminalPane";
+import { TerminalPane, type PaneEntry } from "./TerminalPane";
 
 const flush = () => act(async () => {});
 
@@ -14,15 +14,15 @@ function entry(): PaneEntry {
   const adapter = fakeAdapter();
   vi.mocked(adapter.screen).mockReturnValue(claude.idle);
   return {
-    pane: { paneId: "p1", sessionId: "s1", started: true },
+    pane: { paneId: "p1", sessionId: "s1", started: true, name: "Sửa login", refused: null },
     workspaceId: "w",
     openedAt: 1,
     workspaceName: "agent-deck",
     adapter,
     stream: fakeStream(),
     openedSize: { cols: 80, rows: 24 },
-    ended: false,
-    title: UNTITLED,
+    stopped: null,
+    name: "Sửa login",
     graceOver: false,
     status: { state: "Idle", since: 1, reason: null, tracked: false },
     chat: initialChat,
@@ -39,7 +39,7 @@ function entry(): PaneEntry {
 function renderRouted(client: ReturnType<typeof fakeSessions>) {
   return render(
     <div data-pane-id="p1">
-      <TerminalPane entry={entry()} client={client} focused maximized={false} textSize={1} othersBadge={null} onBadge={vi.fn()} onMaximize={vi.fn()} onRestore={vi.fn()} canStash onStash={vi.fn()} onFocus={vi.fn()} onClose={vi.fn()} onChooseView={vi.fn()} onDismissShellFailure={vi.fn()} onSent={vi.fn()} />
+      <TerminalPane entry={entry()} client={client} focused maximized={false} textSize={1} othersBadge={null} onBadge={vi.fn()} onMaximize={vi.fn()} onRestore={vi.fn()} canStash onStash={vi.fn()} onFocus={vi.fn()} onClose={vi.fn()} onChooseView={vi.fn()} onDismissShellFailure={vi.fn()} onSent={vi.fn()} onReopen={vi.fn()} onDrop={vi.fn()} />
     </div>,
   );
 }
@@ -82,7 +82,7 @@ describe("TerminalPane drop target", () => {
       const [view, setView] = useState<PaneEntry["view"]>("term");
       return (
         <div data-pane-id="p1">
-          <TerminalPane entry={{ ...entry(), view }} client={client} focused maximized={false} textSize={1} othersBadge={null} onBadge={vi.fn()} onMaximize={vi.fn()} onRestore={vi.fn()} canStash onStash={vi.fn()} onFocus={vi.fn()} onClose={vi.fn()} onChooseView={(_, v) => setView(v)} onDismissShellFailure={vi.fn()} onSent={vi.fn()} />
+          <TerminalPane entry={{ ...entry(), view }} client={client} focused maximized={false} textSize={1} othersBadge={null} onBadge={vi.fn()} onMaximize={vi.fn()} onRestore={vi.fn()} canStash onStash={vi.fn()} onFocus={vi.fn()} onClose={vi.fn()} onChooseView={(_, v) => setView(v)} onDismissShellFailure={vi.fn()} onSent={vi.fn()} onReopen={vi.fn()} onDrop={vi.fn()} />
         </div>
       );
     }

@@ -8,7 +8,7 @@ describe("useSessionPanes new panes (SRS-FR-147)", () => {
     const paneArea = { current: null };
     const { result } = renderHook(() => useSessionPanes(fakeSessions(), () => fakeAdapter(), vi.fn(), paneArea));
     const workspace = { id: "a", name: "a", path: "/a", missing: false };
-    await act(async () => void (await result.current.newSession(workspace)));
+    await act(async () => void (await result.current.newSession(workspace, "Sửa login")));
     await act(async () => void (await result.current.resume(workspace, { id: "old", title: "Cũ" })));
 
     for (const pane of result.current.entries) {
@@ -30,7 +30,7 @@ describe("useSessionPanes chooseView", () => {
     );
     const paneArea = { current: null };
     const { result } = renderHook(() => useSessionPanes(sessions, () => fakeAdapter(), vi.fn(), paneArea));
-    await act(async () => void (await result.current.newSession({ id: "a", name: "a", path: "/a", missing: false })));
+    await act(async () => void (await result.current.newSession({ id: "a", name: "a", path: "/a", missing: false }, "Sửa login")));
 
     let starting: Promise<void> = Promise.resolve();
     act(() => void (starting = result.current.chooseView("p1", "shell")));

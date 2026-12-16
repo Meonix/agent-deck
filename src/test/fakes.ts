@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import { HOME_SHELL_ID, type OpenedPane, type PaneStatus, type PaneStream, type SessionsClient } from "../api/sessions";
+import { type BookEntry, HOME_SHELL_ID, type RememberedPane, type OpenedPane, type PaneStatus, type PaneStream, type SessionsClient } from "../api/sessions";
 import type { Activity, ChatMessage } from "../components/chatState";
 import type { ScreenLine } from "../components/TerminalPane";
 import type { TerminalAdapter, TerminalSize } from "../components/TerminalPane";
@@ -113,27 +113,88 @@ export function fakeStream(): FakeStream {
 export type FakeSessions = SessionsClient & {
   opened: { pane: OpenedPane; stream: FakeStream }[];
   shells: { paneId: string; stream: FakeStream }[];
+  /** The Session Book, kept as the backend keeps it; hand it to the next fake for a relaunch. */
+  book: BookEntry[];
+  /** The Code Mode setting; off, the backend resumes no session of these tests. */
+  codeMode: boolean;
+  /** The name a test types for the next new session. */
+  nextName(): string;
 };
 
-export function fakeSessions(over: Partial<SessionsClient> & { started?: boolean; titles?: string[] } = {}) {
-  const { started = true, titles = ["Fix login"], ...methods } = over;
-  let next = 0;
-  let titleCall = 0;
+type FakeOptions = {
+  started?: boolean;
+  /** The names typed for new sessions, in the order they open; the last one repeats. */
+  names?: string[] | ((n: number) => string);
+  book?: BookEntry[];
+  codeMode?: boolean;
+};
+
+export function bookEntry(id: string, over: Partial<BookEntry> = {}): BookEntry {
+  return { id, name: `Saved ${id}`, workspace: "a", conversation: `c-${id}`, prompted: true, exitedAt: null, ...over };
+}
+
+export function fakeSessions(over: Partial<SessionsClient> & FakeOptions = {}) {
+  const { started = true, names = ["Fix login"], book = [], codeMode = true, ...methods } = over;
+  let next = book.length;
+  /** A stream whose exits, prompts and session changes reach the book, as they do in the backend. */
+  const run = (pane: OpenedPane) => {
+    const stream = fakeStream();
+    const entry = () => client.book.find((e) => e.id === pane.paneId);
+    const inBook = (change: Partial<BookEntry>) => void Object.assign(entry() ?? {}, change);
+    const { exit, status, session } = stream;
+    stream.exit = (code) => {
+      if (code !== 0) inBook({ exitedAt: Date.now() });
+      exit(code);
+    };
+    stream.status = (s) => {
+      if (s.state === "Running") inBook({ prompted: true });
+      status(s);
+    };
+    stream.session = (id) => {
+      inBook({ conversation: id, prompted: false });
+      session(id);
+    };
+    client.opened.push({ pane, stream });
+    return { pane, stream };
+  };
   const client: FakeSessions = {
     opened: [],
     shells: [],
-    open: vi.fn(async (_workspaceId: string, _cols: number, _rows: number, resumeSessionId?: string) => {
+    book: [...book],
+    codeMode,
+    nextName: () => {
+      const n = client.opened.length;
+      return typeof names === "function" ? names(n + 1) : names[Math.min(n, names.length - 1)];
+    },
+    open: vi.fn(async (workspaceId: string, name: string, _cols: number, _rows: number, resumeSessionId?: string) => {
       next += 1;
-      const pane = { paneId: `p${next}`, sessionId: resumeSessionId ?? `s${next}`, started };
-      const stream = fakeStream();
-      client.opened.push({ pane, stream });
-      return { pane, stream };
+      const kept = [...name].slice(0, 60).join("");
+      const prompted = resumeSessionId !== undefined;
+      const refused = prompted && !client.codeMode ? "code_mode_off" : null;
+      const pane: OpenedPane = { paneId: `p${next}`, sessionId: resumeSessionId ?? `s${next}`, started: started && !refused, name: kept, refused };
+      if (started) client.book.push({ id: pane.paneId, name: kept, workspace: workspaceId, conversation: pane.sessionId, prompted, exitedAt: null });
+      return run(pane);
+    }),
+    sessionBook: vi.fn(async () => (client.book = client.book.filter((e) => e.prompted)).map((e) => ({ ...e }))),
+    importSessions: vi.fn(async (panes: RememberedPane[]) =>
+      panes.map(({ workspaceId, sessionId, title }) => {
+        const id = `b-${sessionId}`;
+        client.book.push(bookEntry(id, { name: title, workspace: workspaceId, conversation: sessionId }));
+        return id;
+      }),
+    ),
+    holdPane: vi.fn(async () => null),
+    reopenPane: vi.fn(async (paneId: string) => {
+      const entry = client.book.find((e) => e.id === paneId);
+      if (!entry) throw "not_found";
+      if (!client.codeMode) throw "code_mode_off";
+      entry.exitedAt = null;
+      return run({ paneId, sessionId: entry.conversation, started: true, name: entry.name, refused: null });
     }),
     write: vi.fn(async () => {}),
     turnStopped: vi.fn(async () => {}),
     resize: vi.fn(async () => {}),
-    close: vi.fn(async () => {}),
-    title: vi.fn(async () => titles[Math.min(titleCall++, titles.length - 1)]),
+    close: vi.fn(async (paneId: string) => void (client.book = client.book.filter((e) => e.id !== paneId))),
     listCommands: vi.fn(async () => []),
     listFiles: vi.fn(async () => ({ folder: "", entries: [] })),
     savePromptFile: vi.fn(async (name: string, bytes: Uint8Array) => ({ path: `/prompt-files/1-0/${name}`, name, size: bytes.length })),

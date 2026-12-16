@@ -27,5 +27,5 @@ Traces: SRS-NFR-008 ← BR-06 ← BO-01
 
 #### Scenario: No English label left
 - **WHEN** the user opens a pane, the Session Chooser and the Close Dialog
-- **THEN** buttons and messages read "Phiên mới", "Mở lại phiên cũ", "Đang mở", "Huỷ", "Đóng" and "Đóng và chuyển vào Thùng rác", not their English originals
+- **THEN** buttons and messages read "Tên phiên", "Mở", "Mở lại phiên cũ", "Đang mở", "Huỷ", "Đóng" and "Đóng và chuyển vào Thùng rác", not their English originals
 

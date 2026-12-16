@@ -1,8 +1,5 @@
 import { labels } from "../labels";
 
-/** Why a pane has no session although the user asked for one; only "code_mode_off" so far. */
-export type StartError = "code_mode_off";
-
 /** The error block of a Code Mode session resumed while Code Mode is off (SRS-FR-182). */
 export function CodeModeBlocked() {
   return (

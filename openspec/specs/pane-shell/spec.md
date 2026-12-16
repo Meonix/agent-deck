@@ -158,7 +158,7 @@ Traces: SRS-FR-064 ← BR-05 ← BO-01
 #### Scenario: Crash leaves the shell running
 - **GIVEN** a pane shows Term and its hidden Pane Shell runs `npm run dev`
 - **WHEN** the Claude Code process of that pane is killed
-- **THEN** the Term view shows "Session ended"
+- **THEN** the pane shows a Stopped Card (SRS-FR-028)
 - **AND** choosing Shell shows the Pane Shell still running `npm run dev` and accepting input
 
 #### Scenario: /exit ends the shell with the pane

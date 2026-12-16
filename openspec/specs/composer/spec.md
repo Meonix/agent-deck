@@ -3,9 +3,7 @@
 ## Purpose
 
 The Composer of a pane: the input under the Chat view that sends prompts to the session only while Claude Code is waiting for one, stops a running turn, and recalls earlier prompts.
-
 ## Requirements
-
 ### Requirement: Send a prompt (SRS-FR-154)
 When the user sends a prompt from the Composer while the session is Input Ready, the system SHALL deliver that prompt to the session as if it were typed and submitted in Term.
 
@@ -56,10 +54,10 @@ The user can still type in the Composer and in Term while it is locked. While th
 - **WHEN** the user presses Enter
 - **THEN** nothing reaches the session and the Composer still holds "chạy lại test"
 
-#### Scenario: Session ended
-- **GIVEN** the session of a pane has ended
-- **WHEN** the user looks at the Composer
-- **THEN** sending is disabled and the Composer reads "Phiên đã kết thúc"
+#### Scenario: Session stopped
+- **GIVEN** the session of a pane is on a Stopped Card
+- **WHEN** the user looks at Chat
+- **THEN** the card takes the place of the Composer, so nothing can be sent (SRS-FR-028)
 
 #### Scenario: Running locks a normal prompt
 - **GIVEN** the session is `Running` and Claude Code's input box is empty
@@ -279,3 +277,4 @@ Enter sends as in SRS-FR-154; the Stop button stays (SRS-FR-157). `/btw` needs a
 - **GIVEN** the session is `Running` and the user typed "hello" in Claude Code's input box in Term
 - **WHEN** the user types "/usage" in the Composer and presses Enter
 - **THEN** nothing reaches the session
+

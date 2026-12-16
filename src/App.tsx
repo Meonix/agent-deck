@@ -8,9 +8,9 @@ import { HomeTerminal, useHomeTerminal } from "./components/HomeTerminal";
 import { PaneGrid } from "./components/PaneGrid";
 import { SessionChooser } from "./components/SessionChooser";
 import { SettingsDialog } from "./components/SettingsDialog";
-import { TerminalPane, UNTITLED, type PaneEntry, type TerminalAdapterFactory } from "./components/TerminalPane";
+import { TerminalPane, type PaneEntry, type TerminalAdapterFactory } from "./components/TerminalPane";
 import { ToastProvider, useToast } from "./components/Toast";
-import { folderTree, maximizedBadge } from "./components/statusHighlight";
+import { folderTree, hasHistory, hasSession, maximizedBadge } from "./components/statusHighlight";
 import { useSessionChooser } from "./components/useSessionChooser";
 import { useSessionPanes } from "./components/useSessionPanes";
 import { useSidebarToggle } from "./components/useSidebarToggle";
@@ -75,19 +75,30 @@ function Workbench({ workspaces: workspacesClient, sessions, createTerminal: mak
   const chooser = useSessionChooser(workspaces.items, workspaces.select);
   const chooserWorkspace = chooser.workspace;
 
-  const newSession = () => {
+  const showToast = useToast();
+  /** Says so when no session can be added; one that already has a pane adds none (SRS-FR-192). */
+  const refusedFull = (sessionId?: string) => {
+    if (!panes.full || openSessions.some((o) => o.sessionId === sessionId)) return false;
+    showToast(labels.sessionLimit);
+    return true;
+  };
+
+  const newSession = (name: string) => {
+    // Refused before the chooser closes, so what was typed is still there.
+    if (refusedFull()) return;
     const workspace = chooserWorkspace;
-    chooser.leave(async () => workspace !== null && panes.newSession(workspace));
+    chooser.leave(async () => workspace !== null && panes.newSession(workspace, name));
   };
 
   const resume = (workspaceId: string, row: { id: string; title: string }) => {
+    if (refusedFull(row.id)) return;
     const workspace = workspaces.items?.find((w) => w.id === workspaceId);
     chooser.leave(async () => workspace !== undefined && panes.resume(workspace, row));
   };
 
   const openSessions: OpenSession[] = panes.entries
-    .filter((e) => e.pane.started && !e.ended)
-    .map((e) => ({ sessionId: e.pane.sessionId, workspaceId: e.workspaceId, title: e.title, openedAt: e.openedAt }));
+    .filter(hasSession)
+    .map((e) => ({ sessionId: e.pane.sessionId, workspaceId: e.workspaceId, title: e.name, openedAt: e.openedAt, live: isLive(e) }));
   const chooserId = chooserWorkspace?.id ?? null;
   const openHere = openSessions
     .filter((o) => o.workspaceId === chooserId)
@@ -99,8 +110,8 @@ function Workbench({ workspaces: workspacesClient, sessions, createTerminal: mak
   const now = useMinuteClock();
   const othersBadge = panes.maximizedId === null ? null : maximizedBadge(panes.entries, panes.maximizedId);
 
-  // `shell`: what the shell answered when × was clicked, null when it ran nothing.
-  const [closing, setClosing] = useState<{ paneId: string; shell: { command: string | null } | null } | null>(null);
+  // `shell`: what the shell answered when × was clicked, null when it ran nothing. `drop`: Bỏ asks, not ×.
+  const [closing, setClosing] = useState<{ paneId: string; shell: { command: string | null } | null; drop?: boolean } | null>(null);
   const closingEntry = panes.entries.find((e) => e.pane.paneId === closing?.paneId);
   useEffect(() => {
     if (closing !== null && closingEntry === undefined) setClosing(null);
@@ -127,12 +138,17 @@ function Workbench({ workspaces: workspacesClient, sessions, createTerminal: mak
     setClosing(null);
     void panes.closePane(paneId);
   };
+  const requestDrop = async (paneId: string) => {
+    const shell = await busyShell(paneId);
+    if (shell) setClosing({ paneId, shell, drop: true });
+    else if (shell === null) closeOnly(paneId);
+  };
   const closeAndTrash = (entry: PaneEntry) => {
     const { paneId, sessionId } = entry.pane;
     // The Delete already running moves the history; this one only has to close the pane.
     if (inFlight.current.has(sessionId)) return closeOnly(paneId);
     setClosing(null);
-    void confirmDelete({ workspaceId: entry.workspaceId, id: sessionId, title: entry.title, paneId, live: !entry.ended });
+    void confirmDelete({ workspaceId: entry.workspaceId, id: sessionId, title: entry.name, paneId, live: isLive(entry) });
   };
 
   const stash = useStash();
@@ -147,29 +163,29 @@ function Workbench({ workspaces: workspacesClient, sessions, createTerminal: mak
     setStashing(null);
     const { paneId, sessionId } = entry.pane;
     if (!(await panes.closePane(paneId))) return;
-    stash.add({ sessionId, workspaceId: entry.workspaceId, workspaceName: entry.workspaceName, title: entry.title, stashedAt: Date.now() });
+    stash.add({ sessionId, workspaceId: entry.workspaceId, workspaceName: entry.workspaceName, title: entry.name, stashedAt: Date.now() });
   };
   const requestStash = async (paneId: string) => {
     const shell = await busyShell(paneId);
     const entry = panes.entries.find((e) => e.pane.paneId === paneId);
     if (shell === undefined || !entry) return;
-    if (shell || (!entry.ended && isBusy(entry))) setStashing({ paneId, shell });
+    if (shell || (!entry.stopped && isBusy(entry))) setStashing({ paneId, shell });
     else void stashPane(entry);
   };
 
-  const showToast = useToast();
   // SRS-FR-108: a Missing folder is refused inside resume, so its row stays like any other failed open.
   const reopenStashed = (row: StashedSession) => {
+    if (refusedFull(row.sessionId)) return;
     const workspace = workspaces.items?.find((w) => w.id === row.workspaceId);
     if (workspace) void panes.resume(workspace, { id: row.sessionId, title: row.title });
     else showToast(labels.folderNotFound);
   };
-  // SRS-FR-109: whatever opened it, a session running in a pane is no longer put aside.
+  // SRS-FR-109: whatever opened it, a session that has a pane is no longer put aside.
   const { remove: unstash } = stash;
-  const runningIds = openSessions.map((o) => o.sessionId).join(",");
+  const openIds = openSessions.map((o) => o.sessionId).join(",");
   useEffect(() => {
-    if (runningIds) runningIds.split(",").forEach(unstash);
-  }, [runningIds, unstash]);
+    if (openIds) openIds.split(",").forEach(unstash);
+  }, [openIds, unstash]);
   // SRS-FR-112: once per launch, rows whose history was trashed outside the app go; a folder that cannot answer keeps its rows.
   const pruned = useRef(false);
   const { items: stashed, prune } = stash;
@@ -191,8 +207,8 @@ function Workbench({ workspaces: workspacesClient, sessions, createTerminal: mak
   const inFlight = useRef(new Set<string>());
   const cancelDelete = useCallback(() => setDeleting(null), []);
   const target = (workspaceId: string, row: { id: string; title: string }): Deleting => {
-    const pane = panes.entries.find((e) => e.pane.sessionId === row.id && e.pane.started);
-    return { workspaceId, ...row, paneId: pane?.pane.paneId ?? null, live: pane !== undefined && !pane.ended };
+    const pane = panes.entries.find((e) => e.pane.sessionId === row.id && hasSession(e));
+    return { workspaceId, ...row, paneId: pane?.pane.paneId ?? null, live: pane !== undefined && isLive(pane) };
   };
   const requestDelete = (workspaceId: string, row: { id: string; title: string }) => {
     if (deletingSelection || inFlight.current.has(row.id)) return;
@@ -213,8 +229,9 @@ function Workbench({ workspaces: workspacesClient, sessions, createTerminal: mak
     // "not_found": nothing of it is on disk, so there is nothing left to keep in the list.
     const gone = error === null || error === "not_found";
     if (gone) unstash(id);
-    // The backend ended a live pane's session before moving anything, so the pane goes unless it ran another session.
-    if (paneId && error !== "wrong_pane") await panes.closePane(paneId);
+    // The backend ended a live pane's session before moving anything, so that pane goes unless it ran another
+    // session. A stopped one goes only with its history.
+    if (paneId && (live ? error !== "wrong_pane" : gone)) await panes.closePane(paneId);
     return gone;
   };
   const confirmDelete = async (deleting: Deleting) => {
@@ -264,16 +281,24 @@ function Workbench({ workspaces: workspacesClient, sessions, createTerminal: mak
     />
   ) : stashing && stashingEntry ? (
     <ConfirmDialog
-      title={labels.stashTitle(labels.title(stashingEntry.title))}
-      detail={closeWarnings(!stashingEntry.ended && isBusy(stashingEntry), stashing.shell)}
+      title={labels.stashTitle(labels.title(stashingEntry.name))}
+      detail={closeWarnings(!stashingEntry.stopped && isBusy(stashingEntry), stashing.shell)}
       action={labels.stash}
       onConfirm={() => void stashPane(stashingEntry)}
       onCancel={cancelStash}
     />
+  ) : closing?.drop && closingEntry ? (
+    <ConfirmDialog
+      title={labels.dropTitle(labels.title(closingEntry.name))}
+      detail={closeWarnings(false, closing.shell)}
+      action={labels.drop}
+      onConfirm={() => closeOnly(closingEntry.pane.paneId)}
+      onCancel={cancelClose}
+    />
   ) : closing && closingEntry ? (
     <ConfirmDialog
-      title={labels.closeTitle(labels.title(closingEntry.title))}
-      detail={closeWarnings(!closingEntry.ended && isBusy(closingEntry), closing.shell)}
+      title={labels.closeTitle(labels.title(closingEntry.name))}
+      detail={closeWarnings(!closingEntry.stopped && isBusy(closingEntry), closing.shell)}
       {...(hasHistory(closingEntry)
         ? {
             action: labels.closeAndTrash,
@@ -340,6 +365,8 @@ function Workbench({ workspaces: workspacesClient, sessions, createTerminal: mak
                     onChooseView={(paneId, view) => void panes.chooseView(paneId, view)}
                     onDismissShellFailure={panes.dismissShellFailure}
                     onSent={panes.promptSent}
+                    onReopen={(paneId) => void panes.reopen(paneId)}
+                    onDrop={(paneId) => void requestDrop(paneId)}
                   />
                 ),
               }))}
@@ -380,7 +407,7 @@ function Workbench({ workspaces: workspacesClient, sessions, createTerminal: mak
   );
 }
 
-/** `paneId`: the pane of this session, live or ended; `live`: its session still runs. */
+/** `paneId`: the pane of this session, live or stopped; `live`: its session still runs. */
 type Deleting = { workspaceId: string; id: string; title: string; paneId: string | null; live: boolean };
 
 // The SRS fixes the plural wording, also for one session (SRS-FR-077).
@@ -398,10 +425,8 @@ function deleteManyText(targets: Deleting[]) {
 
 type CenteredStateProps = { title: string; hint: string; action?: { label: string; onClick(): void } };
 
-/** RULE-01: "(untitled)" means no prompt yet, so nothing of the session is on disk to trash. */
-function hasHistory({ pane, title }: PaneEntry): boolean {
-  return pane.started && title !== UNTITLED;
-}
+/** A session that is being reopened may already run. */
+const isLive = ({ stopped }: PaneEntry) => stopped === null || stopped.opening;
 
 function closeWarnings(sessionBusy: boolean, shell: { command: string | null } | null) {
   if (!sessionBusy && !shell) return null;

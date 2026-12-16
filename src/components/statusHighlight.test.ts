@@ -3,20 +3,23 @@ import type { PaneStatus, SessionState } from "../api/sessions";
 import type { Workspace } from "../api/workspaces";
 import type { StashedSession } from "./stash";
 import { folderTree, knownState, maximizedBadge, needsUser } from "./statusHighlight";
+import type { Stopped } from "./StoppedCard";
 import type { PaneEntry } from "./TerminalPane";
 import { initialChat } from "./chatState";
 
-function e(id: string, workspaceId: string, status: Partial<PaneStatus>, sessionId = `s${id}`, ended = false): PaneEntry {
+const crashed: Stopped = { at: 1, code: 1, opening: false, obstacle: null };
+
+function e(id: string, workspaceId: string, status: Partial<PaneStatus>, sessionId = `s${id}`, stopped: Stopped | null = null): PaneEntry {
   return {
-    pane: { paneId: id, sessionId, started: true },
+    pane: { paneId: id, sessionId, started: true, name: "", refused: null },
     workspaceId,
     openedAt: 1,
     workspaceName: `ws-${workspaceId}`,
     adapter: null,
     stream: {} as PaneEntry["stream"],
     openedSize: { cols: 80, rows: 24 },
-    ended,
-    title: `title-${id}`,
+    stopped,
+    name: `title-${id}`,
     graceOver: false,
     status: { state: "Idle", since: 1, reason: null, tracked: true, ...status },
     chat: initialChat,
@@ -84,13 +87,6 @@ describe("maximizedBadge (1.1)", () => {
     expect(maximizedBadge([e("1", "w", { state: "Needs Approval" }), e("2", "w", { state: "Running" })], "1")).toBeNull();
   });
 
-  it("ignores an ended pane whose session was resumed in the maximized pane", () => {
-    const entries = [
-      e("1", "w", { state: "Error", reason: "exit code 1" }, "s-crashed", true),
-      e("2", "w", { state: "Idle" }, "s-crashed"),
-    ];
-    expect(maximizedBadge(entries, "2")).toBeNull();
-  });
 });
 
 const w = (id: string, missing = false): Workspace => ({ id, name: id, path: `/p/${id}`, missing });
@@ -114,8 +110,14 @@ describe("folderTree", () => {
     });
 
     it("keeps a pane whose session ended, as Ended, until it is closed (SRS-FR-051)", () => {
-      const { open } = tree([e("1", "agent-deck", { state: "Ended" }, "s1", true)]);
+      const { open } = tree([e("1", "agent-deck", { state: "Ended" }, "s1", crashed)]);
       expect(open[0].rows.map((r) => r.state)).toEqual(["Ended"]);
+    });
+
+    it("shows a session whose pane was held at launch without being started (SRS-FR-254)", () => {
+      const held = e("1", "agent-deck", { tracked: false }, "s1", crashed);
+      held.pane.started = false;
+      expect(tree([held]).open[0].rows.map((r) => r.state)).toEqual(["Ended"]);
     });
 
     it("puts workspaces with a session in Needs Approval or Error first, the rest in Workspace List order (SRS-FR-052)", () => {
@@ -135,7 +137,7 @@ describe("folderTree", () => {
         titles([
           e("1", "agent-deck", { state: "Running", since: 1400 }),
           e("2", "agent-deck", { state: "Idle", since: 1 }),
-          e("3", "agent-deck", { state: "Ended" }, "s3", true),
+          e("3", "agent-deck", { state: "Ended" }, "s3", crashed),
           e("4", "agent-deck", { state: "Error", since: 1405 }),
           e("5", "agent-deck", { state: "Needs Approval", since: 1403 }),
           e("6", "agent-deck", { state: "Needs Approval", since: 1401 }),
@@ -215,28 +217,4 @@ describe("folderTree", () => {
     });
   });
 
-  describe("a resumed session (1.4)", () => {
-    it("shows a resumed session once, through its live pane", () => {
-      const ended = () => e("1", "agent-deck", { state: "Error" }, "s-crashed", true);
-      const live = () => e("2", "agent-deck", { state: "Idle" }, "s-crashed");
-      expect(tree([ended(), live()]).open[0].rows.map((r) => [r.paneId, r.state])).toEqual([["2", "Idle"]]);
-      expect(tree([live(), ended()]).open[0].rows.map((r) => r.paneId)).toEqual(["2"]);
-    });
-
-    it("keeps the ended pane when resuming its session failed to start", () => {
-      const failed = e("2", "agent-deck", {}, "s-crashed");
-      failed.pane.started = false;
-      const { open } = tree([e("1", "agent-deck", { state: "Ended" }, "s-crashed", true), failed]);
-      expect(open[0].rows.map((r) => [r.paneId, r.state])).toEqual([["1", "Ended"]]);
-    });
-
-    it("does not count the ended pane in its folder", () => {
-      const crashed = (ws: string) => [
-        e("1", ws, { state: "Error", reason: "exit code 1" }, "s-crashed", true),
-        e("2", ws, { state: "Idle" }, "s-crashed"),
-      ];
-      expect(tree(crashed("agent-deck")).open[0].count).toEqual({ n: 1, tone: "grey" });
-      expect(order([...crashed("mokairo"), e("3", "agent-deck", {})])).toEqual(["agent-deck", "mokairo"]);
-    });
-  });
 });

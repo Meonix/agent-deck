@@ -2,9 +2,7 @@
 
 ## Purpose
 TBD - created by archiving change update-pane-views. Update Purpose after archive.
-
 ## Requirements
-
 ### Requirement: View Switch (SRS-FR-146)
 When the user chooses Chat, Term, Shell or Plan in the View Switch of a pane, the system SHALL show that view in the pane body.
 
@@ -70,10 +68,11 @@ Traces: SRS-FR-147 ← BR-05 ← BO-01
 Keyboard focus goes to the pane's Composer. This holds for new, resumed and reopened panes; the view is not kept between launches.
 
 #### Scenario: New session opens in Chat
-- **WHEN** the user chooses + on `agent-deck` and then "Phiên mới"
+- **WHEN** the user starts a new session in `agent-deck`
 - **THEN** the new pane shows Chat and keyboard focus is in its Composer
 
 #### Scenario: Reopened pane shows Chat
 - **GIVEN** pane 1 showed Term when the user quit the application
 - **WHEN** the application starts and reopens pane 1 (SRS-FR-085)
 - **THEN** pane 1 shows Chat
+

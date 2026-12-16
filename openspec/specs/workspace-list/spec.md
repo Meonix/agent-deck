@@ -74,6 +74,11 @@ Traces: SRS-FR-006 ← BR-01 ← BO-02
 - **THEN** `mokairo` stays in the Workspace List
 - **AND** the message "Close the open sessions of this folder first" is shown
 
+#### Scenario: Pane on a Stopped Card
+- **GIVEN** the only pane of `mokairo` shows a Stopped Card, also after a relaunch
+- **WHEN** the user chooses Remove on `mokairo`
+- **THEN** `mokairo` stays in the Workspace List and the same message is shown
+
 ### Requirement: Add Folder after the Folder Tree
 The system SHALL show "Thêm folder" as a row right after the last group of the Folder Tree, and SHALL put it after every row of the Folder Tree in the keyboard tab order.
 
