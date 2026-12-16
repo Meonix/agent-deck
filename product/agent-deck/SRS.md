@@ -2,7 +2,7 @@
 req-doc: srs
 slug: agent-deck
 scope: product
-status: Baselined v1.25 (2026-12-15)
+status: Baselined v1.26 (2026-12-17)
 source: product/agent-deck/BRD.md
 ---
 # SRS — agent-deck
@@ -47,7 +47,7 @@ Một người dùng duy nhất, cũng là PO. Người dùng quen terminal và 
 | A-14 | Mẫu nhận ra Input Ready lấy theo bản Claude Code đang cài lúc làm, kiểm lại mỗi khi lên phiên bản | PO |
 | A-15 | Dọn bộ nhớ giữ Prompt File mới hơn 1 giờ và dữ liệu tạm của Claude Code mới hơn 24 giờ; Prompt File tự xoá sau 7 ngày (sửa ở CR-027) | PO |
 | A-16 | Code Mode là tính năng thử nghiệm của Claude Code, bật bằng biến môi trường `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE`, có thể đổi hay bị gỡ ở bản sau | PO |
-| A-17 | Claude Code báo tác vụ nền đang chạy qua hook `Stop` và `SubagentStop` (`background_tasks`, đo trên 2.1.332: shell là `"shell"`, subagent là `"subagent"`; tên loại của Monitor và workflow đo khi làm). Tác vụ nền tự xong lúc `Background` không có hook riêng, nên số đếm cập nhật ở lượt kế tiếp Claude Code chạy | PO |
+| A-17 | Claude Code báo tác vụ nền đang chạy qua hook `Stop` và `SubagentStop` (`background_tasks`; shell là `"shell"`, subagent là `"subagent"`; tên loại của Monitor và workflow đo khi làm). Shell hoặc subagent nền tự xong thì Claude Code mở ngay một lượt mới để nhận kết quả, nên phiên sang `Running` rồi `Done` và số đếm cập nhật ở cuối lượt đó (đo trên 2.1.349, CR-029). Chưa đo: Monitor và workflow tự xong, tác vụ nền bị người dùng dừng | PO |
 | A-18 | Hook PermissionRequest chạy cả cho công cụ gọi từ script Code Mode; chưa đo, spike ở đầu mục backlog 55 | PO |
 | A-19 | Claude Code cài theo bản ở ~/.local/share/claude/versions/<v> trên macOS và %USERPROFILE%\.local\share\claude\versions\<v> trên Windows; Windows chưa đo | PO |
 | A-20 | Nhiệt độ CPU và SSD thường không đọc được trên Windows khi không có quyền admin; nhiệt SSD trên macOS cũng vậy | PO |
@@ -73,7 +73,7 @@ Một người dùng duy nhất, cũng là PO. Người dùng quen terminal và 
 | `Idle` | Deleted (CR-027): thay bằng `Ready`, `Done` |
 | `Ready` | Sẵn sàng: phiên chưa xong lượt nào, chờ prompt đầu |
 | `Done` | Xong lượt: lượt gần nhất đã xong, chờ yêu cầu mới |
-| `Background` | Chạy nền: không có lượt đang chạy nhưng còn shell hoặc subagent nền |
+| `Background` | Chạy nền: không có lượt đang chạy nhưng còn shell, subagent, Monitor hoặc workflow nền |
 | `Interrupted` | Bị ngắt: phiên thoát bất thường hoặc không mở lại được, đang hiện Stopped Card |
 | `Error` | Lỗi |
 | `Ended` | Đã kết thúc |
@@ -688,8 +688,10 @@ While a pane is maximized and at least one other session open in a pane is `Need
 - Nguồn: BR-06
 
 ### SRS-FR-198 — Background status
-While a session is not running a turn and at least one background shell or subagent is still running, the system shall show the session as `Background`.
+While a session is not running a turn and at least one background shell, subagent, monitor or workflow is still running, the system shall show the session as `Background`.
+- Giải thích: sửa ở CR-029: tính cả Monitor và workflow, khớp SRS-FR-189. Phiên đang chờ duyệt → `Needs Approval` (SRS-FR-201).
 - Ví dụ: lượt xong, `npm run dev` còn chạy nền → "Chạy nền".
+- Ví dụ: lượt xong, chỉ còn 1 Monitor chạy → "Chạy nền", Activity Bar "1 monitor".
 - Ví dụ âm: không còn tác vụ nền → "Xong lượt".
 - Kiểm chứng: Test
 - Ưu tiên: Should
@@ -712,8 +714,9 @@ While a session is shown on a Stopped Card because its process ended abnormally 
 
 ### SRS-FR-201 — Approval needs the screen
 When a hook reports a request that may open a dialog, the system shall show the session as `Needs Approval` only after the screen shows that dialog within 10 seconds.
-- Giải thích: hook PermissionRequest, Notification, PreToolUse của AskUserQuestion hoặc ExitPlanMode; dấu màn hình "Esc to cancel" hoặc "Would you like to proceed?". Hook không được màn hình xác nhận trong 10 giây thì bỏ.
-- Ví dụ: hook PermissionRequest tới, 1 giây sau màn hình có "Esc to cancel" → "Cần duyệt".
+- Giải thích: hook PermissionRequest, Notification, PreToolUse của AskUserQuestion hoặc ExitPlanMode; dấu màn hình "esc to cancel" hoặc "would you like to proceed?", không phân biệt hoa thường (sửa ở CR-029: 2.1.332 viết hoa, 2.1.349 viết thường). Hook của subagent nền cũng tính. Hook không được màn hình xác nhận trong 10 giây thì bỏ.
+- Ví dụ: hook PermissionRequest tới, 1 giây sau màn hình có "esc to cancel" → "Cần duyệt".
+- Ví dụ: lượt đã xong, subagent nền xin chạy `curl` và hộp thoại hiện → "Chạy nền" sang "Cần duyệt"; trả lời xong, subagent chạy tiếp → "Chạy nền".
 - Ví dụ âm: hook Notification "idle" không có hộp thoại → vẫn "Xong lượt".
 - Kiểm chứng: Test
 - Ưu tiên: Must
@@ -2230,9 +2233,9 @@ Session Selection không được lưu: bỏ khi đóng Session Chooser (SRS-FR-
 
 ## 5. Trạng thái
 
-Sửa ở CR-027 theo agent-deck-remote: `Idle` tách thành `Ready` và `Done`; thêm `Background`, `Interrupted`; thoát bất thường sang `Interrupted` thay `Error`.
+Sửa ở CR-027 theo agent-deck-remote: `Idle` tách thành `Ready` và `Done`; thêm `Background`, `Interrupted`; thoát bất thường sang `Interrupted` thay `Error`. Sửa ở CR-029: subagent nền xin phép đưa phiên sang `Needs Approval`; hộp thoại còn mở thì lượt xong không làm mất `Needs Approval`.
 
-Sự kiện: `Prompt sent` người dùng gửi yêu cầu · `Approval requested` hook xin phép hoặc hỏi phương án và màn hình xác nhận (SRS-FR-201) · `Approval answered` người dùng trả lời · `Turn finished` Claude Code xong yêu cầu · `Background ended` không còn tác vụ nền · `Error occurred` theo RULE-06 · `Exited normally` phiên thoát bình thường · `Exited abnormally` phiên thoát bất thường · `Reopened` người dùng chọn Mở lại (SRS-FR-194).
+Sự kiện: `Prompt sent` người dùng gửi yêu cầu · `Approval requested` hook xin phép hoặc hỏi phương án, kể cả do subagent nền, và màn hình xác nhận (SRS-FR-201) · `Approval answered` người dùng trả lời · `Turn finished` Claude Code xong yêu cầu · `Background ended` không còn tác vụ nền (shell, subagent, Monitor, workflow) · `Error occurred` theo RULE-06 · `Exited normally` phiên thoát bình thường · `Exited abnormally` phiên thoát bất thường · `Reopened` người dùng chọn Mở lại (SRS-FR-194).
 
 Phiên mới bắt đầu ở `Ready`. "—" là giữ nguyên → SRS-FR-035.
 
@@ -2240,8 +2243,8 @@ Phiên mới bắt đầu ở `Ready`. "—" là giữ nguyên → SRS-FR-035.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `Ready` | `Running` | `Needs Approval` | — | — | — | `Error` | `Ended` | `Interrupted` | — |
 | `Running` | — | `Needs Approval` | — | `Background` nếu còn tác vụ nền, không thì `Done` | — | `Error` | `Ended` | `Interrupted` | — |
-| `Needs Approval` | — | `Needs Approval` | `Running` | `Background` hoặc `Done` như trên | — | `Error` | `Ended` | `Interrupted` | — |
-| `Background` | `Running` | — | — | — | `Done` | `Error` | `Ended` | `Interrupted` | — |
+| `Needs Approval` | — | `Needs Approval` | `Running` nếu lượt còn chạy, không thì `Background` | Giữ `Needs Approval` khi hộp thoại còn trên màn hình, không thì `Background` hoặc `Done` như trên | — | `Error` | `Ended` | `Interrupted` | — |
+| `Background` | `Running` | `Needs Approval` | — | — | `Done` | `Error` | `Ended` | `Interrupted` | — |
 | `Done` | `Running` | — | — | — | — | `Error` | `Ended` | `Interrupted` | — |
 | `Error` | `Running` | — | — | — | — | `Error` | `Ended` | `Interrupted` | — |
 | `Interrupted` | — | — | — | — | — | — | — | — | `Ready` |
@@ -2790,3 +2793,4 @@ The system shall not read, store or send any Claude login token.
 | v1.23 | 2026-11-30 | PO | CR-026: SRS-FR-152 đếm thêm Monitor và workflow; thêm SRS-FR-189 (Activity Bar khi `Idle` còn tác vụ nền), A-17; theo BRD v7.3 |
 | v1.24 | 2026-12-10 | PO | CR-027: làm lại theo agent-deck-remote, chạy local; xoá SRS-FR-169 đến SRS-FR-176 (Plan, Files View), SRS-FR-183, SRS-FR-184, SRS-FR-185; sửa SRS-FR-007, SRS-FR-018, SRS-FR-028, SRS-FR-032, SRS-FR-052, SRS-FR-062, SRS-FR-086, SRS-FR-143, SRS-FR-146, SRS-FR-149, SRS-FR-152, SRS-FR-157 đến SRS-FR-168, SRS-FR-177 đến SRS-FR-180, SRS-FR-186, SRS-FR-187, SRS-FR-189, RULE-05, RULE-06, A-15, mục 5 Trạng thái; thêm SRS-FR-190 đến SRS-FR-253, SRS-NFR-015, RULE-13, A-18, A-19, A-20; theo BRD v8.0 |
 | v1.25 | 2026-12-15 | PO | CR-028: ô đã dừng được nhớ qua lần mở app; tên phiên thay tiêu đề; sửa SRS-FR-030, SRS-FR-084, SRS-FR-085, RULE-01, Giải thích SRS-FR-104, SRS-FR-191, SRS-FR-193, SRS-FR-195, ví dụ SRS-FR-064; thêm SRS-FR-254; theo BRD v8.0 |
+| v1.26 | 2026-12-17 | PO | CR-029: sửa SRS-FR-198, Giải thích và ví dụ SRS-FR-201, thuật ngữ `Background`, mục 5 Trạng thái, A-17; theo BRD v8.0 |

@@ -1545,3 +1545,44 @@ Backlog (áp sau GATE CR):
 - Dòng Nguồn: SRS v1.25; "CR-028 tách mục 65 khỏi mục 47".
 
 Việc tiếp theo: /dev-update update-session-book.
+
+## CR-029 — Trạng thái phiên khớp Claude Code 2.1.349: dấu hộp thoại, subagent nền xin phép, Monitor và workflow nền
+Ngày: 2026-12-17
+Yêu cầu: PO "duyệt" ở GATE 1 của mục 48, cho đề xuất: sửa 4 chỗ trong SRS trước khi viết spec cho update-session-status.
+Status: Approved (2026-12-17)
+Căn cứ: đo ngày 2026-12-17 trên Windows 11, Claude Code 2.1.349, model giả trên máy (không gửi prompt nào bằng tài khoản thật). Chưa đo: hộp duyệt plan có nội dung, Monitor và workflow nền tự xong, tác vụ nền bị người dùng dừng, macOS.
+Ảnh hưởng:
+- SRS-FR-201: hộp xin phép, câu hỏi và thoát plan mode của 2.1.349 đều ghi "esc to cancel" chữ thường. Dò đúng chữ "Esc to cancel" đang ghi ở Giải thích thì hook nào cũng bị bỏ, phiên không bao giờ sang `Needs Approval`. Chưa có code; backlog mục 48 `todo`.
+- Mục 5 Trạng thái, hàng `Background` và `Needs Approval`: đo được subagent nền xin phép sau khi lượt chính đã xong (hook `Stop`, rồi `PermissionRequest` có `agent_id`, màn hình có hộp thoại). Bảng đang giữ `Background`, trái RULE-04. Chiều ngược lại (subagent xin phép trước, lượt chính xong sau) bảng cũng làm mất `Needs Approval` khi hộp thoại còn mở; suy ra từ bảng, chưa đo.
+- SRS-FR-198, mục 2 Thuật ngữ: `Background` chỉ tính shell và subagent, trong khi SRS-FR-189 đếm cả Monitor và workflow. Giữ nguyên thì lượt xong mà chỉ còn Monitor sẽ là `Done` và mất Activity Bar đang có (CR-026).
+- A-17: shell và subagent nền tự xong thì Claude Code mở một lượt mới ngay, có hook `UserPromptSubmit` (nội dung `<task-notification>`) rồi `Stop` với `background_tasks` rỗng. Câu "không có hook riêng, số đếm cập nhật ở lượt kế tiếp" làm người đọc tưởng số đếm bị trễ.
+- BR-06, BR-11 giữ nguyên nghĩa; BRD không đổi.
+- `openspec/specs/status-board`, `openspec/specs/chat-view` (SRS-FR-189, dòng nhắc A-17) và code: làm trong /dev-update update-session-status.
+- Ngoài CR này: Approval Strip và Question Card không nhận ra hộp thoại của 2.1.349 (`src/components/claudeScreenText.ts`) là lỗi code so với spec đang có → /dev-bug.
+Diff đề xuất:
+
+Phiên bản: SRS v1.25 → v1.26; BRD giữ v8.0.
+
+SRS:
+- SRS-FR-201 câu EARS giữ nguyên. Giải thích trước: "…dấu màn hình "Esc to cancel" hoặc "Would you like to proceed?". Hook không được màn hình xác nhận trong 10 giây thì bỏ."
+  Sau: "…dấu màn hình "esc to cancel" hoặc "would you like to proceed?", không phân biệt hoa thường (sửa ở CR-029: 2.1.332 viết hoa, 2.1.349 viết thường). Hook của subagent nền cũng tính. Hook không được màn hình xác nhận trong 10 giây thì bỏ."
+  - Ví dụ sau: hook PermissionRequest tới, 1 giây sau màn hình có "esc to cancel" → "Cần duyệt".
+  - Thêm ví dụ: lượt đã xong, subagent nền xin chạy `curl` và hộp thoại hiện → "Chạy nền" sang "Cần duyệt"; trả lời xong, subagent chạy tiếp → "Chạy nền".
+- SRS-FR-198 trước: "While a session is not running a turn and at least one background shell or subagent is still running, the system shall show the session as `Background`."
+  Sau: "While a session is not running a turn and at least one background shell, subagent, monitor or workflow is still running, the system shall show the session as `Background`."
+  - Thêm Giải thích: "sửa ở CR-029: tính cả Monitor và workflow, khớp SRS-FR-189. Phiên đang chờ duyệt → `Needs Approval` (SRS-FR-201)."
+  - Thêm ví dụ: lượt xong, chỉ còn 1 Monitor chạy → "Chạy nền", Activity Bar "1 monitor".
+- SRS mục 2 Thuật ngữ, `Background` sau: "Chạy nền: không có lượt đang chạy nhưng còn shell, subagent, Monitor hoặc workflow nền".
+- Mục 5, câu Sự kiện: `Approval requested` thêm "kể cả do subagent nền"; `Background ended` sau: "không còn tác vụ nền (shell, subagent, Monitor, workflow)".
+- Mục 5, bảng:
+  - `Background` × Approval requested: "—" → `Needs Approval`.
+  - `Needs Approval` × Approval answered: `Running` → "`Running` nếu lượt còn chạy, không thì `Background`".
+  - `Needs Approval` × Turn finished: "`Background` hoặc `Done` như trên" → "giữ `Needs Approval` khi hộp thoại còn trên màn hình, không thì `Background` hoặc `Done` như trên".
+- A-17 sau: "Claude Code báo tác vụ nền đang chạy qua hook `Stop` và `SubagentStop` (`background_tasks`; shell là `"shell"`, subagent là `"subagent"`; tên loại của Monitor và workflow đo khi làm). Shell hoặc subagent nền tự xong thì Claude Code mở ngay một lượt mới để nhận kết quả, nên phiên sang `Running` rồi `Done` và số đếm cập nhật ở cuối lượt đó (đo trên 2.1.349, CR-029). Chưa đo: Monitor và workflow tự xong, tác vụ nền bị người dùng dừng · PO".
+- Mục 14: v1.26 · 2026-12-17 · PO · CR-029: sửa SRS-FR-198, Giải thích và ví dụ SRS-FR-201, thuật ngữ `Background`, mục 5 Trạng thái, A-17; theo BRD v8.0.
+
+Backlog (áp sau GATE CR):
+- Mục 48: cột Lý do "Must; CR-027; → /dev-update" → "Must; CR-027; CR-029 sửa SRS-FR-198, SRS-FR-201, mục 5; → /dev-update". Danh sách SRS-ID không đổi.
+- Dòng Nguồn: SRS v1.26 (2026-12-17).
+
+Việc tiếp theo: /dev-update update-session-status.
