@@ -523,6 +523,7 @@ describe("Open the Session Chooser (CR-016)", () => {
     open: [{ workspace: open, rows: [], count: { n: 1, tone: "grey" } }],
     other: [notes, gone],
     stash: [],
+    pills: [],
   };
   function renderTree(onOpenChooser = vi.fn()) {
     const workspaces = { items: [open, notes, gone], selected: null, select: vi.fn(), addFolder: vi.fn(), removeFolder: vi.fn(), refresh: vi.fn() };

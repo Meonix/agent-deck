@@ -140,7 +140,7 @@ async function newSessionIn(user: ReturnType<typeof userEvent.setup>, name = "ag
 /** A session has a history once its first prompt was sent. */
 function promptOnce(stream: FakeSessions["opened"][number]["stream"]) {
   act(() => stream.status({ state: "Running" }));
-  act(() => stream.status({ state: "Idle" }));
+  act(() => stream.status({ state: "Done" }));
 }
 
 /** × on the pane (the only one, or `pane`), then `choice` in its Close Dialog. */
@@ -340,7 +340,7 @@ describe("Pane state (4.2 to 4.4)", () => {
     const sessions = fakeSessions();
     const { stream } = await openWithFakeClock(sessions);
     const pane = () => within(screen.getByTestId("pane-grid"));
-    expect(pane().getByText(labels.state["Idle"])).toBeInTheDocument();
+    expect(pane().getByText(labels.state["Ready"])).toBeInTheDocument();
     await act(async () => vi.advanceTimersByTimeAsync(4_999));
     expect(pane().queryByText(labels.statusUnavailable)).not.toBeInTheDocument();
     await act(async () => vi.advanceTimersByTimeAsync(1));
@@ -369,7 +369,7 @@ describe("Pane state (4.2 to 4.4)", () => {
     const dialog = () => screen.getByRole("dialog");
     const titled = () => screen.findByRole("region", { name: "agent-deck · Scaffold Tauri app" });
 
-    it("asks before closing an Idle pane, with three buttons and no warning", async () => {
+    it("asks before closing a Done pane, with three buttons and no warning", async () => {
       const { user, sessions, stream } = await openPane();
       await titled();
       promptOnce(stream);
@@ -437,7 +437,7 @@ describe("Pane state (4.2 to 4.4)", () => {
       const { user, sessions, stream } = await openPane();
       act(() => stream.status({ state: "Running" }));
       await user.click(screen.getByRole("button", { name: labels.closePane }));
-      act(() => stream.status({ state: "Idle" }));
+      act(() => stream.status({ state: "Done" }));
       expect(dialog()).not.toHaveTextContent(labels.sessionBusy);
       expect(sessions.close).not.toHaveBeenCalled();
     });
@@ -568,7 +568,10 @@ describe("Folder Tree (CR-016)", () => {
     const looks = [
       ["Running", "state-icon-busy", ""],
       ["Needs Approval", "state-icon-app", "row-app"],
-      ["Idle", "state-icon-ready", ""],
+      ["Background", "state-icon-busy", ""],
+      ["Done", "state-icon-ready", ""],
+      ["Ready", "state-icon-ready", ""],
+      ["Interrupted", "state-icon-muted", ""],
       ["Error", "state-icon-err", "row-err"],
       ["Ended", "state-icon-muted", ""],
     ] as const;
@@ -581,7 +584,7 @@ describe("Folder Tree (CR-016)", () => {
         if (other === tint) expect(row()).toHaveClass(other);
         else expect(row()).not.toHaveClass(other);
       }
-      // Running is blue and untinted; green belongs to Idle (SRS-FR-032, CR-016).
+      // Running is blue and untinted; green belongs to Done and Ready (SRS-FR-032).
       expect(row()).not.toHaveClass("bg-running-bg");
     }
   });
@@ -614,21 +617,23 @@ describe("Folder Tree (CR-016)", () => {
     expect(button).toHaveAccessibleDescription("14:02 · Edit src/main.rs");
   });
 
-  it("moves mokairo above agent-deck when one of its sessions fails (SRS-FR-052)", async () => {
+  it("moves mokairo above agent-deck when one of its sessions needs approval, not when it fails (SRS-FR-052)", async () => {
     const { streams } = await twoFolders([1, 1], ["Scaffold Tauri app", "Fix login bug"]);
     act(() => streams[0].status({ state: "Running", since }));
     act(() => streams[1].status({ state: "Running", since }));
     expect(order()).toEqual(["agent-deck", "mokairo"]);
 
     act(() => streams[1].status({ state: "Error", since, reason: "overloaded" }));
+    expect(order()).toEqual(["agent-deck", "mokairo"]);
 
+    act(() => streams[1].status({ state: "Needs Approval", since }));
     expect(order()).toEqual(["mokairo", "agent-deck"]);
   });
 
   it("counts what needs the user in red, else the open sessions in grey, on an untinted workspace row (SRS-FR-040)", async () => {
     const { streams } = await twoFolders([2, 3], ["a1", "a2", "m1", "m2", "m3"]);
-    act(() => streams[0].status({ state: "Idle" }));
-    act(() => streams[1].status({ state: "Idle" }));
+    act(() => streams[0].status({ state: "Done" }));
+    act(() => streams[1].status({ state: "Done" }));
     act(() => streams[2].status({ state: "Error", reason: "overloaded" }));
     act(() => streams[3].status({ state: "Needs Approval" }));
     act(() => streams[4].status({ state: "Running" }));
@@ -655,14 +660,22 @@ describe("Folder Tree (CR-016)", () => {
     await vi.waitFor(() => expect(within(sidebar()).queryByText("Scaffold Tauri app")).not.toBeInTheDocument());
   });
 
-  it("keeps the Error tint after an abnormal exit", async () => {
-    const listed = { sessions: [{ id: "s1", title: "Scaffold Tauri app", lastActivity: since }], unreadable: 0 };
-    const { stream } = await openPane(fakeSessions({ names: ["Scaffold Tauri app"], list: vi.fn(async () => listed) }));
-    act(() => stream.status({ state: "Running", since }));
-    act(() => stream.status({ state: "Error", since, reason: "exit code 1" }));
+  it("counts a folded workspace's session in the pills under the title (SRS-FR-202)", async () => {
+    const { user, stream } = await openPane();
+    expect(within(sidebar()).queryByRole("list", { name: labels.statusPills })).not.toBeInTheDocument();
+    act(() => stream.status({ state: "Needs Approval", since }));
+    await user.click(within(workspaceRow("agent-deck")).getByRole("button", { name: labels.collapse("agent-deck") }));
+    expect(within(within(sidebar()).getByRole("list", { name: labels.statusPills })).getByText("1 cần duyệt")).toBeInTheDocument();
+  });
+
+  it("shows Bị ngắt without a tint, and a grey count, after an abnormal exit (SRS-FR-200)", async () => {
+    const { stream } = await openPane();
+    act(() => stream.status({ state: "Error", since, reason: "overloaded" }));
+    act(() => stream.status({ state: "Interrupted", since }));
     act(() => stream.exit(1));
-    await vi.waitFor(() => expect(within(sessionRow("Scaffold Tauri app")).getByText("14:02 · mã thoát 1")).toBeInTheDocument());
-    expect(sessionRow("Scaffold Tauri app")).toHaveClass("row-err");
+    await vi.waitFor(() => expect(within(sessionRow("Scaffold Tauri app")).getByText("Bị ngắt")).toBeInTheDocument());
+    expect(sessionRow("Scaffold Tauri app")).not.toHaveClass("row-err");
+    expect(count("agent-deck", 1, "grey")).toHaveTextContent("1");
   });
 
   it("tints neither a session that ended normally nor an untracked pane", async () => {
@@ -2202,7 +2215,7 @@ describe("Jump from the Folder Tree (2.3)", () => {
     expect(rowButton("Second")).toHaveClass("focus-visible:ring-2");
   });
 
-  it("jumps from an Idle row too (SRS-FR-037)", async () => {
+  it("jumps from a Done row too (SRS-FR-037)", async () => {
     const { user, adapters } = await twoPanesSecondAsking();
     fireEvent.focus(panes()[1]);
     const calls = vi.mocked(adapters[0].focus).mock.calls.length;
@@ -2801,7 +2814,7 @@ describe("Stashed Sessions (CR-011)", () => {
 
   it("closes an idle pane without the Close Dialog and stashes its session (SRS-FR-104)", async () => {
     const { user, sessions, stream } = await openPane();
-    act(() => stream.status({ state: "Idle" }));
+    act(() => stream.status({ state: "Done" }));
     await user.click(stashButton());
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     await vi.waitFor(() => expect(screen.queryByRole("region", { name: "agent-deck · Fix login bug" })).not.toBeInTheDocument());
@@ -3034,7 +3047,7 @@ describe("Vietnamese labels (SRS-NFR-008)", () => {
   // The English originals of SRS section 7 › Bảng nhãn, plus the other words the app used to show.
   const ENGLISH = [
     "Add Folder", "Remove", "New Session", "Resume", "Delete", "Stash", "Maximize", "Restore", "Cancel", "Close",
-    "Missing", "Live", "Running", "Needs Approval", "Idle", "Error", "Ended", "Status unavailable", "untitled",
+    "Missing", "Live", "Running", "Needs Approval", "Idle", "Background", "Done", "Ready", "Interrupted", "Error", "Ended", "Status unavailable", "untitled",
     "No sessions yet", "could not be read", "Folder not found", "could not be started", "still running", "Session ended",
     "Trash", "Select all", "Delete selected", "could not be reopened", "Folders", "Active Sessions", "Stashed Sessions",
     "No folders yet", "No open sessions", "Session history", "Workspaces", "sidebar", "Not started", "need you",
@@ -3411,7 +3424,7 @@ describe("Chat view (CR-016)", () => {
     expect(sessions.write).toHaveBeenCalledWith("p1", "y");
   });
 
-  it("shows the Activity Bar while Running and keeps it on Idle only while background work runs (SRS-FR-152, SRS-FR-189)", async () => {
+  it("shows the Activity Bar while Running and keeps it in Background, not in Done (SRS-FR-152, SRS-FR-189)", async () => {
     const { user, stream } = await start();
     await user.click(viewItem(paneNamed("p1"), labels.views.chat));
     const bar = () => within(layerOf(chatLog("p1")) as HTMLElement).queryByRole("status");
@@ -3421,9 +3434,9 @@ describe("Chat view (CR-016)", () => {
     act(() => stream.status({ state: "Running" }));
     act(() => stream.activity({ tool: "Bash", arg: "npm test", context: 42, shells: 1, subagents: 2, monitors: 0, workflows: 0 }));
     expect(bar()).toHaveTextContent("Bash npm test · 42% context · 1 shell · 2 subagent");
-    act(() => stream.status({ state: "Idle" }));
+    act(() => stream.status({ state: "Background" }));
     expect(bar()).toHaveTextContent(/^42% context · 1 shell · 2 subagent$/);
-    act(() => stream.activity(idle));
+    act(() => stream.status({ state: "Done" }));
     expect(bar()).toBeNull();
   });
 
@@ -3596,7 +3609,7 @@ describe("Composer (CR-016)", () => {
     expect(composer()).toHaveAttribute("placeholder", labels.composerLockApproval);
   });
 
-  it("stops a running turn with Esc and shows no Dừng when Idle (SC-4, SRS-FR-157)", async () => {
+  it("stops a running turn with Esc and shows no Dừng when Done (SC-4, SRS-FR-157)", async () => {
     const { user, sessions, stream, adapters } = await ready();
     expect(stopOf()).toBeNull();
     act(() => stream.status({ state: "Running" }));
@@ -3607,7 +3620,7 @@ describe("Composer (CR-016)", () => {
     expect(sessions.write).toHaveBeenCalledTimes(1);
     expect(sessions.write).toHaveBeenCalledWith("p1", "\x1b");
 
-    act(() => stream.status({ state: "Idle" }));
+    act(() => stream.status({ state: "Done" }));
     expect(stopOf()).toBeNull();
     expect(sendOf()).toBeInTheDocument();
   });
@@ -4122,7 +4135,7 @@ describe("Approval (CR-016)", () => {
   it("shows no permission strip while the session is not Needs Approval", async () => {
     const { adapters, stream } = await showing(claude.idle, [tool("Bash", "npm install")], { reason: "Bash npm install" });
     expect(strip()).toBeNull();
-    act(() => stream.status({ state: "Idle" }));
+    act(() => stream.status({ state: "Done" }));
     act(() => adapters[0].showScreen(claude.permissionNo4));
     await frame();
     expect(strip()).toBeNull();
@@ -4348,21 +4361,21 @@ describe("Approval (CR-016)", () => {
     );
 
     it("asks in Chat which folder to trust, with Thoát and Tin cậy, whatever the status", async () => {
-      await showing(claude.trust, [], { state: "Idle" });
+      await showing(claude.trust, [], { state: "Done" });
       const group = strip()!;
       expect(group).toHaveTextContent(`${labels.trustTitle} · /Users/me/ws`);
       expect(within(group).getAllByRole("button").map((b) => b.textContent)).toEqual([labels.trustNo, labels.trustYes]);
     });
 
     it("moves the cursor onto Yes and sends Enter only once the screen shows it there", async () => {
-      const { user, sessions, adapters } = await showing(claude.trust, [], { state: "Idle" });
+      const { user, sessions, adapters } = await showing(claude.trust, [], { state: "Done" });
       redraws(sessions, adapters[0], { "\x1b[B": trustOnYes });
       await user.click(within(strip()!).getByRole("button", { name: labels.trustYes }));
       await vi.waitFor(() => expect(writes(sessions)).toEqual(["\x1b[B", "\r"]));
     });
 
     it("answers Thoát with Enter alone when the cursor is already on No", async () => {
-      const { user, sessions } = await showing(claude.trust, [], { state: "Idle" });
+      const { user, sessions } = await showing(claude.trust, [], { state: "Done" });
       await user.click(within(strip()!).getByRole("button", { name: labels.trustNo }));
       expect(writes(sessions)).toEqual(["\r"]);
     });
@@ -4372,7 +4385,7 @@ describe("Approval (CR-016)", () => {
     const panel = () => within(pane()).queryByRole("group", { name: labels.panelGroup });
 
     it("shows the panel Claude Code draws over its box, and closes it with Esc", async () => {
-      const { user, sessions } = await showing(claude.panelBtw, [], { state: "Idle" });
+      const { user, sessions } = await showing(claude.panelBtw, [], { state: "Done" });
       expect(panel()).toHaveTextContent("Bốn");
       expect(panel()).toHaveClass("strip");
       await user.click(within(panel()!).getByRole("button", { name: labels.panelDown }));
@@ -4381,7 +4394,7 @@ describe("Approval (CR-016)", () => {
     });
 
     it("shows the /btw panel 2.1.332 draws with no border, and a /usage panel taller than the pane", async () => {
-      const { adapters } = await showing(claude.panelBtwLive, [], { state: "Idle" });
+      const { adapters } = await showing(claude.panelBtwLive, [], { state: "Done" });
       expect(panel()).toHaveTextContent("Bốn");
       act(() => adapters[0].showScreen(claude.panelUsageTall));
       await frame();
@@ -4391,12 +4404,12 @@ describe("Approval (CR-016)", () => {
     });
 
     it("shows the /btw panel of 2.1.349", async () => {
-      await showing(claude.btw349, [], { state: "Idle" });
+      await showing(claude.btw349, [], { state: "Done" });
       expect(panel()).toHaveTextContent("All done.");
     });
 
     it("goes once the panel leaves the screen", async () => {
-      const { adapters } = await showing(claude.panelUsage, [], { state: "Idle" });
+      const { adapters } = await showing(claude.panelUsage, [], { state: "Done" });
       expect(panel()).toHaveTextContent("Total cost:");
       act(() => adapters[0].showScreen(claude.idle));
       await frame();

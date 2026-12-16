@@ -351,8 +351,8 @@ When the user chooses Close and move to Trash in the Close Dialog, the system SH
 
 Traces: SRS-FR-101 ← BR-08 ← BO-02
 
-#### Scenario: Idle session trashed on close
-- **GIVEN** the session "Fix login bug" is `Idle` in a pane
+#### Scenario: Finished session trashed on close
+- **GIVEN** the session "Fix login bug" is `Done` in a pane
 - **WHEN** the user presses the pane's close button and chooses "Đóng và chuyển vào Thùng rác"
 - **THEN** the pane disappears and its session has ended
 - **AND** "Fix login bug" is no longer listed in the Session Chooser of its workspace and its history is in the trash

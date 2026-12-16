@@ -140,6 +140,17 @@ impl Activity {
         }
     }
 
+    fn has_background(&self) -> bool {
+        [
+            &self.shells,
+            &self.subagents,
+            &self.monitors,
+            &self.workflows,
+        ]
+        .iter()
+        .any(|tasks| !tasks.is_empty())
+    }
+
     fn changed_from(&self, before: Value) -> Option<Value> {
         let now = self.snapshot();
         (now != before).then_some(now)
@@ -173,11 +184,13 @@ impl PaneActivity {
         }
     }
 
-    pub fn hook(&self, event: &Value) {
+    /// Whether any background task is left after the event.
+    pub fn hook(&self, event: &Value) -> bool {
         let mut state = self.state.lock().unwrap();
         if let Some(message) = state.apply_hook(event) {
             self.out.send_json(message.to_string());
         }
+        state.has_background()
     }
 
     pub fn status_line(&self, input: &Value) {
@@ -543,6 +556,24 @@ mod tests {
             a.apply_hook(&event("SessionStart", json!({"source": "resume"}))),
             None
         );
+    }
+
+    #[test]
+    fn any_background_task_left_is_told() {
+        let pane = PaneActivity::new(Path::new("/w"), Arc::new(Nowhere));
+        let stop = |tasks: Value| event("Stop", json!({"background_tasks": tasks}));
+        for kind in ["shell", "subagent", "monitor", "workflow"] {
+            let task = json!([{"id": "t", "type": kind, "status": "running"}]);
+            assert!(pane.hook(&stop(task)), "{kind}");
+            assert!(pane.hook(&npm_test()), "{kind}");
+            assert!(!pane.hook(&stop(json!([]))), "{kind}");
+        }
+    }
+
+    struct Nowhere;
+
+    impl StatusOut for Nowhere {
+        fn send_json(&self, _json: String) {}
     }
 
     #[test]

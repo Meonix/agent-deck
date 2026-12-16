@@ -33,8 +33,10 @@ const PAIRS: [text: string, background: string][] = [
   ["--approval-foreground", "--approval-bg"],
   ["--error-foreground", "--error-bg"],
   ["--running-foreground", "--running-bg"],
-  // The Idle state chip of the pane header (CR-020).
+  // The Ready and Done state chips of the pane header (CR-020).
   ["--ready-foreground", "--running-bg"],
+  // The running Status Pill (SRS-FR-202).
+  ["--busy-foreground", "--muted"],
   // Readable sidebar labels and hover (app-theme); the selected row is --accent.
   ["--muted-foreground", "--muted"],
   ["--muted-foreground", "--accent"],

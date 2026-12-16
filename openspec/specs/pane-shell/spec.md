@@ -172,13 +172,13 @@ If the user chooses × on a pane whose Pane Shell is running a command, then the
 Traces: SRS-FR-063 ← BR-05 ← BO-01
 
 #### Scenario: Busy hidden shell warns
-- **GIVEN** the session is `Idle` and the hidden Pane Shell runs `npm run dev`
+- **GIVEN** the session is `Done` and the hidden Pane Shell runs `npm run dev`
 - **WHEN** the user presses the pane's close button
 - **THEN** the Close Dialog shows the line "A command is still running in the shell."
 - **AND** choosing Cancel keeps the pane and the shell running
 
 #### Scenario: Shell at its prompt has no warning
-- **GIVEN** the session is `Idle` and the Pane Shell waits at its prompt
+- **GIVEN** the session is `Done` and the Pane Shell waits at its prompt
 - **WHEN** the user presses the pane's close button
 - **THEN** the Close Dialog is shown without the line "A command is still running in the shell."
 

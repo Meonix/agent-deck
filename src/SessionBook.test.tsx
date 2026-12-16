@@ -202,7 +202,7 @@ describe("Session name (SRS-FR-190, SRS-FR-191)", () => {
 
   it("stashes a session under its name and reopens it under that name (SRS-FR-104, SRS-FR-108)", async () => {
     const { user, sessions, stream } = await openOne();
-    act(() => stream.status({ state: "Idle" }));
+    act(() => stream.status({ state: "Done" }));
     await user.click(within(pane("Sửa login")).getByRole("button", { name: labels.stashSession }));
     await vi.waitFor(() => expect(panes()).toHaveLength(0));
     expect(sessions.book).toEqual([]);
@@ -303,6 +303,22 @@ describe("Launch (SRS-FR-084 to SRS-FR-086, SRS-FR-254)", () => {
     expect(pane("Viết SRS")).toHaveClass("pane-focus");
     expect(screen.queryByText(labels.stoppedTitle)).not.toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("lists the rows in the order the sessions were opened, not in their places (SRS-FR-052)", async () => {
+    launch([bookEntry("b1", { name: "Sửa login" }), bookEntry("b2", { name: "Thêm export CSV" })], side("b2", "b1"));
+    await findPane("Thêm export CSV");
+    const rows = ["Sửa login", "Thêm export CSV"].map((name) => sidebar().getByText(name));
+    expect(rows[0].compareDocumentPosition(rows[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The pane at the right end of the layout still takes the focus.
+    expect(pane("Sửa login")).toHaveClass("pane-focus");
+  });
+
+  it("starts a session in Ready, and holds one that cannot be resumed as Bị ngắt (SRS-FR-199, SRS-FR-200)", async () => {
+    launch([bookEntry("b1", { name: "Sửa login" }), bookEntry("b2", { name: "Cũ", exitedAt: 5 })], side("b1", "b2"));
+    await findPane("Cũ");
+    expect(sidebar().getByText("Sẵn sàng")).toBeInTheDocument();
+    expect(sidebar().getByText("Bị ngắt")).toBeInTheDocument();
   });
 
   it("continues the conversation started by /clear", async () => {

@@ -24,7 +24,7 @@ function entry(): PaneEntry {
     stopped: null,
     name: "Sửa login",
     graceOver: false,
-    status: { state: "Idle", since: 1, reason: null, tracked: false },
+    status: { state: "Ready", since: 1, reason: null, tracked: false },
     chat: initialChat,
     activity: null,
     shell: null,

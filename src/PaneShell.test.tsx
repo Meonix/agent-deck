@@ -256,7 +256,7 @@ describe("Closing a pane with a shell (3.4)", () => {
   it("warns in the Close Dialog that the shell runs a command; Cancel keeps both (SRS-FR-063)", async () => {
     const sessions = fakeSessions({ shellActivity: busy("npm run dev") });
     const { user, session, shell, shellTerminal } = await paneWithShell(sessions);
-    act(() => session.status({ state: "Idle" }));
+    act(() => session.status({ state: "Done" }));
     await user.click(viewItem(labels.views.term));
 
     await user.click(closeButton());
@@ -302,7 +302,7 @@ describe("Closing a pane with a shell (3.4)", () => {
 
   it("shows no shell warning when the shell waits at its prompt (SRS-FR-063)", async () => {
     const { user, sessions, session } = await paneWithShell();
-    act(() => session.status({ state: "Idle" }));
+    act(() => session.status({ state: "Done" }));
     await user.click(closeButton());
     const dialog = await screen.findByRole("dialog");
     expect(sessions.shellActivity).toHaveBeenCalledWith("p1");
@@ -355,7 +355,7 @@ describe("Closing a pane with a shell (3.4)", () => {
     const { user, session } = await paneWithShell(sessions);
     await user.click(closeButton());
     await screen.findByRole("dialog");
-    act(() => session.status({ state: "Idle" }));
+    act(() => session.status({ state: "Done" }));
     expect(screen.getByRole("dialog")).toHaveTextContent(SHELL_WARNING);
   });
 

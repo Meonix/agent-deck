@@ -23,8 +23,8 @@ When the user chooses Stash on a pane that is not busy, the system SHALL close t
 
 Traces: SRS-FR-104 ← BR-03 ← BO-02
 
-#### Scenario: Stash an idle pane
-- **GIVEN** the pane of "Fix login bug" in `mokairo` is `Idle` and its shell runs no command
+#### Scenario: Stash a finished pane
+- **GIVEN** the pane of "Fix login bug" in `mokairo` is `Done` and its shell runs no command
 - **WHEN** the user chooses Stash on it
 - **THEN** the pane closes without the Close Dialog
 - **AND** Stashed Sessions has the row "Fix login bug · mokairo"

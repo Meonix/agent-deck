@@ -12,7 +12,10 @@ const TARGET_KEYS: [&str; 6] = [
     "query",
 ];
 
-/// One tool call: the agent that made it (`main` for the main agent), the tool and
+/// The main agent, whose hooks carry no `agent_id`.
+pub const MAIN_AGENT: &str = "main";
+
+/// One tool call: the agent that made it, the tool and
 /// its input as JSON. Without serde_json's `preserve_order` feature object keys are
 /// sorted, so the same input gives the same text whatever order the hook sent.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,8 +25,8 @@ pub struct ApprovalKey {
     pub input: String,
 }
 
-/// What a hook means for the pane. Only `Apply` goes to the state machine as is;
-/// the tracker decides whether a `ToolDone` answers the pending approval (D3).
+/// What a hook means for the pane. Only `Apply` goes to the state machine as is; the tracker waits
+/// for a request's dialog and decides whether a `ToolDone` answers one (SRS-FR-201).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HookSignal {
     Apply(Signal),
@@ -32,6 +35,7 @@ pub enum HookSignal {
         key: Option<ApprovalKey>,
     },
     ToolDone(ApprovalKey),
+    AgentDone(String),
 }
 
 pub fn signal_of(event: &serde_json::Value, workspace: &Path) -> Option<HookSignal> {
@@ -53,14 +57,20 @@ pub fn signal_of(event: &serde_json::Value, workspace: &Path) -> Option<HookSign
             "idle_prompt" => apply(Signal::TurnFinished),
             _ => None,
         },
-        "PreToolUse" if str_field("tool_name") == Some("AskUserQuestion") => {
+        "PreToolUse" => {
+            let reason = match str_field("tool_name")? {
+                "AskUserQuestion" => "Question",
+                "ExitPlanMode" => "Plan",
+                _ => return None,
+            };
             Some(HookSignal::ApprovalRequested {
-                reason: "Question".into(),
+                reason: reason.into(),
                 key: Some(approval_key(event)),
             })
         }
         "PostToolUse" | "PostToolUseFailure" => Some(HookSignal::ToolDone(approval_key(event))),
         "PermissionDenied" => Some(HookSignal::ToolDone(approval_key(event))),
+        "SubagentStop" => Some(HookSignal::AgentDone(str_field("agent_id")?.into())),
         "Stop" => apply(Signal::TurnFinished),
         "StopFailure" => apply(Signal::ErrorOccurred(
             str_field("error").unwrap_or("unknown").into(),
@@ -75,7 +85,7 @@ fn approval_key(event: &serde_json::Value) -> ApprovalKey {
         agent: event
             .get("agent_id")
             .and_then(|v| v.as_str())
-            .unwrap_or("main")
+            .unwrap_or(MAIN_AGENT)
             .to_string(),
         tool: str_field("tool_name").to_string(),
         input: event
@@ -235,9 +245,19 @@ mod tests {
             })
         );
         assert_eq!(
+            sig(
+                json!({"hook_event_name": "PreToolUse", "tool_name": "ExitPlanMode", "tool_input": {"plan": "1. x"}})
+            ),
+            Some(HookSignal::ApprovalRequested {
+                reason: "Plan".into(),
+                key: Some(key("main", "ExitPlanMode", r#"{"plan":"1. x"}"#)),
+            })
+        );
+        assert_eq!(
             sig(json!({"hook_event_name": "PreToolUse", "tool_name": "Bash"})),
             None
         );
+        assert_eq!(sig(json!({"hook_event_name": "PreToolUse"})), None);
     }
 
     #[test]
@@ -363,6 +383,7 @@ mod tests {
     fn ignored_and_garbage_input() {
         assert_eq!(sig(json!({"hook_event_name": "SessionStart"})), None);
         assert_eq!(sig(json!({"hook_event_name": "SessionEnd"})), None);
+        assert_eq!(sig(json!({"hook_event_name": "SubagentStop"})), None);
         assert_eq!(sig(json!({"hook_event_name": 5})), None);
         assert_eq!(sig(json!({})), None);
         assert_eq!(sig(json!([])), None);

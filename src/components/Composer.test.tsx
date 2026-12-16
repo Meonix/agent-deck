@@ -554,7 +554,7 @@ function renderAttaching(client: SessionsClient = fakeSessions()) {
   vi.mocked(adapter.screen).mockReturnValue(claude.idle);
   function Harness() {
     const inputRef = useRef<HTMLTextAreaElement>(null);
-    const state = useComposer({ paneId: "p1", adapter, state: "Idle", client, sentPrompts: [], onSent: () => {}, inputRef });
+    const state = useComposer({ paneId: "p1", adapter, state: "Ready", client, sentPrompts: [], onSent: () => {}, inputRef });
     return <Composer paneId="p1" inputRef={inputRef} textSize={1} {...state} />;
   }
   render(<Harness />);

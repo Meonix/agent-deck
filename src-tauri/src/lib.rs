@@ -8,6 +8,7 @@ pub mod launcher;
 mod pane_chat;
 mod pane_commands;
 mod prompt_file_commands;
+pub mod pane_screen;
 pub mod pane_status;
 pub mod panes;
 pub mod prompt_files;

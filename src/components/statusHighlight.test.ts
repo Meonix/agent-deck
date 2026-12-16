@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { PaneStatus, SessionState } from "../api/sessions";
 import type { Workspace } from "../api/workspaces";
 import type { StashedSession } from "./stash";
-import { folderTree, knownState, maximizedBadge, needsUser } from "./statusHighlight";
+import { folderTree, maximizedBadge, needsUser, shownState } from "./statusHighlight";
 import type { Stopped } from "./StoppedCard";
 import type { PaneEntry } from "./TerminalPane";
 import { initialChat } from "./chatState";
@@ -21,7 +21,7 @@ function e(id: string, workspaceId: string, status: Partial<PaneStatus>, session
     stopped,
     name: `title-${id}`,
     graceOver: false,
-    status: { state: "Idle", since: 1, reason: null, tracked: true, ...status },
+    status: { state: "Ready", since: 1, reason: null, tracked: true, ...status },
     chat: initialChat,
     activity: null,
     shell: null,
@@ -33,25 +33,31 @@ function e(id: string, workspaceId: string, status: Partial<PaneStatus>, session
   };
 }
 
-describe("knownState (SRS-FR-036)", () => {
-  it("is the status's state while tracked, and Idle while not", () => {
-    const status = (state: SessionState, tracked: boolean): PaneStatus => ({ state, since: 1, reason: null, tracked });
-    expect(knownState(status("Running", true))).toBe("Running");
-    expect(knownState(status("Running", false))).toBe("Idle");
-    expect(knownState(status("Error", false))).toBe("Idle");
+describe("shownState", () => {
+  const shown = (state: SessionState, tracked: boolean, stopped: Stopped | null = null) =>
+    shownState({ status: { state, since: 1, reason: null, tracked }, stopped });
+
+  it("is the status's state while tracked, and Ready while not (SRS-FR-036)", () => {
+    expect(shown("Running", true)).toBe("Running");
+    expect(shown("Running", false)).toBe("Ready");
+    expect(shown("Error", false)).toBe("Ready");
+  });
+
+  it("is Interrupted on a Stopped Card, whatever state came before (SRS-FR-200)", () => {
+    expect(shown("Error", true, crashed)).toBe("Interrupted");
+    expect(shown("Interrupted", true, crashed)).toBe("Interrupted");
+    expect(shown("Ready", false, crashed)).toBe("Interrupted");
+  });
+
+  it("stays Ended when the pane of a normal exit could not be closed", () => {
+    expect(shown("Ended", true, crashed)).toBe("Ended");
   });
 });
 
 describe("needsUser", () => {
   it("is true for Error and Needs Approval only", () => {
-    const states: SessionState[] = ["Running", "Needs Approval", "Idle", "Error", "Ended"];
-    expect(states.map((s) => [s, needsUser(s)])).toEqual([
-      ["Running", false],
-      ["Needs Approval", true],
-      ["Idle", false],
-      ["Error", true],
-      ["Ended", false],
-    ]);
+    const states: SessionState[] = ["Running", "Background", "Needs Approval", "Error", "Done", "Ready", "Interrupted", "Ended"];
+    expect(states.filter(needsUser)).toEqual(["Needs Approval", "Error"]);
   });
 });
 
@@ -64,7 +70,7 @@ describe("maximizedBadge (1.1)", () => {
         e("3", "v", { state: "Error", since: 500 }),
         e("4", "w", { state: "Running" }),
         e("5", "w", { state: "Error", tracked: false }),
-        e("6", "w", { state: "Idle" }),
+        e("6", "w", { state: "Interrupted" }),
       ],
       "1",
     );
@@ -109,49 +115,46 @@ describe("folderTree", () => {
       expect(open[0].rows[0]).not.toHaveProperty("workspaceName");
     });
 
-    it("keeps a pane whose session ended, as Ended, until it is closed (SRS-FR-051)", () => {
-      const { open } = tree([e("1", "agent-deck", { state: "Ended" }, "s1", crashed)]);
-      expect(open[0].rows.map((r) => r.state)).toEqual(["Ended"]);
+    it("keeps a session interrupted in its pane until the pane is closed (SRS-FR-051)", () => {
+      const { open } = tree([e("1", "agent-deck", { state: "Interrupted" }, "s1", crashed)]);
+      expect(open[0].rows.map((r) => r.state)).toEqual(["Interrupted"]);
     });
 
     it("shows a session whose pane was held at launch without being started (SRS-FR-254)", () => {
       const held = e("1", "agent-deck", { tracked: false }, "s1", crashed);
       held.pane.started = false;
-      expect(tree([held]).open[0].rows.map((r) => r.state)).toEqual(["Ended"]);
+      expect(tree([held]).open[0].rows.map((r) => r.state)).toEqual(["Interrupted"]);
     });
 
-    it("puts workspaces with a session in Needs Approval or Error first, the rest in Workspace List order (SRS-FR-052)", () => {
-      const running = e("1", "agent-deck", { state: "Running" });
-      expect(order([running, e("2", "mokairo", { state: "Error" }), e("3", "notes", { state: "Idle" })])).toEqual(["mokairo", "agent-deck", "notes"]);
-      // Both urgent workspaces keep Workspace List order among themselves.
-      expect(order([e("1", "notes", { state: "Error" }), e("2", "agent-deck", { state: "Idle" }), e("3", "mokairo", { state: "Needs Approval" })])).toEqual([
-        "mokairo",
-        "notes",
-        "agent-deck",
-      ]);
-      expect(order([e("1", "mokairo", { state: "Running" }), e("2", "agent-deck", { state: "Idle" })])).toEqual(["agent-deck", "mokairo"]);
+    it("puts workspaces with a session in Needs Approval first, each group by name (SRS-FR-052)", () => {
+      const list = [w("web"), w("app"), w("api")];
+      const running = [e("1", "web", { state: "Running" }), e("2", "app", { state: "Running" })];
+      expect(order([...running, e("3", "api", { state: "Needs Approval" })], list)).toEqual(["api", "app", "web"]);
+      expect(order([...running, e("3", "web", { state: "Needs Approval" })], list)).toEqual(["web", "app"]);
     });
 
-    it("orders rows Error, Needs Approval, Running, Idle, Ended, then by time entered (SRS-FR-052)", () => {
-      expect(
-        titles([
-          e("1", "agent-deck", { state: "Running", since: 1400 }),
-          e("2", "agent-deck", { state: "Idle", since: 1 }),
-          e("3", "agent-deck", { state: "Ended" }, "s3", crashed),
-          e("4", "agent-deck", { state: "Error", since: 1405 }),
-          e("5", "agent-deck", { state: "Needs Approval", since: 1403 }),
-          e("6", "agent-deck", { state: "Needs Approval", since: 1401 }),
-        ]),
-      ).toEqual(["title-4", "title-6", "title-5", "title-1", "title-2", "title-3"]);
+    it("does not lift a workspace for an Error (SRS-FR-052)", () => {
+      expect(order([e("1", "web", { state: "Error" }), e("2", "app", { state: "Running" })], [w("web"), w("app")])).toEqual(["app", "web"]);
     });
 
-    it("orders an untracked pane with the Idle rows, without highlight (SRS-FR-036)", () => {
+    it("compares names without case, as Vietnamese text, and keeps the Workspace List order of equal names", () => {
+      const list = [w("đọc"), w("Zalo"), w("dev"), w("api"), { ...w("2"), name: "API" }, w("e")];
+      expect(order(list.map(({ id }) => e(id, id, {})), list)).toEqual(["api", "2", "dev", "đọc", "e", "Zalo"]);
+    });
+
+    it("keeps the rows in the order the sessions were opened, whatever their states (SRS-FR-052)", () => {
+      for (const state of ["Error", "Needs Approval"] as const) {
+        expect(titles([e("1", "agent-deck", { state: "Done", since: 9 }), e("2", "agent-deck", { state, since: 1 })])).toEqual(["title-1", "title-2"]);
+      }
+    });
+
+    it("keeps an untracked pane in its place, as Ready and without highlight (SRS-FR-036)", () => {
       const { open } = tree([e("1", "agent-deck", { state: "Error", tracked: false }), e("2", "agent-deck", { state: "Running", since: 5 })]);
       expect(open[0].rows.map((r) => [r.title, r.state, r.highlighted])).toEqual([
+        ["title-1", "Ready", false],
         ["title-2", "Running", false],
-        ["title-1", "Idle", false],
       ]);
-      expect(order([e("1", "mokairo", { state: "Error", tracked: false }), e("2", "agent-deck", {})])).toEqual(["agent-deck", "mokairo"]);
+      expect(order([e("1", "mokairo", { state: "Needs Approval", tracked: false }), e("2", "agent-deck", {})])).toEqual(["agent-deck", "mokairo"]);
     });
 
     it("highlights Needs Approval and Error rows and keeps their time and reason (SRS-FR-032, SRS-FR-033)", () => {
@@ -183,14 +186,37 @@ describe("folderTree", () => {
     });
 
     it("counts the open sessions in grey when nothing needs the user", () => {
-      expect(count([e("1", "agent-deck", { state: "Idle" }), e("2", "agent-deck", { state: "Idle" })])).toEqual({ n: 2, tone: "grey" });
-      expect(count([e("1", "agent-deck", { state: "Running" }), e("2", "agent-deck", { state: "Idle" })])).toEqual({ n: 2, tone: "grey" });
+      expect(count([e("1", "agent-deck", { state: "Done" }), e("2", "agent-deck", { state: "Done" })])).toEqual({ n: 2, tone: "grey" });
+      expect(count([e("1", "agent-deck", { state: "Running" }), e("2", "agent-deck", { state: "Done" })])).toEqual({ n: 2, tone: "grey" });
     });
 
     it("counts an untracked pane only in the grey number", () => {
       const untracked = () => e("1", "agent-deck", { state: "Error", tracked: false });
       expect(count([untracked(), e("2", "agent-deck", { state: "Needs Approval" })])).toEqual({ n: 1, tone: "Needs Approval" });
-      expect(count([untracked(), e("2", "agent-deck", { state: "Idle" })])).toEqual({ n: 2, tone: "grey" });
+      expect(count([untracked(), e("2", "agent-deck", { state: "Done" })])).toEqual({ n: 2, tone: "grey" });
+    });
+  });
+
+  describe("pills (SRS-FR-202)", () => {
+    const pills = (entries: PaneEntry[], workspaces = LIST) => tree(entries, workspaces).pills;
+
+    it("counts the sessions in Needs Approval, Error and Running, in that order", () => {
+      const states = ["Running", "Error", "Needs Approval", "Needs Approval"] as const;
+      expect(pills(states.map((state, i) => e(`${i}`, i % 2 ? "notes" : "mokairo", { state })))).toEqual([
+        { state: "Needs Approval", n: 2 },
+        { state: "Error", n: 1 },
+        { state: "Running", n: 1 },
+      ]);
+    });
+
+    it("leaves out a state no session is in, and counts no other state", () => {
+      const quiet = (["Done", "Ready", "Background", "Interrupted"] as const).map((state, i) => e(`q${i}`, "notes", { state }));
+      expect(pills(quiet)).toEqual([]);
+      expect(pills([...quiet, e("1", "notes", { state: "Running" })])).toEqual([{ state: "Running", n: 1 }]);
+    });
+
+    it("counts a session whose folder left the Workspace List", () => {
+      expect(pills([e("1", "gone", { state: "Error" })])).toEqual([{ state: "Error", n: 1 }]);
     });
   });
 

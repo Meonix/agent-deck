@@ -11,8 +11,8 @@ Traces: SRS-FR-154 ← BR-12 ← BO-05
 
 Input Ready follows RULE-12 (design.md › Input Ready). Enter sends; Shift+Enter adds a line.
 
-#### Scenario: Send from Idle
-- **GIVEN** a pane whose session is `Idle` and shows Claude Code's empty input box
+#### Scenario: Send between turns
+- **GIVEN** a pane whose session is `Ready`, `Done` or `Background` and shows Claude Code's empty input box
 - **WHEN** the user types "chạy lại test" in the Composer and presses Enter
 - **THEN** the session receives "chạy lại test" as a submitted prompt, exactly as if typed in Term
 - **AND** the session turns `Running` and the Composer is empty
@@ -85,8 +85,8 @@ Traces: SRS-FR-157 ← BR-12 ← BO-05
 - **WHEN** the user presses Stop in the Composer
 - **THEN** the session receives Esc and Claude Code interrupts the turn
 
-#### Scenario: No Stop when Idle
-- **GIVEN** the session is `Idle`
+#### Scenario: No Stop between turns
+- **GIVEN** the session is `Done` or `Background`
 - **WHEN** the user looks at the Composer
 - **THEN** it shows the send button and no Stop button
 

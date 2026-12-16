@@ -2,9 +2,7 @@
 
 ## Purpose
 TBD - created by archiving change add-status-board. Update Purpose after archive.
-
 ## Requirements
-
 ### Requirement: Status update latency (SRS-FR-034)
 When a session open in a pane changes state, the system SHALL update every Status Highlight of that session within 3 seconds.
 
@@ -24,6 +22,11 @@ Traces: SRS-FR-035 ← BR-06 ← BO-01
 - **GIVEN** the session in a pane is `Ended`
 - **WHEN** a "turn finished" signal arrives for it
 - **THEN** the session stays `Ended` and its row has no Status Highlight
+
+#### Scenario: Approval requested after the turn is over
+- **GIVEN** a pane is `Done` and no background task runs
+- **WHEN** an approval request arrives for it
+- **THEN** the session stays `Done`
 
 #### Scenario: Prompt sent while waiting for approval
 - **GIVEN** a pane is `Needs Approval`
@@ -74,22 +77,20 @@ While a session is open in a pane, the system SHALL show on its Session Row the 
 
 Traces: SRS-FR-032 ← BR-06 ← BO-01
 
-The state follows RULE-03 to RULE-08 and the transition table in SRS section 5; a pane starts in `Idle` (RULE-05: Claude Code waits for a request).
+The state follows RULE-03 to RULE-08 and the transition table in SRS section 5; a pane starts in `Ready`.
 
-#### Scenario: Five states on five rows
-- **GIVEN** five panes are open, one session in each of `Running`, `Needs Approval`, `Idle`, `Error` and `Ended`
+#### Scenario: Eight states on eight rows
+- **GIVEN** eight panes are open, one session in each of `Running`, `Background`, `Needs Approval`, `Error`, `Done`, `Ready`, `Interrupted` and `Ended`
 - **WHEN** the Folder Tree shows their Session Rows
-- **THEN** the `Running` row has a blue status glyph and "Đang chạy" on the sidebar card
-- **AND** the `Needs Approval` row has a yellow status glyph, "Cần duyệt" and the light yellow row tint
-- **AND** the `Idle` row has a green status glyph and "Xong lượt" without a tint
-- **AND** the `Error` row has a red status glyph, "Lỗi" and the light red row tint
-- **AND** the `Ended` row has a muted power glyph and "Đã kết thúc" without a tint
+- **THEN** their status words read "Đang chạy", "Chạy nền", "Cần duyệt", "Lỗi", "Xong lượt", "Sẵn sàng", "Bị ngắt" and "Đã kết thúc"
+- **AND** the `Running` and `Background` rows have a blue status glyph, `Needs Approval` a yellow one, `Error` a red one, `Done` and `Ready` a green one, `Interrupted` and `Ended` a muted one
+- **AND** only the `Needs Approval` row has the light yellow tint and only the `Error` row the light red tint
 
 #### Scenario: Running is blue, not green
 - **GIVEN** a pane is `Running`
 - **WHEN** its Session Row is shown
 - **THEN** the row shows the `--busy-foreground` status glyph and no `--running-bg` background
-- **AND** green (`--running`) is left to the `Idle` ("Xong lượt") glyph
+- **AND** green (`--running`) is left to the `Done` and `Ready` glyphs
 
 #### Scenario: A failing command does not make the session an error
 - **GIVEN** a pane is `Running`
@@ -103,9 +104,9 @@ The state follows RULE-03 to RULE-08 and the transition table in SRS section 5; 
 - **THEN** the session is `Error` and its Session Row shows "Lỗi" with the red tint
 
 #### Scenario: Session exits abnormally
-- **GIVEN** a pane is `Idle`
+- **GIVEN** a pane is `Done`
 - **WHEN** its Claude Code process exits with a non-zero code
-- **THEN** the session is `Error` and its Session Row shows "Lỗi" with the red tint
+- **THEN** the session is `Interrupted` and its Session Row shows "Bị ngắt" without a tint (RULE-06)
 
 #### Scenario: Error left by a new prompt
 - **GIVEN** a pane is `Error`
@@ -171,12 +172,12 @@ The order of urgency is `Error`, then `Needs Approval`. The workspace row itself
 - **THEN** the row `mokairo` shows the count "1" in the `Needs Approval` colour
 
 #### Scenario: Nothing needs the user, grey count of open sessions
-- **GIVEN** `agent-deck` has 2 sessions open in panes, both `Idle`
+- **GIVEN** `agent-deck` has 2 sessions open in panes, both `Done`
 - **WHEN** the Folder Tree shows the row `agent-deck`
 - **THEN** the row shows the count "2" in grey
 
 #### Scenario: Running sessions only
-- **GIVEN** `agent-deck` has 1 session `Running` and 1 `Idle` open in panes
+- **GIVEN** `agent-deck` has 1 session `Running` and 1 `Done` open in panes
 - **WHEN** the Folder Tree shows the row `agent-deck`
 - **THEN** the row shows the count "2" in grey
 
@@ -222,10 +223,10 @@ While a pane has the Focus Outline, the system SHALL show the Row Focus Mark on 
 
 Traces: SRS-FR-099 ← BR-05 ← BO-01
 
-The Row Focus Mark is a 3px iris bar on the left edge of the Session Row. Only one row has it at a time; it shows in every state, `Idle` and `Ended` included, and the row's Status Highlight stays.
+The Row Focus Mark is a 3px iris bar on the left edge of the Session Row. Only one row has it at a time; it shows in every state, `Done` and `Interrupted` included, and the row's Status Highlight stays.
 
-#### Scenario: Two idle panes
-- **GIVEN** two panes are open and both sessions are `Idle`
+#### Scenario: Two finished panes
+- **GIVEN** two panes are open and both sessions are `Done`
 - **WHEN** the user clicks into pane 2
 - **THEN** the Session Row of the session in pane 2 shows the iris bar on its left edge
 - **AND** the Session Row of the session in pane 1 does not
@@ -284,8 +285,8 @@ Traces: SRS-FR-037 ← BR-07 ← BO-01
 - **THEN** the pane of that session is focused, as with a click
 - **AND** that Enter does not reach the terminal
 
-#### Scenario: Idle row jumps too
-- **GIVEN** the Session Row "Refactor API client" is `Idle`, without a tint, and another pane has keyboard focus
+#### Scenario: Row without a tint jumps too
+- **GIVEN** the Session Row "Refactor API client" is `Done`, without a tint, and another pane has keyboard focus
 - **WHEN** the user clicks that row
 - **THEN** the pane of "Refactor API client" is focused
 
@@ -311,38 +312,42 @@ Traces: SRS-FR-051 ← BR-06 ← BO-01
 - **WHEN** the Folder Tree is shown
 - **THEN** there is no Session Row "Init repo"
 
-#### Scenario: Session ended in its pane
-- **GIVEN** the session in a pane has ended and the pane is still open
+#### Scenario: Session interrupted in its pane
+- **GIVEN** the pane of a session shows a Stopped Card
 - **WHEN** the Folder Tree is shown
-- **THEN** its Session Row stays under its workspace, showing "Đã kết thúc", until the pane is closed
+- **THEN** its Session Row stays under its workspace, showing "Bị ngắt", until the pane is closed or the session reopened
 
 ### Requirement: Order the Folder Tree (SRS-FR-052)
-The system SHALL order the Folder Tree with workspaces that have a session in `Needs Approval` or `Error` first, then the other workspaces with an open session in Workspace List order, and order the Session Rows of a workspace by state urgency `Error`, `Needs Approval`, `Running`, `Idle`, `Ended`, then by the time the session entered that state, earliest first.
+The system SHALL order the Folder Tree with workspaces that have a session in `Needs Approval` first, then the other workspaces with an open session, each group by workspace name, and keep the Session Rows of a workspace in the order the sessions were opened.
 
 Traces: SRS-FR-052 ← BR-06 ← BO-01
 
-#### Scenario: Workspace that needs the user goes first
-- **GIVEN** the Workspace List is `agent-deck` then `mokairo`
-- **AND** `agent-deck` has only pane 1 `Running` since 14:00
-- **AND** `mokairo` has pane 2 `Error` since 14:05 and pane 3 `Needs Approval` since 14:03
-- **WHEN** the Folder Tree is shown
-- **THEN** `mokairo` is first with pane 2 then pane 3 under it
-- **AND** `agent-deck` follows with pane 1
+Names are compared without case, as Vietnamese text; two workspaces of the same name keep their Workspace List order. The group "Folder khác" keeps its own order (SRS-FR-141).
 
-#### Scenario: Same state, earliest first
-- **GIVEN** pane 1 and pane 2 belong to `agent-deck`
-- **WHEN** pane 1 is `Needs Approval` since 14:03 and pane 2 `Needs Approval` since 14:01
-- **THEN** the Session Row of pane 2 is above the Session Row of pane 1
-
-#### Scenario: Workspace List order when nothing needs the user
-- **GIVEN** the Workspace List is `agent-deck` then `mokairo`, and both have only `Running` or `Idle` sessions
+#### Scenario: Workspace that needs approval goes first
+- **GIVEN** `api` has a session in `Needs Approval`, and `web` and `app` have one `Running` session each
 - **WHEN** the Folder Tree is shown
-- **THEN** `agent-deck` comes before `mokairo`
+- **THEN** the order is `api`, `app`, `web`
+
+#### Scenario: An error does not lift its workspace
+- **GIVEN** `app` has a `Running` session and `web` a session in `Error`
+- **WHEN** the Folder Tree is shown
+- **THEN** `app` comes before `web`
+
+#### Scenario: Rows stay where they were opened
+- **GIVEN** `app` has two sessions, "Sửa login" opened before "Thêm export CSV"
+- **WHEN** "Thêm export CSV" changes to `Error`, or to `Needs Approval`
+- **THEN** its Session Row stays below the Session Row of "Sửa login"
+
+#### Scenario: Same order after a restart
+- **GIVEN** "Sửa login" was opened before "Thêm export CSV", and the user moved the pane of "Thêm export CSV" to the left of the other
+- **WHEN** the application starts again
+- **THEN** the Session Row of "Sửa login" is still above the one of "Thêm export CSV"
 
 #### Scenario: Untracked pane
 - **GIVEN** the state of a pane cannot be tracked (SRS-FR-036)
 - **WHEN** the Folder Tree is shown
-- **THEN** its Session Row is ordered with the `Idle` rows and has no status tint
+- **THEN** its Session Row keeps its place and has no status tint
 
 ### Requirement: Collapse a workspace (SRS-FR-142)
 When the user chooses the chevron of a workspace row, the system SHALL hide or show the Session Rows under it.
@@ -369,3 +374,181 @@ Traces: SRS-FR-142 ← BR-06 ← BO-01
 - **GIVEN** the user folded `agent-deck` and quit the application with its panes open
 - **WHEN** the application starts and reopens those panes
 - **THEN** the Session Rows of `agent-deck` are shown
+
+### Requirement: Background status (SRS-FR-198)
+While a session is not running a turn and at least one background shell, subagent, monitor or workflow is still running, the system SHALL show the session as `Background`.
+
+Traces: SRS-FR-198 ← BR-06 ← BO-01
+
+A session that waits for approval is `Needs Approval` instead (SRS-FR-201), and one whose turn stopped on a service error is `Error`. Claude Code reports its background tasks in its hooks (SRS A-17). It reports nothing when the user stops a task in Claude Code's own `/tasks` panel, so that session stays `Background` until its next turn ends.
+
+#### Scenario: A shell outlives the turn
+- **GIVEN** a `Running` session that started `npm run dev` as a background shell
+- **WHEN** the turn finishes
+- **THEN** the session is `Background` and its Session Row shows "Chạy nền"
+
+#### Scenario: Only a monitor is left
+- **GIVEN** a `Running` session with one monitor running
+- **WHEN** the turn finishes
+- **THEN** the session is `Background`
+
+#### Scenario: Nothing left in the background
+- **GIVEN** a `Running` session with no background task
+- **WHEN** the turn finishes
+- **THEN** the session is `Done`
+
+#### Scenario: The background task ends by itself
+- **GIVEN** a `Background` session with one background shell
+- **WHEN** that shell ends and Claude Code runs the turn that takes its result
+- **THEN** the session is `Running` during that turn and `Done` after it
+
+#### Scenario: Prompt while Background
+- **GIVEN** a `Background` session
+- **WHEN** the user sends a prompt
+- **THEN** the session is `Running`
+
+### Requirement: Ready and Done (SRS-FR-199)
+The system SHALL show a session that has not finished any turn as `Ready` and a session whose last turn finished as `Done`.
+
+Traces: SRS-FR-199 ← BR-06 ← BO-01
+
+"Finished" counts the turns since Claude Code started in the pane. A turn the user stops with Esc is finished too.
+
+#### Scenario: New session
+- **GIVEN** the user just opened the session "Sửa login" and sent no prompt
+- **WHEN** its Session Row is shown
+- **THEN** it reads "Sẵn sàng"
+
+#### Scenario: First turn finished
+- **GIVEN** a `Ready` session
+- **WHEN** the user sends a prompt and Claude Code finishes the turn
+- **THEN** the Session Row reads "Xong lượt"
+
+#### Scenario: Turn stopped by the user
+- **GIVEN** a `Running` session with no background task
+- **WHEN** the user stops the turn with Esc
+- **THEN** the session is `Done`
+
+#### Scenario: Reopened session
+- **GIVEN** a session on a Stopped Card
+- **WHEN** the user chooses Mở lại and Claude Code starts
+- **THEN** the session is `Ready`
+
+### Requirement: Interrupted status (SRS-FR-200)
+While a session is shown on a Stopped Card because its process ended abnormally or its pane could not be reopened, the system SHALL show the session as `Interrupted`.
+
+Traces: SRS-FR-200 ← BR-06 ← BO-01
+
+`Interrupted` does not count as needing the user: no tint, no coloured count on the workspace row, no badge on a Maximized Pane.
+
+#### Scenario: Claude Code crashes
+- **GIVEN** `agent-deck` has one open session, "Sửa login", which is `Running`
+- **WHEN** its Claude Code process is killed
+- **THEN** its Session Row shows "Bị ngắt" without a tint
+- **AND** the row `agent-deck` shows the count "1" in grey
+
+#### Scenario: Crash after a service error
+- **GIVEN** a session in `Error`
+- **WHEN** its Claude Code process is killed
+- **THEN** its Session Row shows "Bị ngắt"
+
+#### Scenario: Session that cannot be reopened at launch
+- **GIVEN** the folder of a remembered session is gone
+- **WHEN** the application starts
+- **THEN** its Session Row shows "Bị ngắt"
+
+### Requirement: Approval needs the screen (SRS-FR-201)
+When a hook reports a request that may open a dialog, the system SHALL show the session as `Needs Approval` only after the screen shows that dialog within 10 seconds.
+
+Traces: SRS-FR-201 ← BR-06 ← BO-01
+
+The hooks are PermissionRequest, Notification of a permission prompt or an elicitation dialog, and PreToolUse of AskUserQuestion or ExitPlanMode, from the main agent or a subagent. The screen shows the dialog when it holds "esc to cancel" or "would you like to proceed?", in any case and also when wrapped over two rows. The session leaves `Needs Approval` when the dialog leaves the screen, when the tool call it asked about is done or denied, when the turn or the subagent that asked ends, on a service error, or when the process exits. A dialog that comes back while its tool call still waits, as a plan does after Ctrl+G opened it in an editor, counts again without a new hook. It then goes to `Running` while a turn runs, else to the state of SRS-FR-198 or SRS-FR-199.
+
+#### Scenario: Dialog drawn after the hook
+- **GIVEN** a `Running` session
+- **WHEN** a PermissionRequest hook arrives and 1 second later the screen shows "esc to cancel"
+- **THEN** the session is `Running` during that second and `Needs Approval` after it
+
+#### Scenario: Older wording
+- **GIVEN** a Claude Code version that draws "Esc to cancel"
+- **WHEN** it asks for permission
+- **THEN** the session is `Needs Approval`
+
+#### Scenario: Plan waiting for approval
+- **GIVEN** a `Running` session in plan mode
+- **WHEN** Claude Code shows its plan with "Would you like to proceed?"
+- **THEN** the session is `Needs Approval` with the reason "Kế hoạch"
+
+#### Scenario: Hook without a dialog
+- **GIVEN** a `Running` session in auto mode
+- **WHEN** a PermissionRequest hook arrives and Claude Code runs the tool without asking
+- **THEN** the session never is `Needs Approval`
+
+#### Scenario: Dialog too late
+- **GIVEN** a hook whose dialog did not show within 10 seconds
+- **WHEN** the screen later shows "esc to cancel" for another reason
+- **THEN** the session does not become `Needs Approval`
+
+#### Scenario: Plan edited in an editor
+- **GIVEN** a session is `Needs Approval` for a plan
+- **WHEN** the user opens the plan with Ctrl+G and closes the editor a minute later
+- **THEN** the session is `Needs Approval` again once the plan is back on the screen
+
+#### Scenario: Words of a dialog in the conversation
+- **GIVEN** a session is `Needs Approval` and the conversation on the screen holds "would you like to proceed?"
+- **WHEN** the user denies the request and the turn ends with those words still on the screen
+- **THEN** the session is `Done`
+
+#### Scenario: Idle notification
+- **GIVEN** a `Done` session
+- **WHEN** Claude Code sends its idle notification
+- **THEN** the session stays `Done`
+
+#### Scenario: Several questions in one dialog
+- **GIVEN** a session is `Needs Approval` for a dialog with two questions
+- **WHEN** the user answers the first question and the dialog shows the second
+- **THEN** the session stays `Needs Approval`
+
+#### Scenario: Background subagent asks after the turn
+- **GIVEN** a `Background` session whose subagent still runs
+- **WHEN** that subagent asks to run `curl` and its dialog shows
+- **THEN** the session is `Needs Approval`
+- **AND** it is `Background` again once the user answered and the subagent goes on
+
+#### Scenario: Turn finishes while a subagent's dialog is open
+- **GIVEN** a session is `Needs Approval` for the dialog of a background subagent
+- **WHEN** the main turn finishes with the dialog still on the screen
+- **THEN** the session stays `Needs Approval`
+
+#### Scenario: Dialog redrawn
+- **GIVEN** a session is `Needs Approval`
+- **WHEN** Claude Code redraws the same dialog, as after a resize
+- **THEN** the session stays `Needs Approval` with the same start time
+
+### Requirement: Status pills (SRS-FR-202)
+While at least one open session is `Needs Approval`, `Error` or `Running`, the system SHALL show at the top of the Sidebar one pill per such state with its count.
+
+Traces: SRS-FR-202 ← BR-06 ← BO-01
+
+The pills stand under the title in the order `Needs Approval`, `Error`, `Running`, as `design/agent-deck/cr027/design.html` › Status Pill. `Background` is not counted.
+
+#### Scenario: Two approvals and one running
+- **GIVEN** two open sessions are `Needs Approval` and one is `Running`
+- **WHEN** the Sidebar is shown
+- **THEN** it shows the pills "2 cần duyệt" and "1 đang chạy" and no pill for `Error`
+
+#### Scenario: All three states
+- **GIVEN** one open session in each of `Running`, `Error` and `Needs Approval`
+- **WHEN** the Sidebar is shown
+- **THEN** the pills read "1 cần duyệt", "1 lỗi", "1 đang chạy" in that order
+
+#### Scenario: Nothing to report
+- **GIVEN** every open session is `Done`, `Ready`, `Background` or `Interrupted`
+- **WHEN** the Sidebar is shown
+- **THEN** no pill is shown
+
+#### Scenario: Folded workspace still counts
+- **GIVEN** `mokairo` is folded and its only session is `Needs Approval`
+- **WHEN** the Sidebar is shown
+- **THEN** it shows the pill "1 cần duyệt"
+

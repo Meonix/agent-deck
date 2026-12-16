@@ -98,15 +98,25 @@ describe("tauriSessionsClient (5.1)", () => {
     expect(events).toEqual(["status Ended", "exit 0"]);
   });
 
+  it("passes every state on", async () => {
+    tauri.invoke.mockResolvedValue(opened);
+    const { stream } = await tauriSessionsClient.open("w1", "Sửa login", 80, 24);
+    const seen: string[] = [];
+    stream.onStatus((s) => seen.push(s.state));
+    const states = ["Ready", "Running", "Needs Approval", "Background", "Done", "Error", "Interrupted", "Ended"];
+    for (const state of states) send({ status: { state, since: 1, reason: null, tracked: true } });
+    expect(seen).toEqual(states);
+  });
+
   it("ignores a status with an unknown state or wrong field types", async () => {
     tauri.invoke.mockResolvedValue(opened);
     const { stream } = await tauriSessionsClient.open("w1", "Sửa login", 80, 24);
     const seen: unknown[] = [];
     stream.onStatus((s) => seen.push(s));
     send({ status: { state: "Sleeping", since: 1, reason: null, tracked: true } });
-    send({ status: { state: "Idle", since: "1", reason: null, tracked: true } });
-    send({ status: { state: "Idle", since: 1, reason: null, tracked: "yes" } });
-    send({ status: { state: "Idle", since: 1, reason: 5, tracked: true } });
+    send({ status: { state: "Done", since: "1", reason: null, tracked: true } });
+    send({ status: { state: "Done", since: 1, reason: null, tracked: "yes" } });
+    send({ status: { state: "Done", since: 1, reason: 5, tracked: true } });
     expect(seen).toEqual([]);
   });
 
@@ -336,11 +346,11 @@ describe("chat and activity messages (5.1)", () => {
     stream.onActivity(() => events.push("activity"));
     send(bytes("a"));
     send({ chat: { items } });
-    send({ status: { state: "Idle", since: 1, reason: null, tracked: true } });
+    send({ status: { state: "Done", since: 1, reason: null, tracked: true } });
     send({ activity });
     send({ session: "s2" });
     send({ exited: 0 });
-    expect(events).toEqual(["out a", "chat", "status Idle", "activity", "session s2", "exit 0"]);
+    expect(events).toEqual(["out a", "chat", "status Done", "activity", "session s2", "exit 0"]);
   });
 
   it("ignores a chat or activity message of the wrong shape", async () => {

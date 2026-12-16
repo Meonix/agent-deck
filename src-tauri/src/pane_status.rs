@@ -5,17 +5,22 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::hooks::HookSink;
+use crate::pane_screen::PaneScreen;
 use crate::status::{
-    ApprovalKey, HookSignal, Signal, State, StatusChange, StatusMachine, signal_of,
+    ApprovalKey, HookSignal, MAIN_AGENT, Signal, StatusChange, StatusMachine, signal_of,
 };
+
+/// How long a hook's request waits for its dialog to show (SRS-FR-201).
+const CONFIRM_MS: u64 = 10_000;
+/// How long a dialog must be off the screen to count as answered: one redraw can arrive in pieces.
+pub const DIALOG_GONE_MS: u64 = 300;
 
 /// The pane's message stream: status changes and, last, `{"exited": code}`.
 pub trait StatusOut: Send + Sync {
     fn send_json(&self, json: String);
 }
 
-/// One pane's state machine, fed by its hook events and its process exit.
+/// One pane's state machine, fed by its hook events, its screen and its process exit.
 ///
 /// It is the pane's single ordered writer: every message is sent while its own
 /// (leaf) lock is held, so a status can never overtake or follow the exit.
@@ -25,16 +30,38 @@ pub struct StatusTracker {
     out: Box<dyn StatusOut>,
 }
 
+/// A hook that may have opened a dialog.
+struct Request {
+    reason: String,
+    /// The tool call it asks about, when its hook named one.
+    key: Option<ApprovalKey>,
+    /// When its wait for the dialog began.
+    at: u64,
+    /// Its dialog was on the screen and left: answered, or behind the editor that ctrl+g opens.
+    seen: bool,
+}
+
+impl Request {
+    fn agent(&self) -> &str {
+        self.key.as_ref().map_or(MAIN_AGENT, |k| &k.agent)
+    }
+}
+
 struct Tracked {
     machine: StatusMachine,
+    screen: PaneScreen,
+    /// Requests whose dialog is awaited or open, oldest first.
+    requests: Vec<Request>,
+    /// The screen showed the dialog of a request.
+    dialog_open: bool,
+    /// Since when an open dialog is off the screen.
+    gone_at: Option<u64>,
     /// A hook request or the exit has reached this pane (D5).
     tracked: bool,
     /// `{"exited"}` has been sent; later hooks are dropped.
     finished: bool,
     /// The user closed the pane: hooks are dropped and the exit sends no status (D4).
     closed: bool,
-    /// The tool call the current `Needs Approval` waits for, when its hook named one.
-    pending: Option<ApprovalKey>,
 }
 
 impl Tracked {
@@ -43,39 +70,195 @@ impl Tracked {
     }
 
     fn apply(&mut self, signal: HookSignal, now: u64) -> bool {
-        let (signal, key) = match signal {
-            HookSignal::Apply(signal) => (signal, None),
+        match signal {
             HookSignal::ApprovalRequested { reason, key } => {
-                (Signal::ApprovalRequested(reason), key)
+                self.request(reason, key, now);
+                false
             }
-            HookSignal::ToolDone(key) if self.pending.as_ref() == Some(&key) => {
-                (Signal::ApprovalAnswered, None)
+            HookSignal::ToolDone(key) => self.drop_requests(now, |r| r.key.as_ref() == Some(&key)),
+            HookSignal::AgentDone(agent) => self.drop_requests(now, |r| r.agent() == agent),
+            HookSignal::Apply(signal) => {
+                let mut changed = false;
+                match signal {
+                    // A subagent outlives the turn, so its request does too.
+                    Signal::TurnFinished => {
+                        changed = self.drop_requests(now, |r| r.agent() == MAIN_AGENT);
+                    }
+                    Signal::ErrorOccurred(_) => self.forget_dialog(),
+                    _ => {}
+                }
+                self.machine.apply(signal, now) | changed
             }
-            HookSignal::ToolDone(_) => return false,
-        };
-        let changed = self.machine.apply(signal, now).is_some();
-        if self.machine.state() != State::NeedsApproval {
-            self.pending = None;
-        } else if self.pending.is_none() {
-            self.pending = key;
         }
-        changed
+    }
+
+    fn request(&mut self, reason: String, key: Option<ApprovalKey>, now: u64) {
+        self.drop_unconfirmed(now);
+        // PreToolUse and PermissionRequest can report one call, and a Notification names none:
+        // it repeats the request that is already waiting.
+        let repeats = self.requests.iter().any(|r| key.is_none() || r.key == key);
+        if !repeats && self.machine.takes_requests() {
+            self.requests.push(Request {
+                reason,
+                key,
+                at: now,
+                seen: false,
+            });
+        }
+    }
+
+    /// The request whose dialog is on the screen, or is expected there next.
+    fn next_request(&mut self) -> Option<&mut Request> {
+        let next = self.requests.iter().position(|r| !r.seen);
+        let last = self.requests.len().checked_sub(1);
+        next.or(last).map(|i| &mut self.requests[i])
+    }
+
+    /// Forgets the requests that are over; the open dialog then belongs to the next one, if any.
+    fn drop_requests(&mut self, now: u64, over: impl Fn(&Request) -> bool) -> bool {
+        self.requests.retain(|r| !over(r));
+        if !self.dialog_open {
+            return false;
+        }
+        match self.next_request().map(|r| r.reason.clone()) {
+            Some(reason) => self.machine.apply(Signal::DialogOpened(reason), now),
+            None => self.close_dialog(now),
+        }
+    }
+
+    /// Looks for the dialog that a request waits for.
+    fn look_for_dialog(&mut self, now: u64) -> bool {
+        if self.dialog_open {
+            return false;
+        }
+        self.drop_unconfirmed(now);
+        let Some(reason) = self.next_request().map(|r| r.reason.clone()) else {
+            return false;
+        };
+        if !self.machine.takes_requests() || !self.screen.shows_dialog() {
+            return false;
+        }
+        self.dialog_open = true;
+        self.machine.apply(Signal::DialogOpened(reason), now)
+    }
+
+    /// Looks whether the open dialog is still there.
+    fn look_for_end(&mut self, now: u64) -> bool {
+        if self.screen.shows_dialog() {
+            self.gone_at = None;
+            return false;
+        }
+        let gone_at = *self.gone_at.get_or_insert(now);
+        if now.saturating_sub(gone_at) < DIALOG_GONE_MS {
+            return false;
+        }
+        if let Some(shown) = self.next_request() {
+            shown.seen = true;
+        }
+        self.requests.retain(|r| r.key.is_some() || !r.seen);
+        // The dialogs of the others could not show before.
+        for r in &mut self.requests {
+            r.at = now;
+        }
+        self.close_dialog(now)
+    }
+
+    fn look(&mut self, now: u64) -> bool {
+        if self.dialog_open {
+            self.look_for_end(now)
+        } else {
+            self.look_for_dialog(now)
+        }
+    }
+
+    fn drop_unconfirmed(&mut self, now: u64) {
+        if !self.dialog_open {
+            self.requests
+                .retain(|r| r.seen || now.saturating_sub(r.at) <= CONFIRM_MS);
+        }
+    }
+
+    fn close_dialog(&mut self, now: u64) -> bool {
+        self.dialog_open = false;
+        self.gone_at = None;
+        self.machine.apply(Signal::DialogClosed, now)
+    }
+
+    fn forget_dialog(&mut self) {
+        self.requests.clear();
+        self.dialog_open = false;
+        self.gone_at = None;
     }
 }
 
 impl StatusTracker {
-    pub fn new(workspace: PathBuf, out: Box<dyn StatusOut>, now: u64) -> Self {
+    /// `cols` and `rows` are the size the pane's process starts with.
+    pub fn new(
+        workspace: PathBuf,
+        out: Box<dyn StatusOut>,
+        (cols, rows): (u16, u16),
+        now: u64,
+    ) -> Self {
         StatusTracker {
             inner: Mutex::new(Tracked {
                 machine: StatusMachine::new(now),
+                screen: PaneScreen::new(cols, rows),
+                requests: Vec::new(),
+                dialog_open: false,
+                gone_at: None,
                 tracked: false,
                 finished: false,
                 closed: false,
-                pending: None,
             }),
             workspace,
             out,
         }
+    }
+
+    /// `background`: whether any background task is left after this event (SRS-FR-198).
+    pub fn hook(&self, event: &Value, background: bool, now: u64) {
+        let signal = signal_of(event, &self.workspace);
+        let mut inner = self.inner.lock().unwrap();
+        if inner.silent() {
+            return;
+        }
+        let first = !inner.tracked;
+        inner.tracked = true;
+        let mut changed = inner.machine.apply(Signal::BackgroundWork(background), now);
+        if let Some(signal) = signal {
+            changed |= inner.apply(signal, now);
+        }
+        // Only output and `look_again` end a wait: a hook starts no timer.
+        changed |= inner.look_for_dialog(now);
+        if changed || first {
+            self.send(&inner);
+        }
+    }
+
+    /// Output of the pane's process. True when a dialog left the screen: call `look_again`
+    /// after `DIALOG_GONE_MS`, as no more output may follow.
+    pub fn output(&self, bytes: &[u8], now: u64) -> bool {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.silent() {
+            return false;
+        }
+        inner.screen.feed(bytes);
+        let was_gone = inner.gone_at.is_some();
+        if inner.look(now) {
+            self.send(&inner);
+        }
+        !was_gone && inner.gone_at.is_some()
+    }
+
+    pub fn look_again(&self, now: u64) {
+        let mut inner = self.inner.lock().unwrap();
+        if !inner.silent() && inner.look(now) {
+            self.send(&inner);
+        }
+    }
+
+    pub fn resize(&self, cols: u16, rows: u16) {
+        self.inner.lock().unwrap().screen.resize(cols, rows);
     }
 
     /// Sends the final status, if the exit changes it, then `{"exited": code}`.
@@ -87,25 +270,11 @@ impl StatusTracker {
         inner.finished = true;
         if !inner.closed {
             inner.tracked = true;
-            if let Some(change) = inner.machine.exit(code, now) {
-                self.out.send_json(status_json(&change, true));
+            if inner.machine.apply(Signal::Exited(code), now) {
+                self.send(&inner);
             }
         }
         self.out.send_json(exit_json(code));
-    }
-
-    /// Input written to the pane. While it waits for approval, an answer key ends
-    /// the wait, because no hook fires when the user answers a dialog (D3 c).
-    pub fn user_input(&self, data: &[u8], now: u64) {
-        let mut inner = self.inner.lock().unwrap();
-        if inner.silent() || inner.machine.state() != State::NeedsApproval || !is_answer_key(data) {
-            return;
-        }
-        if inner.apply(HookSignal::Apply(Signal::ApprovalAnswered), now) {
-            let tracked = inner.tracked;
-            self.out
-                .send_json(status_json(&inner.machine.current(), tracked));
-        }
     }
 
     /// The transcript shows the user stopped the turn, which fires no Stop hook.
@@ -115,41 +284,17 @@ impl StatusTracker {
             return;
         }
         if inner.apply(HookSignal::Apply(Signal::TurnFinished), now) {
-            let tracked = inner.tracked;
-            self.out
-                .send_json(status_json(&inner.machine.current(), tracked));
+            self.send(&inner);
         }
     }
 
     pub fn close_by_user(&self) {
         self.inner.lock().unwrap().closed = true;
     }
-}
 
-/// D3 (c): Enter, a lone Esc, Shift+Tab ("allow all edits") or a menu digit. Focus,
-/// cursor and device reports, mouse reports and arrows are other ESC sequences.
-fn is_answer_key(data: &[u8]) -> bool {
-    data.iter().any(|b| matches!(b, b'\r' | b'\n'))
-        || data == b"\x1b"
-        || data == b"\x1b[Z"
-        || matches!(data, [d] if d.is_ascii_digit())
-}
-
-impl HookSink for StatusTracker {
-    fn hook(&self, event: Value) {
-        let signal = signal_of(&event, &self.workspace);
-        let mut inner = self.inner.lock().unwrap();
-        if inner.silent() {
-            return;
-        }
-        let first = !inner.tracked;
-        inner.tracked = true;
-        let now = now_ms();
-        let changed = signal.is_some_and(|s| inner.apply(s, now));
-        if changed || first {
-            self.out
-                .send_json(status_json(&inner.machine.current(), true));
-        }
+    fn send(&self, inner: &Tracked) {
+        self.out
+            .send_json(status_json(inner.machine.current(), inner.tracked));
     }
 }
 
@@ -185,7 +330,9 @@ pub fn now_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::status::State;
     use serde_json::json;
+    use std::cell::Cell;
     use std::sync::Arc;
 
     #[derive(Clone, Default)]
@@ -197,29 +344,117 @@ mod tests {
         }
     }
 
-    impl Outbox {
+    const PERMISSION: &str =
+        " Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n\r\n tab to amend · esc to cancel";
+    const WORKING: &str = "✢ Choreographing…\r\n\r\n❯\r\n  ⏸ manual mode on · esc to interrupt";
+
+    /// A tracker with a clock, a screen and a count of background tasks the test sets.
+    struct Pane {
+        t: StatusTracker,
+        out: Outbox,
+        now: Cell<u64>,
+        background: Cell<bool>,
+    }
+
+    impl Pane {
+        fn new() -> Self {
+            let out = Outbox::default();
+            Pane {
+                t: StatusTracker::new("/work/proj".into(), Box::new(out.clone()), (120, 40), 1000),
+                out,
+                now: Cell::new(1000),
+                background: Cell::new(false),
+            }
+        }
+
+        /// Running, with nothing left to read.
+        fn running() -> Self {
+            let p = Pane::new();
+            p.prompt();
+            p.shows(WORKING);
+            p.take();
+            p
+        }
+
+        /// Waiting on the dialog of agent A, which edits `src/main.rs`.
+        fn waiting() -> Self {
+            let p = Pane::running();
+            p.tool("PermissionRequest", Some("A"), "Edit", edit_main());
+            p.shows(PERMISSION);
+            assert_eq!(p.states(), ["Needs Approval"]);
+            p
+        }
+
+        fn hook(&self, event: Value) {
+            self.t.hook(&event, self.background.get(), self.now.get());
+        }
+
+        fn named(&self, name: &str) {
+            self.hook(json!({"hook_event_name": name}));
+        }
+
+        fn prompt(&self) {
+            self.named("UserPromptSubmit");
+        }
+
+        fn tool(&self, name: &str, agent: Option<&str>, tool: &str, input: Value) {
+            let mut event =
+                json!({"hook_event_name": name, "tool_name": tool, "tool_input": input});
+            if let Some(agent) = agent {
+                event["agent_id"] = json!(agent);
+            }
+            self.hook(event);
+        }
+
+        fn notification(&self, kind: &str) {
+            self.hook(json!({"hook_event_name": "Notification", "notification_type": kind, "message": "Claude needs your permission"}));
+        }
+
+        /// Redraws the whole screen; true when the pane wants to be looked at again.
+        fn shows(&self, text: &str) -> bool {
+            self.t
+                .output(format!("\x1b[2J\x1b[H{text}").as_bytes(), self.now.get())
+        }
+
+        fn wait(&self, ms: u64) {
+            self.now.set(self.now.get() + ms);
+        }
+
+        /// The dialog leaves the screen and stays away.
+        fn answered(&self) {
+            assert!(self.shows(WORKING));
+            self.wait(DIALOG_GONE_MS);
+            self.t.look_again(self.now.get());
+        }
+
         fn take(&self) -> Vec<Value> {
-            self.0
+            self.out
+                .0
                 .lock()
                 .unwrap()
                 .drain(..)
                 .map(|s| serde_json::from_str(&s).unwrap())
                 .collect()
         }
+
+        fn states(&self) -> Vec<String> {
+            self.take()
+                .iter()
+                .map(|m| m["status"]["state"].as_str().unwrap_or("-").to_string())
+                .collect()
+        }
     }
 
-    fn tracker(now: u64) -> (StatusTracker, Outbox) {
-        let out = Outbox::default();
-        (
-            StatusTracker::new("/work/proj".into(), Box::new(out.clone()), now),
-            out,
-        )
+    const NOTHING: [&str; 0] = [];
+
+    fn edit_main() -> Value {
+        json!({"file_path": "/work/proj/src/main.rs", "old_string": "a", "new_string": "b"})
     }
 
     #[test]
     fn message_has_the_exact_shape() {
         let change = StatusChange {
-            state: crate::status::State::NeedsApproval,
+            state: State::NeedsApproval,
             since: 1760000000000,
             reason: Some("Edit src/main.rs".into()),
         };
@@ -228,79 +463,501 @@ mod tests {
             r#"{"status":{"state":"Needs Approval","since":1760000000000,"reason":"Edit src/main.rs","tracked":true}}"#
         );
         let change = StatusChange {
-            state: crate::status::State::Idle,
+            state: State::Ready,
             since: 5,
             reason: None,
         };
         assert_eq!(
             status_json(&change, false),
-            r#"{"status":{"state":"Idle","since":5,"reason":null,"tracked":false}}"#
+            r#"{"status":{"state":"Ready","since":5,"reason":null,"tracked":false}}"#
         );
     }
 
     #[test]
     fn a_hook_change_is_sent_once_with_its_time() {
-        let (t, out) = tracker(1000);
-        let before = now_ms();
-        t.hook(json!({"hook_event_name": "UserPromptSubmit"}));
-        let after = now_ms();
-        let message = out.take().pop().unwrap();
-        let since = message["status"]["since"].as_u64().unwrap();
-        assert!(before <= since && since <= after);
-        assert!(message["status"].get("reportedAt").is_none());
-
-        t.hook(json!({"hook_event_name": "UserPromptSubmit"}));
-        assert_eq!(out.take(), Vec::<Value>::new());
+        let p = Pane::new();
+        p.wait(500);
+        p.prompt();
+        p.wait(500);
+        p.prompt();
+        assert_eq!(
+            p.take(),
+            [
+                json!({"status": {"state": "Running", "since": 1500, "reason": null, "tracked": true}})
+            ]
+        );
     }
 
     #[test]
     fn first_hook_marks_the_pane_tracked_even_without_a_change() {
-        let (t, out) = tracker(1000);
-        t.hook(json!({"hook_event_name": "SessionStart", "session_id": "s"}));
+        let p = Pane::new();
+        p.named("SessionStart");
         assert_eq!(
-            out.take(),
-            [json!({"status": {"state": "Idle", "since": 1000, "reason": null, "tracked": true}})]
+            p.take(),
+            [json!({"status": {"state": "Ready", "since": 1000, "reason": null, "tracked": true}})]
         );
-
-        t.hook(json!({"hook_event_name": "SessionStart"}));
-        assert_eq!(out.take(), Vec::<Value>::new());
+        p.named("SessionStart");
+        assert_eq!(p.states(), NOTHING);
     }
 
     #[test]
-    fn changes_are_sent_and_keep_signals_are_not() {
-        let (t, out) = tracker(1000);
-        let before = now_ms();
-        t.hook(json!({"hook_event_name": "UserPromptSubmit"}));
-        let sent = out.take();
-        assert_eq!(sent.len(), 1);
-        assert_eq!(sent[0]["status"]["state"], "Running");
-        assert!(sent[0]["status"]["since"].as_u64().unwrap() >= before);
+    fn a_turn_ends_in_done_or_in_background_while_a_task_is_left() {
+        let p = Pane::running();
+        p.named("Stop");
+        assert_eq!(p.states(), ["Done"]);
 
-        t.hook(json!({
-            "hook_event_name": "PermissionRequest",
-            "tool_name": "Edit",
-            "tool_input": {"file_path": "/work/proj/src/main.rs"}
-        }));
-        let sent = out.take();
-        assert_eq!(sent.len(), 1);
-        assert_eq!(sent[0]["status"]["state"], "Needs Approval");
-        assert_eq!(sent[0]["status"]["reason"], "Edit src/main.rs");
-        assert_eq!(sent[0]["status"]["tracked"], true);
+        let p = Pane::running();
+        p.background.set(true);
+        p.named("Stop");
+        assert_eq!(p.states(), ["Background"]);
+        // The task ended by itself, which starts the turn that reads its result.
+        p.prompt();
+        p.background.set(false);
+        p.named("Stop");
+        assert_eq!(p.states(), ["Running", "Done"]);
+    }
 
-        // A prompt while waiting is a "keep" cell; an unknown event has no signal.
-        t.hook(json!({"hook_event_name": "UserPromptSubmit"}));
-        t.hook(json!({"hook_event_name": "SessionEnd"}));
-        assert_eq!(out.take(), Vec::<Value>::new());
+    /// F-I2: after a denied dialog or an Esc interrupt only `idle_prompt` follows.
+    #[test]
+    fn idle_prompt_finishes_a_turn_and_changes_nothing_after_it() {
+        let p = Pane::running();
+        p.notification("idle_prompt");
+        assert_eq!(p.states(), ["Done"]);
+        p.notification("idle_prompt");
+        assert_eq!(p.states(), NOTHING);
+    }
+
+    /// An interrupt ends the turn at once; `idle_prompt` comes only after a minute.
+    #[test]
+    fn an_interrupt_finishes_the_turn() {
+        let p = Pane::running();
+        p.t.turn_interrupted(2000);
+        assert_eq!(p.states(), ["Done"]);
+        p.t.turn_interrupted(3000);
+        assert_eq!(p.states(), NOTHING);
+    }
+
+    mod approval {
+        use super::*;
+
+        #[test]
+        fn a_request_waits_for_its_dialog() {
+            let p = Pane::running();
+            p.tool("PermissionRequest", None, "Edit", edit_main());
+            assert_eq!(p.states(), NOTHING);
+            p.wait(1000);
+            p.shows(PERMISSION);
+            assert_eq!(
+                p.take(),
+                [
+                    json!({"status": {"state": "Needs Approval", "since": 2000, "reason": "Edit src/main.rs", "tracked": true}})
+                ]
+            );
+        }
+
+        #[test]
+        fn a_dialog_already_on_the_screen_confirms_the_request_at_once() {
+            let p = Pane::running();
+            p.shows(PERMISSION);
+            assert_eq!(p.states(), NOTHING);
+            p.notification("permission_prompt");
+            assert_eq!(p.states(), ["Needs Approval"]);
+        }
+
+        #[test]
+        fn a_question_a_plan_and_an_elicitation_wait_for_their_dialogs() {
+            let p = Pane::running();
+            p.tool(
+                "PreToolUse",
+                None,
+                "AskUserQuestion",
+                json!({"questions": []}),
+            );
+            p.shows("  ↑/↓ to navigate · enter to select · esc to cancel");
+            assert_eq!(p.take()[0]["status"]["reason"], "Question");
+
+            let p = Pane::running();
+            p.tool("PreToolUse", None, "ExitPlanMode", json!({"plan": "1. x"}));
+            p.tool(
+                "PermissionRequest",
+                None,
+                "ExitPlanMode",
+                json!({"plan": "1. x"}),
+            );
+            p.shows(" Would you like to proceed?");
+            assert_eq!(p.take()[0]["status"]["reason"], "Plan");
+
+            let p = Pane::running();
+            p.notification("elicitation_dialog");
+            p.shows(" Esc to cancel");
+            assert_eq!(p.states(), ["Needs Approval"]);
+        }
+
+        #[test]
+        fn a_tool_that_runs_without_asking_never_needs_approval() {
+            let p = Pane::running();
+            p.tool("PermissionRequest", None, "Edit", edit_main());
+            p.shows(WORKING);
+            p.tool("PostToolUse", None, "Edit", edit_main());
+            p.shows(PERMISSION);
+            assert_eq!(p.states(), NOTHING);
+        }
+
+        #[test]
+        fn a_dialog_after_ten_seconds_is_not_the_requested_one() {
+            for (late, states) in [(CONFIRM_MS, 1), (CONFIRM_MS + 1, 0)] {
+                let p = Pane::running();
+                p.tool("PermissionRequest", None, "Edit", edit_main());
+                p.wait(late);
+                p.shows(PERMISSION);
+                assert_eq!(p.states().len(), states, "{late}");
+            }
+        }
+
+        #[test]
+        fn a_dialog_nobody_asked_for_changes_nothing() {
+            let p = Pane::running();
+            p.shows(PERMISSION);
+            assert_eq!(p.states(), NOTHING);
+        }
+
+        #[test]
+        fn an_answered_dialog_returns_to_running() {
+            let p = Pane::waiting();
+            p.answered();
+            assert_eq!(p.states(), ["Running"]);
+        }
+
+        #[test]
+        fn a_redraw_in_pieces_keeps_the_wait_and_its_start() {
+            let p = Pane::waiting();
+            assert!(p.shows(""));
+            // Only the first piece without the dialog asks for another look.
+            assert!(!p.shows(" Bash command"));
+            p.wait(DIALOG_GONE_MS - 1);
+            p.t.look_again(p.now.get());
+            p.shows(PERMISSION);
+            p.wait(5000);
+            p.t.look_again(p.now.get());
+            // The next time it leaves, the full time counts again.
+            assert!(p.shows(""));
+            p.t.look_again(p.now.get());
+            assert_eq!(p.states(), NOTHING);
+        }
+
+        #[test]
+        fn the_second_question_of_a_dialog_keeps_the_wait() {
+            let p = Pane::running();
+            p.tool(
+                "PreToolUse",
+                None,
+                "AskUserQuestion",
+                json!({"questions": [1, 2]}),
+            );
+            p.shows("  Dùng thư viện nào?\r\n  ↑/↓ to navigate · enter to select · esc to cancel");
+            p.take();
+            p.wait(5000);
+            p.shows("  Chạy test ở đâu?\r\n  ↑/↓ to navigate · enter to select · esc to cancel");
+            p.wait(5000);
+            p.t.look_again(p.now.get());
+            assert_eq!(p.states(), NOTHING);
+        }
+
+        #[test]
+        fn the_call_it_asked_about_ends_the_wait() {
+            for name in ["PostToolUse", "PostToolUseFailure", "PermissionDenied"] {
+                let p = Pane::waiting();
+                // Key fields in another order are the same tool call.
+                let input = json!({"new_string": "b", "old_string": "a", "file_path": "/work/proj/src/main.rs"});
+                p.tool(name, Some("A"), "Edit", input);
+                assert_eq!(p.states(), ["Running"], "{name}");
+            }
+        }
+
+        /// F-I1: other agents' tool events leave an open dialog alone.
+        #[test]
+        fn other_calls_do_not_end_the_wait() {
+            let p = Pane::waiting();
+            let read = json!({"file_path": "/work/proj/README.md"});
+            p.tool("PreToolUse", Some("B"), "Read", read.clone());
+            p.tool("PostToolUse", Some("B"), "Read", read.clone());
+            p.tool("PostToolUseFailure", Some("B"), "Read", read);
+            p.tool("PostToolUse", None, "Edit", edit_main());
+            p.tool("PermissionDenied", Some("B"), "Edit", edit_main());
+            assert_eq!(p.states(), NOTHING);
+        }
+
+        #[test]
+        fn the_next_waiting_request_takes_over_the_open_dialog() {
+            let p = Pane::waiting();
+            p.wait(60_000);
+            p.tool(
+                "PermissionRequest",
+                Some("B"),
+                "Bash",
+                json!({"command": "ls"}),
+            );
+            p.wait(60_000);
+            p.tool("PostToolUse", Some("A"), "Edit", edit_main());
+            assert_eq!(
+                p.take(),
+                [
+                    json!({"status": {"state": "Needs Approval", "since": 1000, "reason": "Bash ls", "tracked": true}})
+                ]
+            );
+            p.answered();
+            assert_eq!(p.states(), ["Running"]);
+        }
+
+        #[test]
+        fn a_call_that_ends_before_any_dialog_leaves_the_next_request_waiting() {
+            let p = Pane::running();
+            p.tool("PermissionRequest", Some("A"), "Edit", edit_main());
+            p.tool(
+                "PermissionRequest",
+                Some("B"),
+                "Bash",
+                json!({"command": "ls"}),
+            );
+            p.tool("PostToolUse", Some("A"), "Edit", edit_main());
+            assert_eq!(p.states(), NOTHING);
+            p.shows(PERMISSION);
+            assert_eq!(p.take()[0]["status"]["reason"], "Bash ls");
+        }
+
+        #[test]
+        fn another_call_leaves_a_dialog_that_outlived_the_turn() {
+            let p = Pane::waiting();
+            p.background.set(true);
+            p.named("Stop");
+            p.tool("PostToolUse", Some("B"), "Edit", edit_main());
+            assert_eq!(p.states(), NOTHING);
+        }
+
+        #[test]
+        fn a_notification_of_a_known_request_adds_none() {
+            let p = Pane::waiting();
+            p.wait(6000);
+            p.notification("permission_prompt");
+            p.tool("PostToolUse", Some("A"), "Edit", edit_main());
+            assert_eq!(p.states(), ["Running"]);
+        }
+
+        /// Measured on 2.1.349: ctrl+g clears the screen, and the plan is drawn again without a hook.
+        #[test]
+        fn a_dialog_that_comes_back_from_the_editor_waits_again() {
+            let p = Pane::running();
+            let plan = json!({"plan": "1. x"});
+            p.tool("PreToolUse", None, "ExitPlanMode", plan.clone());
+            p.tool("PermissionRequest", None, "ExitPlanMode", plan.clone());
+            p.shows(" Would you like to proceed?");
+            p.answered();
+            assert_eq!(p.states(), ["Needs Approval", "Running"]);
+
+            p.shows(" Would you like to proceed?");
+            assert_eq!(p.take()[0]["status"]["reason"], "Plan");
+            p.answered();
+            p.wait(60_000);
+            p.shows(" Would you like to proceed?");
+            assert_eq!(p.states(), ["Running", "Needs Approval"]);
+
+            p.answered();
+            p.tool("PostToolUse", None, "ExitPlanMode", plan);
+            p.shows(PERMISSION);
+            assert_eq!(p.states(), ["Running"]);
+        }
+
+        #[test]
+        fn a_request_is_over_with_its_turn_or_its_agent() {
+            for (agent, end) in [
+                (None, json!({"hook_event_name": "Stop"})),
+                (
+                    Some("A"),
+                    json!({"hook_event_name": "SubagentStop", "agent_id": "A"}),
+                ),
+            ] {
+                let p = Pane::running();
+                p.tool("PermissionRequest", agent, "Edit", edit_main());
+                p.shows(PERMISSION);
+                p.answered();
+                p.hook(end);
+                p.prompt();
+                p.take();
+                p.shows(PERMISSION);
+                assert_eq!(p.states(), NOTHING, "{agent:?}");
+            }
+        }
+
+        #[test]
+        fn another_agents_end_leaves_the_wait() {
+            let p = Pane::waiting();
+            p.hook(json!({"hook_event_name": "SubagentStop", "agent_id": "B"}));
+            assert_eq!(p.states(), NOTHING);
+            p.hook(json!({"hook_event_name": "SubagentStop", "agent_id": "A"}));
+            assert_eq!(p.states(), ["Running"]);
+        }
+
+        #[test]
+        fn a_request_without_a_call_is_over_with_its_dialog() {
+            let p = Pane::running();
+            p.notification("elicitation_dialog");
+            p.shows(PERMISSION);
+            p.answered();
+            p.shows(PERMISSION);
+            assert_eq!(p.states(), ["Needs Approval", "Running"]);
+        }
+
+        #[test]
+        fn the_next_dialog_may_come_long_after_its_request() {
+            let p = Pane::waiting();
+            let ls = json!({"command": "ls"});
+            p.tool("PermissionRequest", Some("B"), "Bash", ls);
+            p.wait(60_000);
+            p.answered();
+            assert_eq!(p.states(), ["Running"]);
+            p.wait(CONFIRM_MS - DIALOG_GONE_MS);
+            p.shows(PERMISSION);
+            assert_eq!(p.take()[0]["status"]["reason"], "Bash ls");
+        }
+
+        /// The conversation can hold the words of a dialog, and they stay on the screen.
+        #[test]
+        fn words_left_on_the_screen_do_not_outlive_the_turn() {
+            let ends: [fn(&Pane); 3] = [
+                |p| p.named("Stop"),
+                |p| p.notification("idle_prompt"),
+                |p| p.t.turn_interrupted(p.now.get()),
+            ];
+            for end in ends {
+                for keyed in [true, false] {
+                    let p = Pane::running();
+                    if keyed {
+                        p.tool("PermissionRequest", None, "Edit", edit_main());
+                    } else {
+                        p.notification("permission_prompt");
+                    }
+                    p.shows(PERMISSION);
+                    p.take();
+                    end(&p);
+                    assert_eq!(p.states(), ["Done"]);
+                    p.shows(PERMISSION);
+                    assert_eq!(p.states(), NOTHING);
+                }
+            }
+        }
+
+        #[test]
+        fn a_hook_after_the_dialog_was_cut_off_still_leaves_another_look() {
+            let p = Pane::waiting();
+            p.shows(&format!("{PERMISSION}{}", "\r\n".repeat(20)));
+            p.t.resize(120, 5);
+            p.named("SessionStart");
+            assert!(p.shows(WORKING));
+        }
+
+        #[test]
+        fn a_background_subagent_asks_after_the_turn() {
+            let p = Pane::running();
+            p.background.set(true);
+            p.named("Stop");
+            p.tool(
+                "PermissionRequest",
+                Some("A"),
+                "Bash",
+                json!({"command": "curl"}),
+            );
+            p.shows(PERMISSION);
+            p.answered();
+            assert_eq!(p.states(), ["Background", "Needs Approval", "Background"]);
+        }
+
+        #[test]
+        fn a_subagents_request_outlives_the_turn_and_the_main_agents_does_not() {
+            for (agent, states) in [
+                (Some("A"), vec!["Background", "Needs Approval"]),
+                (None, vec!["Background"]),
+            ] {
+                let p = Pane::running();
+                p.background.set(true);
+                p.tool("PermissionRequest", agent, "Edit", edit_main());
+                p.named("Stop");
+                p.shows(PERMISSION);
+                assert_eq!(p.states(), states, "{agent:?}");
+            }
+        }
+
+        #[test]
+        fn a_turn_that_finishes_under_the_dialog_keeps_the_wait() {
+            let p = Pane::waiting();
+            p.background.set(true);
+            p.named("Stop");
+            assert_eq!(p.states(), NOTHING);
+            p.answered();
+            assert_eq!(p.states(), ["Background"]);
+        }
+
+        #[test]
+        fn a_request_is_not_taken_in_done_or_error() {
+            for end in ["Stop", "StopFailure"] {
+                let p = Pane::running();
+                p.named(end);
+                p.take();
+                p.tool("PermissionRequest", None, "Edit", edit_main());
+                p.shows(PERMISSION);
+                assert_eq!(p.states(), NOTHING, "{end}");
+                // Nor is it kept for the next turn.
+                p.prompt();
+                assert_eq!(p.states(), ["Running"], "{end}");
+            }
+        }
+
+        #[test]
+        fn a_service_error_ends_the_wait() {
+            let p = Pane::waiting();
+            p.hook(json!({"hook_event_name": "StopFailure", "error": "overloaded"}));
+            p.prompt();
+            p.shows(PERMISSION);
+            assert_eq!(p.states(), ["Error", "Running"]);
+            p.tool("PermissionRequest", None, "Edit", edit_main());
+            assert_eq!(p.states(), ["Needs Approval"]);
+        }
+
+        #[test]
+        fn a_request_left_over_in_done_waits_for_the_next_turn() {
+            let p = Pane::running();
+            p.tool("PermissionRequest", Some("A"), "Edit", edit_main());
+            p.named("Stop");
+            p.shows(PERMISSION);
+            assert_eq!(p.states(), ["Done"]);
+            p.prompt();
+            assert_eq!(p.states(), ["Needs Approval"]);
+        }
+
+        #[test]
+        fn a_prompt_while_waiting_keeps_the_wait() {
+            let p = Pane::waiting();
+            p.prompt();
+            assert_eq!(p.states(), NOTHING);
+        }
+
+        #[test]
+        fn the_dialog_is_still_seen_after_a_resize() {
+            let p = Pane::waiting();
+            p.t.resize(120, 60);
+            // More rows than the 40 the pane started with.
+            p.shows(&format!(" esc to cancel{}", "\r\n".repeat(50)));
+            p.wait(5000);
+            p.t.look_again(p.now.get());
+            assert_eq!(p.states(), NOTHING);
+        }
     }
 
     #[test]
     fn exit_code_zero_ends_the_session() {
-        let (t, out) = tracker(1000);
-        t.hook(json!({"hook_event_name": "SessionStart"}));
-        out.take();
-        t.exited(Some(0), 2000);
+        let p = Pane::running();
+        p.t.exited(Some(0), 2000);
         assert_eq!(
-            out.take(),
+            p.take(),
             [
                 json!({"status": {"state": "Ended", "since": 2000, "reason": null, "tracked": true}}),
                 json!({"exited": 0})
@@ -308,335 +965,49 @@ mod tests {
         );
     }
 
+    /// F-M2: the app saw the exit, so an untracked pane's crash shows too.
     #[test]
-    fn killed_process_is_an_error() {
-        let (t, out) = tracker(1000);
-        t.exited(None, 2000);
-        assert_eq!(
-            out.take(),
-            [
-                json!({"status": {"state": "Error", "since": 2000, "reason": "killed", "tracked": true}}),
-                json!({"exited": null})
-            ]
-        );
-    }
-
-    #[test]
-    fn exit_without_a_change_still_sends_exited() {
-        let (t, out) = tracker(1000);
-        t.hook(json!({"hook_event_name": "StopFailure", "error": "overloaded"}));
-        out.take();
-        // Error + killed is a keep cell: no status, only the exit.
-        t.exited(None, 2000);
-        assert_eq!(out.take(), [json!({"exited": null})]);
+    fn an_abnormal_exit_interrupts_even_an_untracked_pane() {
+        for code in [None, Some(3)] {
+            let p = Pane::new();
+            p.t.exited(code, 2000);
+            assert_eq!(
+                p.take(),
+                [
+                    json!({"status": {"state": "Interrupted", "since": 2000, "reason": null, "tracked": true}}),
+                    json!({"exited": code})
+                ]
+            );
+        }
     }
 
     /// RULE-08 / R3: nothing may follow `{"exited"}`, or a finished pane would
     /// come back highlighted.
     #[test]
     fn nothing_is_sent_after_the_exit() {
-        let (t, out) = tracker(1000);
-        t.exited(Some(0), 2000);
-        out.take();
-
-        t.hook(json!({"hook_event_name": "SessionStart"}));
-        t.hook(json!({"hook_event_name": "UserPromptSubmit"}));
-        t.exited(None, 3000);
-        assert_eq!(out.take(), Vec::<Value>::new());
+        let p = Pane::waiting();
+        p.t.exited(Some(0), 2000);
+        p.take();
+        p.prompt();
+        assert!(!p.shows(WORKING));
+        p.t.look_again(9000);
+        p.t.turn_interrupted(9000);
+        p.t.exited(None, 9000);
+        assert_eq!(p.take(), Vec::<Value>::new());
     }
 
-    fn states(out: &Outbox) -> Vec<String> {
-        out.take()
-            .iter()
-            .map(|m| m["status"]["state"].as_str().unwrap_or("-").to_string())
-            .collect()
-    }
-
-    fn tool_event(name: &str, agent: Option<&str>, tool: &str, input: Value) -> Value {
-        let mut event = json!({"hook_event_name": name, "tool_name": tool, "tool_input": input});
-        if let Some(agent) = agent {
-            event["agent_id"] = json!(agent);
-        }
-        event
-    }
-
-    /// Running, then `Needs Approval` for agent A editing `src/main.rs`.
-    fn waiting_for_agent_a() -> (StatusTracker, Outbox) {
-        let (t, out) = tracker(1000);
-        t.hook(json!({"hook_event_name": "UserPromptSubmit"}));
-        t.hook(tool_event(
-            "PermissionRequest",
-            Some("A"),
-            "Edit",
-            json!({"file_path": "/work/proj/src/main.rs", "old_string": "a", "new_string": "b"}),
-        ));
-        assert_eq!(states(&out), ["Running", "Needs Approval"]);
-        (t, out)
-    }
-
-    /// F-I1: other agents' tool events leave a pending approval alone.
-    #[test]
-    fn other_agents_tool_events_do_not_answer_a_pending_approval() {
-        let (t, out) = waiting_for_agent_a();
-        let read = json!({"file_path": "/work/proj/README.md"});
-        t.hook(tool_event("PreToolUse", Some("B"), "Read", read.clone()));
-        t.hook(tool_event("PostToolUse", Some("B"), "Read", read.clone()));
-        t.hook(tool_event("PostToolUseFailure", Some("B"), "Read", read));
-        // Same agent, other tool call: not the one waiting either.
-        t.hook(tool_event(
-            "PostToolUse",
-            Some("A"),
-            "Edit",
-            json!({"file_path": "/work/proj/other.rs"}),
-        ));
-        t.hook(tool_event(
-            "PreToolUse",
-            None,
-            "Bash",
-            json!({"command": "ls"}),
-        ));
-        assert_eq!(states(&out), Vec::<String>::new());
-
-        // Key fields in another order are the same tool call.
-        t.hook(tool_event(
-            "PostToolUse",
-            Some("A"),
-            "Edit",
-            json!({"new_string": "b", "old_string": "a", "file_path": "/work/proj/src/main.rs"}),
-        ));
-        assert_eq!(states(&out), ["Running"]);
-    }
-
-    #[test]
-    fn a_failed_matching_tool_call_answers_too() {
-        let (t, out) = waiting_for_agent_a();
-        t.hook(tool_event(
-            "PostToolUseFailure",
-            Some("A"),
-            "Edit",
-            json!({"file_path": "/work/proj/src/main.rs", "old_string": "a", "new_string": "b"}),
-        ));
-        assert_eq!(states(&out), ["Running"]);
-    }
-
-    #[test]
-    fn the_main_agent_is_keyed_without_an_agent_id() {
-        let (t, out) = tracker(1000);
-        t.hook(json!({"hook_event_name": "UserPromptSubmit"}));
-        t.hook(tool_event(
-            "PermissionRequest",
-            None,
-            "Bash",
-            json!({"command": "npm test"}),
-        ));
-        t.hook(tool_event(
-            "PostToolUse",
-            Some("A"),
-            "Bash",
-            json!({"command": "npm test"}),
-        ));
-        assert_eq!(states(&out), ["Running", "Needs Approval"]);
-        t.hook(tool_event(
-            "PostToolUse",
-            None,
-            "Bash",
-            json!({"command": "npm test"}),
-        ));
-        assert_eq!(states(&out), ["Running"]);
-    }
-
-    #[test]
-    fn a_question_is_answered_by_its_own_tool_call() {
-        let (t, out) = tracker(1000);
-        let input = json!({"questions": [{"question": "Which?"}]});
-        t.hook(json!({"hook_event_name": "UserPromptSubmit"}));
-        t.hook(tool_event(
-            "PreToolUse",
-            None,
-            "AskUserQuestion",
-            input.clone(),
-        ));
-        assert_eq!(states(&out), ["Running", "Needs Approval"]);
-        t.hook(tool_event("PostToolUse", None, "AskUserQuestion", input));
-        assert_eq!(states(&out), ["Running"]);
-    }
-
-    #[test]
-    fn a_keyless_request_keeps_the_pending_key() {
-        let (t, out) = waiting_for_agent_a();
-        t.hook(json!({"hook_event_name": "Notification", "notification_type": "permission_prompt", "message": "Claude needs your permission"}));
-        assert_eq!(states(&out), Vec::<String>::new());
-        t.hook(tool_event(
-            "PostToolUse",
-            Some("A"),
-            "Edit",
-            json!({"file_path": "/work/proj/src/main.rs", "old_string": "a", "new_string": "b"}),
-        ));
-        assert_eq!(states(&out), ["Running"]);
-    }
-
-    #[test]
-    fn the_pending_key_is_dropped_when_the_wait_ends() {
-        let (t, out) = waiting_for_agent_a();
-        let input =
-            json!({"file_path": "/work/proj/src/main.rs", "old_string": "a", "new_string": "b"});
-        t.hook(json!({"hook_event_name": "Stop"}));
-        t.hook(json!({"hook_event_name": "UserPromptSubmit"}));
-        // A keyless wait: the old key must not answer it.
-        t.hook(
-            json!({"hook_event_name": "Notification", "notification_type": "permission_prompt"}),
-        );
-        t.hook(tool_event("PostToolUse", Some("A"), "Edit", input));
-        assert_eq!(states(&out), ["Idle", "Running", "Needs Approval"]);
-    }
-
-    #[test]
-    fn permission_denied_answers_only_its_own_pending_approval() {
-        let input =
-            json!({"file_path": "/work/proj/src/main.rs", "old_string": "a", "new_string": "b"});
-        let (t, out) = waiting_for_agent_a();
-        t.hook(tool_event(
-            "PermissionDenied",
-            Some("B"),
-            "Edit",
-            input.clone(),
-        ));
-        assert_eq!(states(&out), Vec::<&str>::new());
-        t.hook(tool_event("PermissionDenied", Some("A"), "Edit", input));
-        assert_eq!(states(&out), ["Running"]);
-    }
-
-    /// F-I2: after a denied dialog or an Esc interrupt only `idle_prompt` follows.
-    #[test]
-    fn idle_prompt_finishes_the_turn() {
-        let (t, out) = tracker(1000);
-        let idle = json!({"hook_event_name": "Notification", "notification_type": "idle_prompt", "message": "Claude is waiting for your input"});
-        t.hook(json!({"hook_event_name": "UserPromptSubmit"}));
-        t.hook(idle.clone());
-        assert_eq!(states(&out), ["Running", "Idle"]);
-
-        let (t, out) = waiting_for_agent_a();
-        t.hook(idle);
-        assert_eq!(states(&out), ["Idle"]);
-    }
-
-    /// An interrupt ends the turn at once; `idle_prompt` comes only after a minute.
-    #[test]
-    fn an_interrupt_finishes_the_turn() {
-        let (t, out) = tracker(1000);
-        t.hook(json!({"hook_event_name": "UserPromptSubmit"}));
-        t.turn_interrupted(2000);
-        assert_eq!(states(&out), ["Running", "Idle"]);
-
-        let (t, out) = waiting_for_agent_a();
-        t.turn_interrupted(2000);
-        assert_eq!(states(&out), ["Idle"]);
-    }
-
-    #[test]
-    fn an_interrupt_while_idle_or_ended_sends_nothing() {
-        let (t, out) = tracker(1000);
-        t.turn_interrupted(2000);
-        assert_eq!(out.take(), Vec::<Value>::new());
-
-        let (t, out) = tracker(1000);
-        t.hook(json!({"hook_event_name": "UserPromptSubmit"}));
-        t.exited(Some(0), 1500);
-        out.take();
-        t.turn_interrupted(2000);
-        assert_eq!(out.take(), Vec::<Value>::new());
-    }
-
-    /// F-I3: no hook fires when the user answers a dialog; the key they press does.
-    #[test]
-    fn an_answer_key_typed_while_waiting_answers_the_approval() {
-        for key in [&b"1"[..], b"\r", b"\x1b", b"y\r", b"\n", b"\x1b[Z"] {
-            let (t, out) = waiting_for_agent_a();
-            t.user_input(key, 5000);
-            assert_eq!(
-                out.take(),
-                [
-                    json!({"status": {"state": "Running", "since": 5000, "reason": null, "tracked": true}})
-                ],
-                "{key:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn terminal_reports_and_other_keys_do_not_answer() {
-        let (t, out) = waiting_for_agent_a();
-        for data in [
-            &b"\x1b[I"[..],
-            b"\x1b[O",
-            b"\x1b[12;5R",
-            b"\x1b[?1;2c",
-            b"\x1b[A",
-            b"\x1b[B",
-            b"\x1b[M #!",
-            b"\x1b[<0;10;5M",
-            b"\x1b[200~pasted\x1b[201~",
-            b"x",
-            b"12",
-            b"",
-        ] {
-            t.user_input(data, 5000);
-        }
-        assert_eq!(out.take(), Vec::<Value>::new());
-    }
-
-    #[test]
-    fn input_outside_a_wait_sends_nothing() {
-        let (t, out) = tracker(1000);
-        t.hook(json!({"hook_event_name": "UserPromptSubmit"}));
-        out.take();
-        t.user_input(b"\r", 5000);
-        t.user_input(b"1", 5000);
-        assert_eq!(out.take(), Vec::<Value>::new());
-    }
-
-    /// Once answered by a key, the tool's own `PostToolUse` must not re-arm anything.
-    #[test]
-    fn a_key_answer_clears_the_pending_key() {
-        let (t, out) = waiting_for_agent_a();
-        t.user_input(b"1", 5000);
-        t.hook(
-            json!({"hook_event_name": "Notification", "notification_type": "permission_prompt"}),
-        );
-        t.hook(tool_event(
-            "PostToolUse",
-            Some("A"),
-            "Edit",
-            json!({"file_path": "/work/proj/src/main.rs", "old_string": "a", "new_string": "b"}),
-        ));
-        assert_eq!(states(&out), ["Running", "Needs Approval"]);
-    }
-
-    /// F-M3: a pane the user closed must not flash `Error · killed` on its way out.
+    /// F-M3: a pane the user closed must not flash a status on its way out.
     #[test]
     fn a_pane_closed_by_the_user_sends_only_the_exit() {
-        let (t, out) = waiting_for_agent_a();
-        t.close_by_user();
-        t.hook(json!({"hook_event_name": "Stop"}));
-        t.user_input(b"\r", 5000);
-        t.exited(None, 6000);
-        assert_eq!(out.take(), [json!({"exited": null})]);
-        t.exited(None, 7000);
-        assert_eq!(out.take(), Vec::<Value>::new());
-    }
-
-    /// F-M2: the app saw the exit, so an untracked pane's crash gets highlighted.
-    #[test]
-    fn an_exit_marks_an_untracked_pane_tracked() {
-        let (t, out) = tracker(1000);
-        t.exited(Some(3), 2000);
-        assert_eq!(
-            out.take(),
-            [
-                json!({"status": {"state": "Error", "since": 2000, "reason": "exit code 3", "tracked": true}}),
-                json!({"exited": 3})
-            ]
-        );
+        let p = Pane::waiting();
+        p.t.close_by_user();
+        p.named("Stop");
+        assert!(!p.shows(WORKING));
+        p.t.look_again(9000);
+        p.t.exited(None, 9000);
+        assert_eq!(p.take(), [json!({"exited": null})]);
+        p.t.exited(None, 9500);
+        assert_eq!(p.take(), Vec::<Value>::new());
     }
 
     #[test]

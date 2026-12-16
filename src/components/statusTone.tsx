@@ -5,7 +5,42 @@ import { ICON, ICON_SM } from "./icon";
 // Class names are written out in full so Tailwind can see them.
 // `dot`: the 8px dot of the small mark; `round` and `glyph`: the coloured glyph in a 28px slot;
 // `chip`: the count on a workspace row; `pill`: the state chip of the pane header; `word`: the status word on --card (SRS-NFR-014).
-export const tone: Record<SessionState, { dot: string; round: string; glyph?: IconComponent; chip: string; pill: string; word: string }> = {
+type Tone = { dot: string; round: string; glyph?: IconComponent; chip: string; pill: string; word: string };
+
+const BUSY: Tone = {
+  dot: "dot dot-busy",
+  round: "state-icon state-icon-busy",
+  glyph: Running,
+  chip: "chip chip-idle",
+  pill: "chip chip-busy",
+  word: "w-busy",
+};
+
+const READY: Tone = {
+  dot: "dot dot-ready",
+  round: "state-icon state-icon-ready",
+  glyph: Check,
+  chip: "chip chip-idle",
+  pill: "chip chip-ready",
+  word: "w-ready",
+};
+
+const MUTED_TONE: Tone = {
+  dot: "dot dot-ended",
+  round: "state-icon state-icon-muted",
+  glyph: Ended,
+  chip: "chip chip-idle",
+  pill: "chip chip-idle",
+  word: "sub",
+};
+
+export const tone: Record<SessionState, Tone> = {
+  Running: BUSY,
+  Background: BUSY,
+  Done: READY,
+  Ready: READY,
+  Interrupted: MUTED_TONE,
+  Ended: MUTED_TONE,
   "Needs Approval": {
     dot: "dot dot-app",
     round: "state-icon state-icon-app",
@@ -14,14 +49,6 @@ export const tone: Record<SessionState, { dot: string; round: string; glyph?: Ic
     pill: "chip chip-app",
     word: "w-app",
   },
-  Running: {
-    dot: "dot dot-busy",
-    round: "state-icon state-icon-busy",
-    glyph: Running,
-    chip: "chip chip-idle",
-    pill: "chip chip-busy",
-    word: "w-busy",
-  },
   Error: {
     dot: "dot dot-err",
     round: "state-icon state-icon-err",
@@ -29,22 +56,6 @@ export const tone: Record<SessionState, { dot: string; round: string; glyph?: Ic
     chip: "chip chip-err",
     pill: "chip chip-err",
     word: "w-err",
-  },
-  Idle: {
-    dot: "dot dot-ready",
-    round: "state-icon state-icon-ready",
-    glyph: Check,
-    chip: "chip chip-idle",
-    pill: "chip chip-ready",
-    word: "w-ready",
-  },
-  Ended: {
-    dot: "dot dot-ended",
-    round: "state-icon state-icon-muted",
-    glyph: Ended,
-    chip: "chip chip-idle",
-    pill: "chip chip-idle",
-    word: "sub",
   },
 };
 

@@ -16,7 +16,7 @@ use crate::commands::AppState;
 use crate::hooks::{HookServer, HookSink, hook_settings_value};
 use crate::launcher::{find_claude, login_shell_path_with, session_env};
 use crate::pane_chat::{PaneChat, reported_session, send_unreadable};
-use crate::pane_status::{StatusOut, StatusTracker, exit_json, now_ms};
+use crate::pane_status::{DIALOG_GONE_MS, StatusOut, StatusTracker, exit_json, now_ms};
 use crate::panes::{OpenError, PaneId, SessionId, Spawner, Start, close_in_parallel, new_id, resume_id};
 use crate::settings::{Settings, SettingsStore};
 use crate::pty::{OutputSink, PaneProcess, ProcessKiller, PtySession, SpawnSpec};
@@ -592,6 +592,7 @@ impl Wiring for PaneWiring<'_> {
         let tracker = Arc::new(StatusTracker::new(
             workspace.path.clone(),
             Box::new(ChannelStatus(self.output.clone())),
+            (self.cols, self.rows),
             now_ms(),
         ));
         let spawner = PtySpawner {
@@ -835,6 +836,7 @@ impl Spawner for PtySpawner<'_> {
                 chat: chat.clone(),
                 activity: activity.clone(),
                 book: self.book.clone(),
+                counting: Mutex::new(()),
             };
             server.register(&token, Arc::new(sink));
             let status_token = uuid::Uuid::new_v4().to_string();
@@ -930,9 +932,9 @@ impl OutputSink for ShellChannelSink {
     }
 }
 
-/// Output as raw bytes; the exit goes through the tracker, which sends the final
-/// status and then `{"exited": code}` as the last message on the same channel,
-/// so it can neither be missed nor overtake output.
+/// Output as raw bytes, which the tracker also reads for dialogs; the exit goes through the
+/// tracker, which sends the final status and then `{"exited": code}` as the last message on
+/// the same channel, so it can neither be missed nor overtake output.
 struct ChannelSink {
     channel: Channel<InvokeResponseBody>,
     tracker: Arc<StatusTracker>,
@@ -940,7 +942,18 @@ struct ChannelSink {
 
 impl OutputSink for ChannelSink {
     fn output(&self, chunk: Vec<u8>) {
+        let dialog_left = self.tracker.output(&chunk, now_ms());
         let _ = self.channel.send(InvokeResponseBody::Raw(chunk));
+        if dialog_left {
+            let tracker = self.tracker.clone();
+            // Without the thread the next output ends the wait.
+            let _ = std::thread::Builder::new()
+                .name("dialog-gone".into())
+                .spawn(move || {
+                    std::thread::sleep(Duration::from_millis(DIALOG_GONE_MS + 20));
+                    tracker.look_again(now_ms());
+                });
+        }
     }
 
     fn exited(&self, code: Option<i32>) {
@@ -957,24 +970,31 @@ impl StatusOut for ChannelStatus {
     }
 }
 
-/// The pane's hook sink: the tracker sees the event first, so status timing is as before.
+/// The pane's hook sink. The activity sees the event first: it counts the background tasks
+/// that a finished turn's state depends on.
 struct PaneHooks {
     tracker: Arc<StatusTracker>,
     follower: Arc<SessionFollower>,
     chat: Option<Arc<PaneChat>>,
     activity: Arc<PaneActivity>,
     book: BookRun,
+    /// Held over both readers: a subagent's hooks come on another connection, and an older
+    /// count must not reach the tracker last.
+    counting: Mutex<()>,
 }
 
 impl HookSink for PaneHooks {
     fn hook(&self, event: serde_json::Value) {
-        self.tracker.hook(event.clone());
+        {
+            let _counting = self.counting.lock().unwrap();
+            let background = self.activity.hook(&event);
+            self.tracker.hook(&event, background, now_ms());
+        }
         self.follower.follow(&event);
         self.book.hook(&event);
         if let Some(chat) = &self.chat {
             chat.follow(&event);
         }
-        self.activity.hook(&event);
     }
 }
 
@@ -1036,7 +1056,7 @@ impl SessionFollower {
     }
 }
 
-/// A pane process that tells its tracker about input and a close by the user, and
+/// A pane process that tells its tracker about its size and a close by the user, and
 /// drops its hook and status line tokens and stops its Chat feed when it closes.
 struct TrackedProcess {
     inner: QueuedProcess,
@@ -1061,11 +1081,11 @@ impl TrackedProcess {
 
 impl PaneProcess for TrackedProcess {
     fn write(&mut self, data: &[u8]) -> io::Result<()> {
-        self.tracker.user_input(data, now_ms());
         self.inner.write(data)
     }
 
     fn resize(&mut self, cols: u16, rows: u16) -> io::Result<()> {
+        self.tracker.resize(cols, rows);
         self.inner.resize(cols, rows)
     }
 
@@ -1826,6 +1846,7 @@ mod tests {
                 chat: None,
                 activity: Arc::new(PaneActivity::new(Path::new("/w"), Arc::new(out))),
                 book: run,
+                counting: Mutex::new(()),
             };
 
             hooks.hook(json!({"hook_event_name": "UserPromptSubmit", "session_id": opened.session_id.0}));
@@ -1838,7 +1859,7 @@ mod tests {
     }
 
     fn tracker(out: &Outbox) -> Arc<StatusTracker> {
-        Arc::new(StatusTracker::new("/w".into(), Box::new(out.clone()), 1))
+        Arc::new(StatusTracker::new("/w".into(), Box::new(out.clone()), (80, 24), 1))
     }
 
     fn spawner<'a>(
@@ -2040,7 +2061,7 @@ mod tests {
         }
         assert_eq!(
             *statuses.0.lock().unwrap(),
-            [r#"{"status":{"state":"Idle","since":1,"reason":null,"tracked":true}}"#]
+            [r#"{"status":{"state":"Ready","since":1,"reason":null,"tracked":true}}"#]
         );
 
         process.write(b"\n").unwrap();
@@ -2293,56 +2314,158 @@ mod tests {
         }
     }
 
-    /// F-I3: input goes through the tracker before it reaches the session.
+    fn states(out: &Outbox) -> Vec<String> {
+        let sent = std::mem::take(&mut *out.0.lock().unwrap());
+        sent.iter()
+            .map(|s| serde_json::from_str::<serde_json::Value>(s).unwrap())
+            .filter_map(|m| m["status"]["state"].as_str().map(str::to_string))
+            .collect()
+    }
+
+    fn hook(tracker: &StatusTracker, name: &str) {
+        let event = serde_json::json!({"hook_event_name": name, "tool_name": "Bash"});
+        tracker.hook(&event, false, now_ms());
+    }
+
+    fn silent_channel() -> Channel<InvokeResponseBody> {
+        Channel::new(|_| Ok(()))
+    }
+
     #[test]
-    fn tracked_process_answers_a_wait_with_an_answer_key_and_still_writes_it() {
+    fn a_dialog_in_the_output_is_seen_and_its_end_without_more_output() {
+        let out = Outbox::default();
+        let tracker = tracker(&out);
+        let sink = ChannelSink {
+            channel: silent_channel(),
+            tracker: tracker.clone(),
+        };
+        hook(&tracker, "UserPromptSubmit");
+        hook(&tracker, "PermissionRequest");
+        sink.output(b" 1. Yes\r\n esc to cancel".to_vec());
+        assert_eq!(states(&out), ["Running", "Needs Approval"]);
+
+        sink.output(b"\x1b[2J\x1b[Hdone".to_vec());
+        assert!(states(&out).is_empty(), "one redraw can arrive in pieces");
+        let end = Instant::now() + Duration::from_secs(3);
+        while out.0.lock().unwrap().is_empty() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(states(&out), ["Running"]);
+    }
+
+    /// A key only moves the dialog's cursor or types an answer, so it ends no wait.
+    #[test]
+    fn a_key_is_written_and_leaves_the_wait_alone() {
         let calls = Arc::new(Mutex::new(Vec::new()));
         let out = Outbox::default();
         let tracker = tracker(&out);
-        tracker.hook(serde_json::json!({"hook_event_name": "UserPromptSubmit"}));
-        tracker
-            .hook(serde_json::json!({"hook_event_name": "PermissionRequest", "tool_name": "Bash"}));
-        out.0.lock().unwrap().clear();
-        let mut process = TrackedProcess {
-            inner: QueuedProcess::new(Box::new(Recorder(calls.clone())), None),
+        hook(&tracker, "UserPromptSubmit");
+        hook(&tracker, "PermissionRequest");
+        tracker.output(b" esc to cancel", now_ms());
+        states(&out);
+        let mut process = tracked(calls.clone(), tracker);
+
+        process.write(b"1").unwrap();
+        wait_for(&calls, 1);
+
+        assert!(states(&out).is_empty());
+        assert_eq!(*calls.lock().unwrap(), [Call::Write(b"1".to_vec())]);
+        process.close();
+    }
+
+    #[test]
+    fn a_resize_reaches_the_screen_the_status_is_read_from() {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let out = Outbox::default();
+        let tracker = tracker(&out);
+        let mut process = tracked(calls.clone(), tracker.clone());
+        hook(&tracker, "UserPromptSubmit");
+        hook(&tracker, "PermissionRequest");
+        states(&out);
+
+        process.resize(80, 60).unwrap();
+        wait_for(&calls, 1);
+        // More rows than the 24 it started with.
+        let dialog = format!(" esc to cancel{}", "\r\n".repeat(50));
+        tracker.output(dialog.as_bytes(), now_ms());
+
+        assert_eq!(states(&out), ["Needs Approval"]);
+        assert_eq!(*calls.lock().unwrap(), [Call::Resize(80, 60)]);
+        process.close();
+    }
+
+    #[test]
+    fn a_turn_that_leaves_a_background_shell_ends_in_background() {
+        let out = Outbox::default();
+        let tracker = tracker(&out);
+        let hooks = PaneHooks {
+            tracker,
+            follower: Arc::new(SessionFollower::new("s".into(), Arc::new(Outbox::default()))),
+            chat: None,
+            activity: Arc::new(PaneActivity::new(Path::new("/w"), Arc::new(Outbox::default()))),
+            book: book_run(),
+            counting: Mutex::new(()),
+        };
+        let stop = |tasks: serde_json::Value| serde_json::json!({"hook_event_name": "Stop", "background_tasks": tasks});
+
+        hooks.hook(serde_json::json!({"hook_event_name": "UserPromptSubmit"}));
+        hooks.hook(stop(serde_json::json!([{"id": "b1", "type": "shell", "status": "running"}])));
+        hooks.hook(serde_json::json!({"hook_event_name": "UserPromptSubmit"}));
+        hooks.hook(stop(serde_json::json!([])));
+
+        assert_eq!(states(&out), ["Running", "Background", "Running", "Done"]);
+    }
+
+    /// Each subagent's hooks come on a connection of their own.
+    #[test]
+    fn two_subagents_that_end_at_once_leave_no_background() {
+        for round in 0..2_000 {
+            let out = Outbox::default();
+            let hooks = Arc::new(PaneHooks {
+                tracker: tracker(&out),
+                follower: Arc::new(SessionFollower::new("s".into(), Arc::new(Outbox::default()))),
+                chat: None,
+                activity: Arc::new(PaneActivity::new(Path::new("/w"), Arc::new(Outbox::default()))),
+                book: book_run(),
+                counting: Mutex::new(()),
+            });
+            let event = |name: &str, agent: &str| serde_json::json!({"hook_event_name": name, "agent_id": agent});
+            hooks.hook(event("SubagentStart", "a"));
+            hooks.hook(event("SubagentStart", "b"));
+            let ready = Arc::new(std::sync::Barrier::new(2));
+            let ends = ["a", "b"].map(|agent| {
+                let (hooks, ready, event) = (hooks.clone(), ready.clone(), event("SubagentStop", agent));
+                std::thread::spawn(move || {
+                    ready.wait();
+                    hooks.hook(event);
+                })
+            });
+            for end in ends {
+                end.join().unwrap();
+            }
+            assert_eq!(states(&out).last().unwrap(), "Ready", "round {round}");
+        }
+    }
+
+    fn tracked(calls: Arc<Mutex<Vec<Call>>>, tracker: Arc<StatusTracker>) -> TrackedProcess {
+        TrackedProcess {
+            inner: QueuedProcess::new(Box::new(Recorder(calls)), None),
             tracker,
             follower: Arc::new(SessionFollower::new("s".into(), Arc::new(Outbox::default()))),
             hook: None,
             chat: None,
-        };
-
-        process.write(b"\x1b[I").unwrap();
-        assert!(out.0.lock().unwrap().is_empty());
-        process.write(b"1").unwrap();
-        wait_for(&calls, 2);
-
-        let sent = out.0.lock().unwrap().clone();
-        assert_eq!(sent.len(), 1, "{sent:?}");
-        assert!(sent[0].contains(r#""state":"Running""#), "{sent:?}");
-        assert_eq!(
-            *calls.lock().unwrap(),
-            [Call::Write(b"\x1b[I".to_vec()), Call::Write(b"1".to_vec())]
-        );
-        process.close();
+        }
     }
 
     #[test]
     fn tracked_process_ends_a_running_turn_the_screen_shows_stopped() {
         let out = Outbox::default();
         let tracker = tracker(&out);
-        tracker.hook(serde_json::json!({"hook_event_name": "UserPromptSubmit"}));
-        out.0.lock().unwrap().clear();
-        let mut process = TrackedProcess {
-            inner: QueuedProcess::new(Box::new(Recorder(Arc::new(Mutex::new(Vec::new())))), None),
-            tracker,
-            follower: Arc::new(SessionFollower::new("s".into(), Arc::new(Outbox::default()))),
-            hook: None,
-            chat: None,
-        };
+        hook(&tracker, "UserPromptSubmit");
+        states(&out);
+        let mut process = tracked(Arc::default(), tracker);
         process.turn_stopped();
-        let sent = out.0.lock().unwrap().clone();
-        assert_eq!(sent.len(), 1, "{sent:?}");
-        assert!(sent[0].contains(r#""state":"Idle""#), "{sent:?}");
+        assert_eq!(states(&out), ["Done"]);
         process.close();
     }
 
@@ -2356,7 +2479,7 @@ mod tests {
         }
     }
 
-    /// F-M3: closing a busy pane sends `{"exited"}` without an `Error · killed` status,
+    /// F-M3: closing a busy pane sends `{"exited"}` without an `Interrupted` status,
     /// with and without a listener.
     #[cfg(unix)]
     #[test]
@@ -2379,7 +2502,7 @@ mod tests {
                     Box::new(TrackerSink(tracker.clone(), Mutex::new(tx))),
                 )
                 .expect("spawned");
-            tracker.hook(serde_json::json!({"hook_event_name": "UserPromptSubmit"}));
+            hook(&tracker, "UserPromptSubmit");
             out.0.lock().unwrap().clear();
             process.close();
 
@@ -2403,6 +2526,7 @@ mod tests {
         let tracker = Arc::new(StatusTracker::new(
             "/w".into(),
             Box::new(ChannelStatus(channel.clone())),
+            (80, 24),
             1,
         ));
         let sink = ChannelSink { channel, tracker };
@@ -2557,6 +2681,7 @@ mod tests {
                 chat: Some(chat.clone()),
                 activity: Arc::new(PaneActivity::new(cwd, Arc::new(out.clone()))),
                 book: book_run(),
+                counting: Mutex::new(()),
             };
             chat.start();
             Pane { out, hooks, chat }
@@ -2686,7 +2811,7 @@ mod tests {
         }
 
         #[test]
-        fn an_interrupt_in_the_transcript_makes_a_running_pane_idle() {
+        fn an_interrupt_in_the_transcript_ends_a_running_turn() {
             let projects = tempfile::tempdir().unwrap();
             let cwd = Path::new("/work/app");
             let pane = pane(projects.path(), cwd, "s1");
@@ -2707,7 +2832,7 @@ mod tests {
                 assert!(Instant::now() < end, "still {:?}", states(&pane.out));
                 std::thread::sleep(Duration::from_millis(5));
             }
-            assert_eq!(states(&pane.out), ["Running", "Idle"]);
+            assert_eq!(states(&pane.out), ["Running", "Done"]);
             pane.chat.stop();
         }
 

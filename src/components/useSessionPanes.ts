@@ -70,7 +70,7 @@ const stoppedWith = (stopped: Partial<Stopped>): Stopped => ({ at: null, code: n
 /** What a pane starts with each time Claude Code starts in it. */
 const freshRun = () => ({
   stopped: null,
-  status: { state: "Idle" as const, since: Date.now(), reason: null, tracked: false },
+  status: { state: "Ready" as const, since: Date.now(), reason: null, tracked: false },
   chat: initialChat,
   activity: null,
   graceOver: false,
@@ -365,14 +365,15 @@ export function useSessionPanes(
         const book = await client.sessionBook();
         const placed = placePanes(remembered, book.map((e) => e.id));
         const held: PaneEntry[] = [];
-        for (const id of paneOrder(placed)) {
-          const entry = await holdSession(client, book.find((e) => e.id === id)!, workspaces);
+        for (const saved of book) {
+          const entry = await holdSession(client, saved, workspaces);
           // Each pane fits itself once mounted and resizes its session to match.
           held.push(entry.stopped?.opening ? { ...entry, ...(await restartPane(entry, () => FALLBACK_SIZE)) } : entry);
         }
-        flushSync(() =>
-          setLayout({ entries: held, layout: placed, focusedId: held[held.length - 1]?.pane.paneId ?? null, maximizedId: null }),
-        );
+        const last = paneOrder(placed).pop() ?? null;
+        flushSync(() => setLayout({ entries: held, layout: placed, focusedId: last, maximizedId: null }));
+        // Each pane took the keyboard as it was mounted, in the order of the book.
+        if (last) jumpTo(last);
         held.filter((e) => e.pane.started).forEach(wirePane);
         setReopened(true);
       } catch (e) {
@@ -382,7 +383,7 @@ export function useSessionPanes(
         opened();
       }
     },
-    [client, restartPane, showToast, wirePane],
+    [client, jumpTo, restartPane, showToast, wirePane],
   );
 
   const newSession = useCallback(

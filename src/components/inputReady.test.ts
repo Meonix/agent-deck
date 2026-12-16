@@ -10,6 +10,7 @@ const locked = (reason: string) => ({ ready: false, reason });
 describe("inputReadiness (RULE-12)", () => {
   it("is ended when the session ended, whatever the screen shows", () => {
     expect(inputReadiness(screens.idle, "Ended", COLS)).toEqual(locked("ended"));
+    expect(inputReadiness(screens.idle, "Interrupted", COLS)).toEqual(locked("ended"));
   });
 
   it("waits for approval while the state says so, whatever the screen shows", () => {
@@ -17,21 +18,21 @@ describe("inputReadiness (RULE-12)", () => {
   });
 
   it.each(["permission", "question", "trust"] as const)("waits for approval on the %s dialog", (name) => {
-    expect(inputReadiness(screens[name], "Idle", COLS)).toEqual(locked("approval"));
+    expect(inputReadiness(screens[name], "Done", COLS)).toEqual(locked("approval"));
     expect(inputReadiness(screens[name], "Running", COLS)).toEqual(locked("approval"));
   });
 
   // The Composer locks on every dialog the Approval Strip and the cards read, even with its cursor row and footer gone.
   it.each(["plan", "writeDialog", "editDialog"] as const)("waits for approval on the %s dialog", (name) => {
     const bare = screens[name].filter((l) => !/^\s*❯ \d+\. |Esc to cancel|ctrl\+g to edit/.test(l.text));
-    expect(inputReadiness(screens[name], "Idle", COLS)).toEqual(locked("approval"));
-    expect(inputReadiness(bare, "Idle", COLS)).toEqual(locked("approval"));
+    expect(inputReadiness(screens[name], "Done", COLS)).toEqual(locked("approval"));
+    expect(inputReadiness(bare, "Done", COLS)).toEqual(locked("approval"));
   });
 
   it("waits for approval on the dialog words of 2.1.349, without a cursor row", () => {
     for (const footer of [" tab to amend · esc to cancel", " enter to confirm · esc to cancel", "  ↑/↓ to navigate · enter to select"]) {
       const screen = [...screens.idle.slice(0, 5), { text: footer, dim: [] }];
-      expect(inputReadiness(screen, "Idle", COLS)).toEqual(locked("approval"));
+      expect(inputReadiness(screen, "Done", COLS)).toEqual(locked("approval"));
     }
   });
 
@@ -46,33 +47,33 @@ describe("inputReadiness (RULE-12)", () => {
   });
 
   it("is ready on the placeholder or on a bare ❯", () => {
-    expect(inputReadiness(screens.idle, "Idle", COLS)).toEqual(ready);
-    expect(inputReadiness(screens.afterEsc, "Idle", COLS)).toEqual(ready);
-    expect(inputReadiness(screens.running, "Idle", COLS)).toEqual(ready);
+    for (const state of ["Ready", "Done", "Background"] as const) expect(inputReadiness(screens.idle, state, COLS)).toEqual(ready);
+    expect(inputReadiness(screens.afterEsc, "Done", COLS)).toEqual(ready);
+    expect(inputReadiness(screens.running, "Done", COLS)).toEqual(ready);
   });
 
   it("does not recognise a box holding typed text", () => {
-    expect(inputReadiness(screens.typed, "Idle", COLS)).toEqual(locked("unrecognized"));
+    expect(inputReadiness(screens.typed, "Done", COLS)).toEqual(locked("unrecognized"));
   });
 
   it("reads the bottom-most box, not the ones echoed above it", () => {
-    expect(inputReadiness(screens.readyBoxAboveTyped, "Idle", COLS)).toEqual(locked("unrecognized"));
+    expect(inputReadiness(screens.readyBoxAboveTyped, "Done", COLS)).toEqual(locked("unrecognized"));
   });
 
   it("waits for approval on a dialog below the live box", () => {
-    expect(inputReadiness(screens.dialogBelowBox, "Idle", COLS)).toEqual(locked("approval"));
+    expect(inputReadiness(screens.dialogBelowBox, "Done", COLS)).toEqual(locked("approval"));
   });
 
   it("ignores dialog words above the live box", () => {
-    expect(inputReadiness(screens.dialogTextAboveBox, "Idle", COLS)).toEqual(ready);
+    expect(inputReadiness(screens.dialogTextAboveBox, "Done", COLS)).toEqual(ready);
   });
 
   it("does not recognise a screen without a box", () => {
-    expect(inputReadiness(screens.noBox, "Idle", COLS)).toEqual(locked("unrecognized"));
+    expect(inputReadiness(screens.noBox, "Done", COLS)).toEqual(locked("unrecognized"));
   });
 
   it("does not take rows shorter than half the width as rules", () => {
-    expect(inputReadiness(screens.shortRules, "Idle", COLS)).toEqual(locked("unrecognized"));
+    expect(inputReadiness(screens.shortRules, "Done", COLS)).toEqual(locked("unrecognized"));
   });
 
   it("reads the screen in the Error state too", () => {
@@ -80,15 +81,15 @@ describe("inputReadiness (RULE-12)", () => {
   });
 
   it("reads continuation rows before the closing rule", () => {
-    expect(inputReadiness(screens.emptyContinuation, "Idle", COLS)).toEqual(ready);
-    expect(inputReadiness(screens.dimContinuation, "Idle", COLS)).toEqual(ready);
-    expect(inputReadiness(screens.typedContinuation, "Idle", COLS)).toEqual(locked("unrecognized"));
+    expect(inputReadiness(screens.emptyContinuation, "Done", COLS)).toEqual(ready);
+    expect(inputReadiness(screens.dimContinuation, "Done", COLS)).toEqual(ready);
+    expect(inputReadiness(screens.typedContinuation, "Done", COLS)).toEqual(locked("unrecognized"));
   });
 
   it("measures the rules against the terminal's columns, not the longest row's code units", () => {
     // NFD Vietnamese and stacked marks take one cell per base letter but many code units.
     const marks = { text: "a" + "\u0301".repeat(300), dim: Array(301).fill(false) };
-    expect(inputReadiness([marks, ...screens.idle], "Idle", COLS)).toEqual(ready);
+    expect(inputReadiness([marks, ...screens.idle], "Done", COLS)).toEqual(ready);
   });
 });
 

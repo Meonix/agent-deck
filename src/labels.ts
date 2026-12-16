@@ -1,5 +1,5 @@
 import type { SessionState } from "./api/sessions";
-import type { CountTone } from "./components/statusHighlight";
+import type { CountTone, PillState } from "./components/statusHighlight";
 
 /** RULE-01's title for a session with no prompt yet; a data value the backend also sends. */
 export const UNTITLED_DATA = "(untitled)";
@@ -7,15 +7,18 @@ export const UNTITLED_DATA = "(untitled)";
 const APP_REASONS: Record<string, string> = {
   "Waiting for you": "Đang chờ bạn",
   Question: "Câu hỏi",
-  killed: "bị dừng",
+  Plan: "Kế hoạch",
   unknown: "không rõ",
 };
 
 const state: Record<SessionState, string> = {
   Running: "Đang chạy",
+  Background: "Chạy nền",
   "Needs Approval": "Cần duyệt",
-  Idle: "Xong lượt",
   Error: "Lỗi",
+  Done: "Xong lượt",
+  Ready: "Sẵn sàng",
+  Interrupted: "Bị ngắt",
   Ended: "Đã kết thúc",
 };
 
@@ -24,12 +27,8 @@ export const labels = {
   state,
   /** A session title as shown; "(untitled)" stays the data value everywhere else. */
   title: (title: string) => (title === UNTITLED_DATA ? "(chưa có tên)" : title),
-  /** The status reasons the backend makes up itself (signal.rs, machine.rs); tool names and Claude Code's text pass through. */
-  reason: (reason: string) => {
-    const exit = /^exit code (-?\d+)$/.exec(reason);
-    if (exit) return `mã thoát ${exit[1]}`;
-    return APP_REASONS[reason] ?? reason;
-  },
+  /** The status reasons the backend makes up itself (signal.rs); tool names and Claude Code's text pass through. */
+  reason: (reason: string) => APP_REASONS[reason] ?? reason,
 
   appTitle: "Agent Deck",
   sidebar: "Folder làm việc",
@@ -49,6 +48,8 @@ export const labels = {
   /** The count on a workspace row: sessions that need the user, else every open session (SRS-FR-040). */
   folderCount: (n: number, tone: CountTone) =>
     tone === "Error" ? `${n} phiên lỗi` : tone === "Needs Approval" ? `${n} phiên cần duyệt` : `${n} phiên đang mở`,
+  statusPills: "Số phiên theo trạng thái",
+  statusPill: (n: number, state: PillState) => `${n} ${labels.state[state].toLowerCase()}`,
   stashedSessions: "Để dành",
   stashedCount: (n: number) => `Để dành (${n})`,
   unstash: (title: string) => `Bỏ ${title} khỏi Để dành`,

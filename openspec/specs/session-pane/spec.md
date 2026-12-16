@@ -189,8 +189,8 @@ Traces: SRS-FR-027 ← BR-05 ← BO-01
 - **WHEN** the user chooses Close
 - **THEN** the pane closes and its session ends
 
-#### Scenario: Idle pane has no warning
-- **GIVEN** a pane is `Idle`
+#### Scenario: Pane between turns has no warning
+- **GIVEN** a pane is `Ready`, `Done` or `Background`
 - **WHEN** the user presses the pane's close button
 - **THEN** the Close Dialog is shown without the line "Session is still running."
 
@@ -199,8 +199,8 @@ When the user chooses × on a pane header, the system SHALL show the Close Dialo
 
 Traces: SRS-FR-100 ← BR-05 ← BO-01
 
-#### Scenario: Idle pane asks
-- **GIVEN** the pane of "Fix login bug" is `Idle` and its Pane Shell, if any, waits at its prompt
+#### Scenario: Finished pane asks
+- **GIVEN** the pane of "Fix login bug" is `Done` and its Pane Shell, if any, waits at its prompt
 - **WHEN** the user presses the pane's close button
 - **THEN** the dialog `Close "Fix login bug"?` is shown with the buttons Cancel, Close and Close and move to Trash
 - **AND** the pane is still open

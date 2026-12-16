@@ -17,7 +17,7 @@ import { afterEsc } from "./turnStop";
 import { ICON } from "./icon";
 import { mayTakeFocus } from "./paneFocus";
 import { ShellArea, ShellFailure } from "./PaneShell";
-import { hasHistory, hasSession, knownState, type MaximizedBadge, needsUser } from "./statusHighlight";
+import { hasHistory, hasSession, type MaximizedBadge, needsUser, shownState } from "./statusHighlight";
 import { type Mark, RoundMark, tone } from "./statusTone";
 import { type Stopped, StoppedCard } from "./StoppedCard";
 import { registerDropTarget } from "./dropTargets";
@@ -270,8 +270,7 @@ export function TerminalPane({
     if (view === "chat" && mayTakeFocus(target)) target?.focus();
   }, [ended, view]);
 
-  // An ended pane locks as ended even after an Error exit; an untracked one counts as Idle (SRS-FR-036).
-  const state = ended ? "Ended" : knownState(status);
+  const state = shownState(entry);
   runningRef.current = state === "Running";
   // A /btw or /usage sent while the turn ran is not the prompt Esc stops (SRS-FR-188).
   const lastPrompt = useMemo(() => {
@@ -314,24 +313,17 @@ export function TerminalPane({
     if (!active || active === document.body) composer.current?.focus();
   }, [shownDialog]);
 
-  // After an abnormal exit the header keeps the Error chip, matching the session row.
-  const endedBadge = ended && !(status.tracked && status.state === "Error");
   const neverStarted = !hasSession(entry);
-  const badge = neverStarted
-    ? labels.notStarted
-    : endedBadge
-      ? labels.state.Ended
-      : !status.tracked && graceOver
-        ? labels.statusUnavailable
-        : null;
+  const unknown = !status.tracked && !ended;
+  const badge = neverStarted ? labels.notStarted : unknown && graceOver ? labels.statusUnavailable : null;
   const mark: Mark =
     badge === labels.statusUnavailable
       ? { kind: "unavailable" }
-      : neverStarted || (!status.tracked && !ended)
+      : neverStarted || unknown
         ? { kind: "history" }
-        : { kind: "state", state: endedBadge ? "Ended" : status.state };
-  const attention = !neverStarted && !endedBadge && status.tracked && needsUser(status.state);
-  const frame = !attention ? "" : status.state === "Error" ? "pane-err" : "pane-app";
+        : { kind: "state", state };
+  const attention = !neverStarted && needsUser(state);
+  const frame = !attention ? "" : state === "Error" ? "pane-err" : "pane-app";
   const dim = focused || maximized || attention ? "" : "opacity-pane-dim";
   const outline = focused ? "pane-focus" : "";
   const compact = layout === "compact";
@@ -381,9 +373,7 @@ export function TerminalPane({
             {badge ? (
               <span className="chip chip-idle min-w-0 shrink-[10] truncate">{badge}</span>
             ) : (
-              <span className={`min-w-0 shrink-[10] truncate ${tone[status.state].pill}`}>
-                {labels.state[status.state]}
-              </span>
+              <span className={`min-w-0 shrink-[10] truncate ${tone[state].pill}`}>{labels.state[state]}</span>
             )}
             <ViewSwitch
               view={view}

@@ -6,6 +6,7 @@ import { FolderMenu } from "./FolderMenu";
 import { ICON, ICON_SM } from "./icon";
 import type { StashedSession } from "./stash";
 import { type FolderTree, needsUser, type SessionRow, type WaitingState, type WorkspaceNode } from "./statusHighlight";
+import { StatusPills } from "./StatusPills";
 import { RoundMark, tone } from "./statusTone";
 import type { WorkspacesState } from "./useWorkspaces";
 
@@ -72,6 +73,7 @@ export function WorkspaceSidebar({ workspaces, tree, focusedPaneId, onJump, onRe
   return (
     <aside aria-label={labels.sidebar} hidden={hidden} inert={covered} className="side flex min-h-0 flex-col overflow-hidden rounded-card bg-surface">
       <h1 className="shrink-0 px-4 pt-5 pb-3 text-[22px] font-semibold">{labels.appTitle}</h1>
+      <StatusPills pills={tree.pills} />
       {/* SRS-FR-088: this list area keeps its scroll position while the sidebar is hidden. */}
       <div className="flex min-h-0 flex-1 flex-col overflow-auto py-1 text-[13px]">
         <ul>
@@ -226,7 +228,7 @@ function WorkspaceItem({ node, selected, folded, focusedPaneId, onToggle, onOpen
         <span
           role="img"
           aria-label={labels.folderCount(count.n, count.tone)}
-          className={`shrink-0 ${tone[count.tone === "grey" ? "Idle" : count.tone].chip}`}
+          className={`shrink-0 ${count.tone === "grey" ? "chip chip-idle" : tone[count.tone].chip}`}
         >
           {count.n}
         </span>

@@ -66,7 +66,7 @@ export function barText(screen: ScreenLine[], cols: number): string | null {
  * `cols` is the terminal's width; combining marks make a row longer in code units than in cells.
  */
 export function inputReadiness(screen: ScreenLine[], state: SessionState, cols: number): Readiness {
-  if (state === "Ended") return { ready: false, reason: "ended" };
+  if (state === "Ended" || state === "Interrupted") return { ready: false, reason: "ended" };
   if (state === "Needs Approval") return { ready: false, reason: "approval" };
 
   const isRule = (line: ScreenLine | undefined) =>

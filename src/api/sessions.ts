@@ -24,7 +24,9 @@ export type BookEntry = {
 /** A pane remembered by a version that had no Session Book. */
 export type RememberedPane = { workspaceId: string; sessionId: string; title: string };
 
-export type SessionState = "Running" | "Needs Approval" | "Idle" | "Error" | "Ended";
+const STATES = ["Ready", "Running", "Needs Approval", "Background", "Done", "Error", "Interrupted", "Ended"] as const;
+
+export type SessionState = (typeof STATES)[number];
 
 export type PaneStatus = {
   state: SessionState;
@@ -95,7 +97,7 @@ export interface SessionsClient {
     resumeSessionId?: string,
   ): Promise<{ pane: OpenedPane; stream: PaneStream }>;
   write(paneId: string, data: string): Promise<void>;
-  /** The screen shows the turn stopped by Esc; the pane's status goes back to Idle. */
+  /** The screen shows the turn stopped by Esc; the turn then counts as finished. */
   turnStopped(paneId: string): Promise<void>;
   resize(paneId: string, cols: number, rows: number): Promise<void>;
   close(paneId: string): Promise<void>;
@@ -169,8 +171,6 @@ function asBytes(message: unknown): Uint8Array | null {
 function asExit(value: unknown): ExitMessage | null {
   return value !== null && typeof value === "object" && "exited" in value ? (value as ExitMessage) : null;
 }
-
-const STATES: readonly SessionState[] = ["Running", "Needs Approval", "Idle", "Error", "Ended"];
 
 function asStatus(value: unknown): PaneStatus | null {
   if (value === null || typeof value !== "object" || !("status" in value)) return null;

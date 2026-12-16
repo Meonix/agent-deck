@@ -20,7 +20,7 @@ function entry(adapter: FakeAdapter | null, over: Partial<PaneEntry> = {}): Pane
     stopped: null,
     name: "Sửa login",
     graceOver: false,
-    status: { state: "Idle", since: 1, reason: null, tracked: false },
+    status: { state: "Ready", since: 1, reason: null, tracked: false },
     chat: initialChat,
     activity: null,
     shell: null,
@@ -137,7 +137,7 @@ describe("TerminalPane (5.3)", () => {
       <TerminalPane entry={entry(adapter, { stopped: crashed })} client={client} focused maximized={false} textSize={1} othersBadge={null} onBadge={vi.fn()} onMaximize={vi.fn()} onRestore={vi.fn()} canStash onStash={vi.fn()} onFocus={vi.fn()} onClose={vi.fn()} onChooseView={vi.fn()} onDismissShellFailure={vi.fn()} onSent={vi.fn()} onReopen={vi.fn()} onDrop={vi.fn()} />,
     );
     expect(termLayer()).toContainElement(adapter.container);
-    expect(screen.getByText(labels.state["Ended"])).toBeInTheDocument();
+    expect(screen.getByText(labels.state.Interrupted)).toBeInTheDocument();
     expect(adapter.dispose).not.toHaveBeenCalled();
     adapter.type("x");
     expect(client.write).not.toHaveBeenCalled();
@@ -195,31 +195,31 @@ describe("TerminalPane (5.3)", () => {
   it("shows Status unavailable once the grace period is over for an untracked pane", () => {
     renderPane(entry(fakeAdapter(), { graceOver: true }));
     expect(screen.getByText(labels.statusUnavailable)).toBeInTheDocument();
-    expect(screen.queryByText(labels.state["Idle"])).not.toBeInTheDocument();
+    expect(screen.queryByText(labels.state["Ready"])).not.toBeInTheDocument();
   });
 
-  it("prefers Not started, then Ended, over Status unavailable", () => {
+  it("prefers Not started, then Bị ngắt, over Status unavailable", () => {
     const first = renderPane(entry(null, { graceOver: true }));
     expect(screen.getByText(labels.notStarted)).toBeInTheDocument();
     expect(screen.queryByText(labels.statusUnavailable)).not.toBeInTheDocument();
     first.view.unmount();
     renderPane(entry(fakeAdapter(), { graceOver: true, stopped: crashed }));
-    expect(screen.getByText(labels.state["Ended"], { selector: "span.chip" })).toBeInTheDocument();
+    expect(screen.getByText(labels.state.Interrupted, { selector: "span.chip" })).toBeInTheDocument();
     expect(screen.queryByText(labels.statusUnavailable)).not.toBeInTheDocument();
   });
 
-  it("keeps the Error chip and border after an abnormal exit (M1)", () => {
-    renderPane(
-      entry(fakeAdapter(), { stopped: crashed, status: { state: "Error", since: 1, reason: "exit code 1", tracked: true } }),
-    );
-    expect(screen.getByText(labels.state["Error"], { selector: "span.chip" })).toBeInTheDocument();
-    expect(screen.queryByText(labels.state["Ended"], { selector: "span.chip" })).not.toBeInTheDocument();
-    expect(screen.getByRole("region")).toHaveClass("pane-err");
+  it("shows Bị ngắt without a frame on a Stopped Card, whatever state came before (SRS-FR-200)", () => {
+    for (const state of ["Interrupted", "Error"] as const) {
+      const { view } = renderPane(entry(fakeAdapter(), { stopped: crashed, status: { state, since: 1, reason: null, tracked: true } }));
+      expect(screen.getByText(labels.state.Interrupted, { selector: "span.chip" })).toBeInTheDocument();
+      expect(screen.getByRole("region")).not.toHaveClass("pane-err");
+      view.unmount();
+    }
   });
 
-  it("shows the Ended badge after a normal exit", () => {
+  it("shows Đã kết thúc on the pane of a normal exit that could not be closed", () => {
     renderPane(entry(fakeAdapter(), { stopped: crashed, status: { state: "Ended", since: 1, reason: null, tracked: true } }));
-    expect(screen.getByText(labels.state["Ended"], { selector: "span.chip" })).toBeInTheDocument();
+    expect(screen.getByText(labels.state.Ended, { selector: "span.chip" })).toBeInTheDocument();
     expect(screen.getByRole("region")).not.toHaveClass("pane-err");
   });
 
@@ -233,7 +233,7 @@ describe("TerminalPane (5.3)", () => {
     const s = (state: PaneEntry["status"]["state"], tracked = true) => ({ state, since: 1, reason: null, tracked });
     expect(at(s("Needs Approval"))).toContain("pane-app");
     expect(at(s("Error"))).toContain("pane-err");
-    for (const cls of [at(s("Running")), at(s("Idle")), at(s("Needs Approval", false))]) {
+    for (const cls of [at(s("Running")), at(s("Ready")), at(s("Needs Approval", false))]) {
       expect(cls).not.toContain("pane-app");
       expect(cls).not.toContain("pane-err");
     }
@@ -247,8 +247,8 @@ describe("TerminalPane (5.3)", () => {
       view.unmount();
       return cls;
     };
-    expect(at("Idle", true)).toContain("pane-focus");
-    expect(at("Idle", false)).not.toContain("pane-focus");
+    expect(at("Ready", true)).toContain("pane-focus");
+    expect(at("Ready", false)).not.toContain("pane-focus");
     expect(at("Needs Approval", true)).toEqual(expect.arrayContaining(["pane-app", "pane-focus"]));
     expect(at("Error", false)).not.toContain("pane-focus");
   });
@@ -293,7 +293,7 @@ describe("TerminalPane attention and dimming (app-theme)", () => {
 
   it("dims a pane that is neither focused, maximized, Needs Approval nor Error", () => {
     expect(classes("Running", false)).toContain("opacity-pane-dim");
-    expect(classes("Idle", false)).toContain("opacity-pane-dim");
+    expect(classes("Ready", false)).toContain("opacity-pane-dim");
     expect(classes("Running", true)).not.toContain("opacity-pane-dim");
     expect(classes("Needs Approval", false)).not.toContain("opacity-pane-dim");
     expect(classes("Error", false)).not.toContain("opacity-pane-dim");
@@ -307,7 +307,7 @@ describe("TerminalPane header in a narrow pane", () => {
     for (const name of [labels.maximizePane, labels.closePane]) {
       expect(screen.getByRole("button", { name })).toHaveClass("shrink-0");
     }
-    expect(screen.getByText(labels.state["Idle"])).toHaveClass("min-w-0", "truncate");
+    expect(screen.getByText(labels.state["Ready"])).toHaveClass("min-w-0", "truncate");
   });
 });
 
@@ -346,7 +346,9 @@ describe("TerminalPane header", () => {
     expect(look("Needs Approval")).toEqual(expect.arrayContaining(["chip", "chip-app"]));
     expect(look("Error")).toEqual(expect.arrayContaining(["chip", "chip-err"]));
     expect(look("Running")).toEqual(expect.arrayContaining(["chip", "chip-busy"]));
-    expect(look("Idle")).toEqual(expect.arrayContaining(["chip", "chip-ready"]));
+    expect(look("Background")).toEqual(expect.arrayContaining(["chip", "chip-busy"]));
+    for (const state of ["Ready", "Done"] as const) expect(look(state)).toEqual(expect.arrayContaining(["chip", "chip-ready"]));
+    for (const state of ["Interrupted", "Ended"] as const) expect(look(state)).toEqual(expect.arrayContaining(["chip", "chip-idle"]));
   });
 
   it("draws the chips as pills and the header with no border or fill of its own on the card (CR-020)", () => {
@@ -398,7 +400,7 @@ describe("Pane header with View Switch (SRS-FR-030)", () => {
   it("lets the title give way first, then the state chip, then the View Switch, never the buttons", () => {
     renderPane(entry(fakeAdapter()));
     expect(screen.getByText(/^agent-deck ·/).parentElement).toHaveClass("flex-1", "basis-0", "min-w-0", "truncate");
-    expect(screen.getByText(labels.state["Idle"])).toHaveClass("min-w-0", "shrink-[10]", "truncate");
+    expect(screen.getByText(labels.state["Ready"])).toHaveClass("min-w-0", "shrink-[10]", "truncate");
     expect(viewSwitch()).toHaveClass("min-w-0");
     expect(viewSwitch()).not.toHaveClass("shrink-0");
   });
