@@ -28,6 +28,13 @@ describe("inputReadiness (RULE-12)", () => {
     expect(inputReadiness(bare, "Idle", COLS)).toEqual(locked("approval"));
   });
 
+  it("waits for approval on the dialog words of 2.1.349, without a cursor row", () => {
+    for (const footer of [" tab to amend · esc to cancel", " enter to confirm · esc to cancel", "  ↑/↓ to navigate · enter to select"]) {
+      const screen = [...screens.idle.slice(0, 5), { text: footer, dim: [] }];
+      expect(inputReadiness(screen, "Idle", COLS)).toEqual(locked("approval"));
+    }
+  });
+
   // SRS-FR-188: while a turn runs, /btw and /usage may go when Claude Code's box is empty.
   it("is running while a turn runs, allowing side commands on an empty box", () => {
     expect(inputReadiness(screens.running, "Running", COLS)).toEqual({ ready: false, reason: "running", sideCommands: true });

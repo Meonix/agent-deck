@@ -1,5 +1,9 @@
 import {
+  AGENT_TITLE,
   APPROVE_PLAN_LABEL,
+  ASK_FOOTER,
+  ASK_HEADER,
+  ASK_OTHER_LABEL,
   CHAT_LABEL,
   KEEP_PLANNING_LABEL,
   NO_LABEL,
@@ -10,6 +14,7 @@ import {
   PLAN_HEADING,
   PLAN_QUESTION,
   QUESTION_FOOTER,
+  QUESTION_HEADER,
   QUESTION_TAB_MARK,
   TRUST_HEADING,
   TRUST_NO_LABEL,
@@ -32,6 +37,8 @@ export type Dialog =
       kind: "permission";
       /** The header row: "Bash command", "Create file", "Edit file"… */
       title: string;
+      /** Set when a subagent asks, so the main turn's pending tool is not the one to approve. */
+      fromAgent?: true;
       /** What is being approved, as the user must see it: a command with its lines, or a file's path. */
       subject: string;
       /** The fenced text on one line, the identity of the request. */
@@ -179,7 +186,8 @@ function permission(rows: string[], width: number): Dialog {
   const command = joined(body.map((row) => row.trim().replace(BOX_ROW, "")));
 
   const titleAt = rows.findIndex((row) => row.trim() !== "");
-  const title = rows[titleAt].trim();
+  const heading = rows[titleAt].trim();
+  const title = heading.replace(AGENT_TITLE, "");
   // A file dialog names the file on the row under its title; the fence holds its content or diff.
   const subject = title.endsWith(" file")
     ? (rows.slice(titleAt + 1).find((row) => row.trim() !== "") ?? "").trim()
@@ -187,24 +195,28 @@ function permission(rows: string[], width: number): Dialog {
         .map((row) => row.replace(/^\s?(│ ?)?/, "").trimEnd())
         .filter((row) => row !== "")
         .join("\n");
-  return subject ? { kind: "permission", title, subject, command, yes: yes.key, no: no.key } : OTHER;
+  if (!subject) return OTHER;
+  return { kind: "permission", title, ...(title === heading ? {} : { fromAgent: true }), subject, command, yes: yes.key, no: no.key };
 }
 
 /**
- * The last two items are always "Type something." and "Chat about this"; Claude's options come before.
- * Text typed into the field replaces "Type something.", with the cursor kept on it.
+ * Claude's options come first, then the field for a typed answer, then, up to 2.1.332, "Chat about this".
+ * Text typed into the field replaces its label, with the cursor kept on it.
  */
 function question(rows: string[]): Dialog {
-  const m = menuAbove(rows, lastIndex(rows, QUESTION_FOOTER));
-  const header = rows.findIndex((row) => /^\s*☐ /.test(row));
-  if (!m || header < 0 || header > m.start) return OTHER;
-  const options = m.options.slice(0, -2);
-  const [other, chat] = m.options.slice(-2);
+  const header = rows.findIndex((row) => QUESTION_HEADER.test(row) || ASK_HEADER.test(row));
+  if (header < 0) return OTHER;
+  const ask = ASK_HEADER.exec(rows[header]);
+  const m = menuAbove(rows, lastIndex(rows, ask ? ASK_FOOTER : QUESTION_FOOTER));
+  if (!m || header > m.start) return OTHER;
+  if (!ask && m.options.pop()?.label !== CHAT_LABEL) return OTHER;
+  const other = m.options.pop();
+  const options = m.options;
   const text = joined(rows.slice(header + 1, m.start));
-  const fieldShown = other && (other.label === OTHER_LABEL || m.cursor === other.key);
-  if (options.length === 0 || !fieldShown || chat.label !== CHAT_LABEL || !text) return OTHER;
+  const fieldShown = other && (other.label === (ask ? ASK_OTHER_LABEL : OTHER_LABEL) || m.cursor === other.key);
+  if (options.length === 0 || !fieldShown || !text) return OTHER;
   const tabs = rows[header].match(QUESTION_TAB_MARK)?.length ?? 0;
-  const several = tabs > 1 || options.some((o) => CHECKBOX_OPTION.test(o.label));
+  const several = tabs > 1 || (ask && ask[1] !== " · ") || options.some((o) => CHECKBOX_OPTION.test(o.label));
   return { kind: "question", question: text, options, field: other, cursor: m.cursor, ...(several ? { several } : {}) };
 }
 
@@ -258,7 +270,7 @@ export function dialogScreen(screen: ScreenLine[]): Dialog {
   // The dialog's own marker is the lowest one; the same words may be printed in a command or plan above it.
   const markers = [
     { at: lastIndex(rows, PERMISSION_QUESTION), read: () => (opened ? permission(rows, width) : OTHER) },
-    { at: lastIndex(rows, QUESTION_FOOTER), read: () => question(rows) },
+    { at: Math.max(lastIndex(rows, QUESTION_FOOTER), lastIndex(rows, ASK_FOOTER)), read: () => question(rows) },
     { at: lastIndex(rows, PLAN_QUESTION), read: () => plan(rows, all, width) },
     { at: lastIndex(rows, TRUST_YES_LABEL), read: () => trust(rows) },
   ].filter((m) => m.at >= 0);

@@ -3977,6 +3977,32 @@ describe("Approval (CR-016)", () => {
     expect(strip()).toHaveTextContent(/^touch a\.txt/);
   });
 
+  describe("on Claude Code 2.1.349", () => {
+    it("answers the strip with the digits on screen (SRS-FR-163, SRS-FR-164)", async () => {
+      const { user, sessions } = await showing(claude.permission349, [tool("Bash", "curl")]);
+      expect(strip()).toHaveTextContent("Bash · curl -s http://127.0.0.1:9/x");
+      await user.click(within(strip()!).getByRole("button", { name: labels.deny }));
+      expect(writes(sessions)).toEqual(["4"]);
+    });
+
+    it("names the tool a subagent asks for, not the one the main turn still runs", async () => {
+      await showing(claude.agentPermission349, [tool("Agent", "Probe")]);
+      expect(strip()).toHaveTextContent("Bash · curl -s http://127.0.0.1:9/sub");
+    });
+
+    it("types an answer into the Question Card in steps (SRS-FR-166)", async () => {
+      const asked = tool("AskUserQuestion", null, {
+        question: { text: "Which one?", multiSelect: false, count: 1, options: ["Zod", "Valibot"] },
+      });
+      const { user, sessions, adapters } = await showing(claude.question349, [asked]);
+      redraws(sessions, adapters[0], { "3": claude.questionOnOther349, valibot: claude.questionTyped349, "\r": claude.idle });
+      const card = within(pane()).getByRole("group", { name: "Which one?" });
+      await user.type(within(card).getByRole("textbox", { name: labels.other }), "valibot");
+      await user.click(within(card).getByRole("button", { name: labels.send }));
+      await vi.waitFor(() => expect(writes(sessions)).toEqual(["3", "valibot", "\r"]));
+    });
+  });
+
   it("answers Cho phép with exactly 1 (SC-2, SRS-FR-164)", async () => {
     const { user, sessions } = await bashPending();
     await user.click(within(strip()!).getByRole("button", { name: labels.allow }));
@@ -4362,6 +4388,11 @@ describe("Approval (CR-016)", () => {
       expect(panel()).toHaveTextContent("Current session");
       // A panel taller than the pane starts in the scrollback right over the screen.
       expect(adapters[0].screen).toHaveBeenCalledWith(200);
+    });
+
+    it("shows the /btw panel of 2.1.349", async () => {
+      await showing(claude.btw349, [], { state: "Idle" });
+      expect(panel()).toHaveTextContent("All done.");
     });
 
     it("goes once the panel leaves the screen", async () => {
