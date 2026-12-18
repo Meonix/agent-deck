@@ -21,6 +21,7 @@ function entry(adapter: FakeAdapter | null, over: Partial<PaneEntry> = {}): Pane
     name: "Sửa login",
     graceOver: false,
     status: { state: "Ready", since: 1, reason: null, tracked: false },
+    input: { ready: true },
     chat: initialChat,
     activity: null,
     shell: null,

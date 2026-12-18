@@ -1,7 +1,7 @@
 import { Stash, Maximize, Minimize, Close } from "./icons";
 import { isSideCommand } from "./inputReady";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { OpenedPane, PaneStatus, PaneStream, SessionsClient, ShellActivity, ShellStream } from "../api/sessions";
+import type { OpenedPane, PaneStatus, PaneStream, Readiness, SessionsClient, ShellActivity, ShellStream } from "../api/sessions";
 import { labels } from "../labels";
 import type { Activity, ChatState } from "./chatState";
 import { ActivityBar } from "./ActivityBar";
@@ -13,7 +13,6 @@ import { PlanCard } from "./PlanCard";
 import { QuestionCard, type QuestionKeys } from "./QuestionCard";
 import { useDialog } from "./useDialog";
 import { PanelCard, usePanel } from "./PanelCard";
-import { afterEsc } from "./turnStop";
 import { ICON } from "./icon";
 import { mayTakeFocus } from "./paneFocus";
 import { ShellArea, ShellFailure } from "./PaneShell";
@@ -93,6 +92,8 @@ export type PaneEntry = {
   /** Null while its Claude Code runs. */
   stopped: Stopped | null;
   status: PaneStatus;
+  /** Whether the Composer may send, as the backend reads the session (SRS-FR-203). */
+  input: Readiness;
   chat: ChatState;
   activity: Activity | null;
   /** The session name; Claude Code's own title never replaces it (RULE-01). */
@@ -164,7 +165,7 @@ export function TerminalPane({
   onReopen,
   onDrop,
 }: Props) {
-  const { pane, workspaceName, adapter, openedSize, stopped, status, name, graceOver, shell, shellFailed, view, chat, activity, sentPrompts } = entry;
+  const { pane, workspaceName, adapter, openedSize, stopped, status, input, name, graceOver, shell, shellFailed, view, chat, activity, sentPrompts } = entry;
   const ended = stopped !== null;
   const paneId = pane.paneId;
   const body = useRef<HTMLDivElement>(null);
@@ -172,7 +173,6 @@ export function TerminalPane({
   const card = useRef<HTMLDivElement>(null);
   const questionKeys = useRef<QuestionKeys>(null);
   const endedRef = useRef(ended);
-  const runningRef = useRef(false);
   endedRef.current = ended;
   const header = useRef<HTMLElement>(null);
   const [layout, setLayout] = useState<HeaderLayout>("one-line");
@@ -204,8 +204,6 @@ export function TerminalPane({
     const send = (data: string) => {
       if (endedRef.current) return;
       client.write(paneId, data).catch(() => {});
-      // Esc typed in Term stops the turn too; the same screen check ends it (see afterEsc).
-      if (data === "\x1b" && runningRef.current) void afterEsc(client, paneId, adapter);
     };
     const stopData = adapter.onData(send);
     const stopBinary = adapter.onBinary(send);
@@ -271,7 +269,6 @@ export function TerminalPane({
   }, [ended, view]);
 
   const state = shownState(entry);
-  runningRef.current = state === "Running";
   // A /btw or /usage sent while the turn ran is not the prompt Esc stops (SRS-FR-188).
   const lastPrompt = useMemo(() => {
     for (let i = chat.items.length - 1; i >= 0; i--) {
@@ -281,7 +278,7 @@ export function TerminalPane({
     for (let i = sentPrompts.length - 1; i >= 0; i--) if (!isSideCommand(sentPrompts[i])) return sentPrompts[i];
     return null;
   }, [chat.items, sentPrompts]);
-  const composerState = useComposer({ paneId, adapter, state, client, sentPrompts, onSent: (prompt) => onSent(paneId, prompt), inputRef: composer, lastPrompt });
+  const composerState = useComposer({ paneId, adapter, state, input, client, sentPrompts, onSent: (prompt) => onSent(paneId, prompt), inputRef: composer, lastPrompt });
   const dialog = useDialog({ paneId, adapter, status, ended, chat, client });
   const panel = usePanel(adapter, ended);
 

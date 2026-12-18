@@ -251,6 +251,39 @@ describe("session messages (SRS-FR-084)", () => {
   });
 });
 
+describe("input messages (SRS-FR-203)", () => {
+  it("queues the readiness sent before onInput, then delivers later ones live", async () => {
+    tauri.invoke.mockImplementation(async () => {
+      send(JSON.stringify({ input: { ready: true } }));
+      return opened;
+    });
+    const { stream } = await tauriSessionsClient.open("w1", "Sửa login", 80, 24);
+    const seen: unknown[] = [];
+    stream.onInput((r) => seen.push(r));
+    send({ input: { ready: false, reason: "running", sideCommands: true } });
+    send({ input: { ready: false, reason: "approval", sideCommands: false } });
+    send({ input: { ready: false, reason: "later", sideCommands: false } });
+    send({ input: { ready: "yes" } });
+    expect(seen).toEqual([{ ready: true }, { ready: false, reason: "running", sideCommands: true }, { ready: false, reason: "approval" }]);
+  });
+
+  it("maps sendPrompt and interrupt to their commands and passes the refusal on", async () => {
+    tauri.invoke.mockResolvedValueOnce(null).mockResolvedValueOnce("hi").mockRejectedValueOnce("too_long");
+    await tauriSessionsClient.sendPrompt("p1", "hi");
+    expect(await tauriSessionsClient.interrupt("p1")).toBe("hi");
+    await expect(tauriSessionsClient.sendPrompt("p1", "x")).rejects.toBe("too_long");
+    expect(tauri.invoke.mock.calls).toEqual([
+      ["pane_send_prompt", { paneId: "p1", text: "hi" }],
+      ["pane_interrupt", { paneId: "p1" }],
+      ["pane_send_prompt", { paneId: "p1", text: "x" }],
+    ]);
+  });
+
+  it("has no turnStopped: the backend ends a stopped turn itself", () => {
+    expect("turnStopped" in tauriSessionsClient).toBe(false);
+  });
+});
+
 describe("no goal API (CR-015)", () => {
   it("has no setGoal and no onGoal", async () => {
     expect("setGoal" in tauriSessionsClient).toBe(false);

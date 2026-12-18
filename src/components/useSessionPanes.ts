@@ -1,6 +1,6 @@
 import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import type { BookEntry, OpenedPane, PaneStream, SessionsClient } from "../api/sessions";
+import type { BookEntry, OpenedPane, PaneStream, Readiness, SessionsClient } from "../api/sessions";
 import type { Workspace } from "../api/workspaces";
 import { labels } from "../labels";
 import { applyChat, initialChat } from "./chatState";
@@ -71,6 +71,7 @@ const stoppedWith = (stopped: Partial<Stopped>): Stopped => ({ at: null, code: n
 const freshRun = () => ({
   stopped: null,
   status: { state: "Ready" as const, since: Date.now(), reason: null, tracked: false },
+  input: { ready: false, reason: "unrecognized" } as Readiness,
   chat: initialChat,
   activity: null,
   graceOver: false,
@@ -105,6 +106,7 @@ const SILENT: PaneStream = {
   onSession() {},
   onChat() {},
   onActivity() {},
+  onInput() {},
   dispose() {},
 };
 
@@ -235,6 +237,7 @@ export function useSessionPanes(
       });
       stream.onChat((message) => update(pane.paneId, (e) => ({ chat: applyChat(e.chat, message) })));
       stream.onActivity((activity) => update(pane.paneId, () => ({ activity })));
+      stream.onInput((input) => update(pane.paneId, () => ({ input })));
       // After `/clear` the pane holds a new session, with no prompt yet.
       stream.onSession((sessionId) =>
         update(pane.paneId, (e) => (e.pane.sessionId === sessionId ? {} : { pane: { ...e.pane, sessionId }, prompted: false })),

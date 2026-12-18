@@ -5,15 +5,28 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::dialog_watch::DIALOG_GONE_MS;
+#[cfg(test)]
+use crate::dialog_watch::CONFIRM_MS;
+use crate::dialog_watch::DialogWatch;
 use crate::pane_screen::PaneScreen;
-use crate::status::{
-    ApprovalKey, HookSignal, MAIN_AGENT, Signal, StatusChange, StatusMachine, signal_of,
-};
+use crate::pane_screen::InputBox;
+use crate::prompt_gate::{Readiness, Refusal, Session, gate, hook_may_open_dialog, readiness};
+use crate::status::{HookSignal, Signal, State, StatusChange, StatusMachine, signal_of};
 
-/// How long a hook's request waits for its dialog to show (SRS-FR-201).
-const CONFIRM_MS: u64 = 10_000;
-/// How long a dialog must be off the screen to count as answered: one redraw can arrive in pieces.
-pub const DIALOG_GONE_MS: u64 = 300;
+/// How long after an Esc the input box coming back means the turn stopped.
+pub const STOP_WATCH_MS: u64 = 3000;
+/// How long the box must stay back: one redraw can arrive in pieces.
+pub const STOP_SETTLE_MS: u64 = 150;
+const PASTE_START: &[u8] = b"\x1b[200~";
+const PASTE_END: &[u8] = b"\x1b[201~";
+const ESC: &[u8] = b"\x1b";
+const CTRL_C: &[u8] = b"\x03";
+
+/// Where a pane's keys go.
+pub trait Keys: Send + Sync {
+    fn write(&self, bytes: &[u8]) -> std::io::Result<()>;
+}
 
 /// The pane's message stream: status changes and, last, `{"exited": code}`.
 pub trait StatusOut: Send + Sync {
@@ -30,38 +43,28 @@ pub struct StatusTracker {
     out: Box<dyn StatusOut>,
 }
 
-/// A hook that may have opened a dialog.
-struct Request {
-    reason: String,
-    /// The tool call it asks about, when its hook named one.
-    key: Option<ApprovalKey>,
-    /// When its wait for the dialog began.
-    at: u64,
-    /// Its dialog was on the screen and left: answered, or behind the editor that ctrl+g opens.
-    seen: bool,
-}
-
-impl Request {
-    fn agent(&self) -> &str {
-        self.key.as_ref().map_or(MAIN_AGENT, |k| &k.agent)
-    }
-}
-
 struct Tracked {
     machine: StatusMachine,
     screen: PaneScreen,
-    /// Requests whose dialog is awaited or open, oldest first.
-    requests: Vec<Request>,
-    /// The screen showed the dialog of a request.
-    dialog_open: bool,
-    /// Since when an open dialog is off the screen.
-    gone_at: Option<u64>,
+    dialogs: DialogWatch,
     /// A hook request or the exit has reached this pane (D5).
     tracked: bool,
     /// `{"exited"}` has been sent; later hooks are dropped.
     finished: bool,
     /// The user closed the pane: hooks are dropped and the exit sends no status (D4).
     closed: bool,
+    /// When the last hook came that may open a dialog (SRS-FR-203).
+    request_at: Option<u64>,
+    /// An interrupt from the Composer is in progress (SRS-FR-205).
+    interrupting: bool,
+    /// Output came after that interrupt's Esc, so the screen shows Claude Code's answer to it.
+    esc_answered: bool,
+    /// The readiness the window was told last.
+    input_sent: Option<Readiness>,
+    /// Until when an Esc typed in Term may have stopped the turn.
+    stop_watch: Option<u64>,
+    /// Since when the input box is back during that watch.
+    stop_back_at: Option<u64>,
 }
 
 impl Tracked {
@@ -70,124 +73,74 @@ impl Tracked {
     }
 
     fn apply(&mut self, signal: HookSignal, now: u64) -> bool {
+        let Tracked { machine, dialogs, .. } = self;
         match signal {
             HookSignal::ApprovalRequested { reason, key } => {
-                self.request(reason, key, now);
+                dialogs.request(reason, key, machine, now);
                 false
             }
-            HookSignal::ToolDone(key) => self.drop_requests(now, |r| r.key.as_ref() == Some(&key)),
-            HookSignal::AgentDone(agent) => self.drop_requests(now, |r| r.agent() == agent),
+            HookSignal::ToolDone(key) => dialogs.tool_done(&key, machine, now),
+            HookSignal::AgentDone(agent) => dialogs.agent_done(&agent, machine, now),
             HookSignal::Apply(signal) => {
                 let mut changed = false;
                 match signal {
-                    // A subagent outlives the turn, so its request does too.
-                    Signal::TurnFinished => {
-                        changed = self.drop_requests(now, |r| r.agent() == MAIN_AGENT);
-                    }
-                    Signal::ErrorOccurred(_) => self.forget_dialog(),
+                    Signal::TurnFinished => changed = dialogs.turn_finished(machine, now),
+                    Signal::ErrorOccurred(_) => dialogs.forget(),
                     _ => {}
                 }
-                self.machine.apply(signal, now) | changed
+                machine.apply(signal, now) | changed
             }
         }
     }
 
-    fn request(&mut self, reason: String, key: Option<ApprovalKey>, now: u64) {
-        self.drop_unconfirmed(now);
-        // PreToolUse and PermissionRequest can report one call, and a Notification names none:
-        // it repeats the request that is already waiting.
-        let repeats = self.requests.iter().any(|r| key.is_none() || r.key == key);
-        if !repeats && self.machine.takes_requests() {
-            self.requests.push(Request {
-                reason,
-                key,
-                at: now,
-                seen: false,
-            });
-        }
-    }
-
-    /// The request whose dialog is on the screen, or is expected there next.
-    fn next_request(&mut self) -> Option<&mut Request> {
-        let next = self.requests.iter().position(|r| !r.seen);
-        let last = self.requests.len().checked_sub(1);
-        next.or(last).map(|i| &mut self.requests[i])
-    }
-
-    /// Forgets the requests that are over; the open dialog then belongs to the next one, if any.
-    fn drop_requests(&mut self, now: u64, over: impl Fn(&Request) -> bool) -> bool {
-        self.requests.retain(|r| !over(r));
-        if !self.dialog_open {
-            return false;
-        }
-        match self.next_request().map(|r| r.reason.clone()) {
-            Some(reason) => self.machine.apply(Signal::DialogOpened(reason), now),
-            None => self.close_dialog(now),
-        }
-    }
-
-    /// Looks for the dialog that a request waits for.
     fn look_for_dialog(&mut self, now: u64) -> bool {
-        if self.dialog_open {
-            return false;
-        }
-        self.drop_unconfirmed(now);
-        let Some(reason) = self.next_request().map(|r| r.reason.clone()) else {
-            return false;
-        };
-        if !self.machine.takes_requests() || !self.screen.shows_dialog() {
-            return false;
-        }
-        self.dialog_open = true;
-        self.machine.apply(Signal::DialogOpened(reason), now)
-    }
-
-    /// Looks whether the open dialog is still there.
-    fn look_for_end(&mut self, now: u64) -> bool {
-        if self.screen.shows_dialog() {
-            self.gone_at = None;
-            return false;
-        }
-        let gone_at = *self.gone_at.get_or_insert(now);
-        if now.saturating_sub(gone_at) < DIALOG_GONE_MS {
-            return false;
-        }
-        if let Some(shown) = self.next_request() {
-            shown.seen = true;
-        }
-        self.requests.retain(|r| r.key.is_some() || !r.seen);
-        // The dialogs of the others could not show before.
-        for r in &mut self.requests {
-            r.at = now;
-        }
-        self.close_dialog(now)
+        self.dialogs.look_for_dialog(&self.screen, &mut self.machine, now)
     }
 
     fn look(&mut self, now: u64) -> bool {
-        if self.dialog_open {
-            self.look_for_end(now)
-        } else {
-            self.look_for_dialog(now)
+        self.dialogs.look(&self.screen, &mut self.machine, now)
+    }
+
+    /// Ends the turn once the input box has been back for `STOP_SETTLE_MS` after an Esc typed in Term: a turn
+    /// stopped before any output fires no Stop hook. Also hands back when to look again.
+    fn watch_stop(&mut self, now: u64) -> (bool, Option<u64>) {
+        let Some(until) = self.stop_watch else { return (false, None) };
+        if now > until || self.machine.current().state != State::Running {
+            self.stop_watch = None;
+            return (false, None);
+        }
+        if !self.box_is_back() {
+            self.stop_back_at = None;
+            return (false, None);
+        }
+        let back_at = *self.stop_back_at.get_or_insert(now);
+        let waited = now.saturating_sub(back_at);
+        if waited < STOP_SETTLE_MS {
+            return (false, Some(STOP_SETTLE_MS - waited));
+        }
+        self.stop_watch = None;
+        (self.apply(HookSignal::Apply(Signal::TurnFinished), now), None)
+    }
+
+    /// Claude Code's input box shows and no turn does.
+    fn box_is_back(&self) -> bool {
+        self.screen.input_box() != InputBox::Missing && !self.screen.shows_turn()
+    }
+
+    /// The facts the gate reads; `now` is given when a prompt is being sent.
+    fn session(&self, now: Option<u64>) -> Session {
+        Session {
+            state: self.machine.current().state,
+            input: self.screen.input_box(),
+            dialog: self.screen.shows_dialog(),
+            request_age_ms: now.and_then(|now| self.request_at.map(|at| now.saturating_sub(at))),
+            interrupting: self.interrupting,
         }
     }
 
-    fn drop_unconfirmed(&mut self, now: u64) {
-        if !self.dialog_open {
-            self.requests
-                .retain(|r| r.seen || now.saturating_sub(r.at) <= CONFIRM_MS);
-        }
-    }
-
-    fn close_dialog(&mut self, now: u64) -> bool {
-        self.dialog_open = false;
-        self.gone_at = None;
-        self.machine.apply(Signal::DialogClosed, now)
-    }
-
-    fn forget_dialog(&mut self) {
-        self.requests.clear();
-        self.dialog_open = false;
-        self.gone_at = None;
+    /// The readiness the Composer shows; a fresh request hook only refuses a prompt being sent.
+    fn readiness(&self) -> Readiness {
+        readiness(&self.session(None))
     }
 }
 
@@ -203,12 +156,16 @@ impl StatusTracker {
             inner: Mutex::new(Tracked {
                 machine: StatusMachine::new(now),
                 screen: PaneScreen::new(cols, rows),
-                requests: Vec::new(),
-                dialog_open: false,
-                gone_at: None,
+                dialogs: DialogWatch::default(),
                 tracked: false,
                 finished: false,
                 closed: false,
+                request_at: None,
+                interrupting: false,
+                input_sent: None,
+                esc_answered: false,
+                stop_watch: None,
+                stop_back_at: None,
             }),
             workspace,
             out,
@@ -224,6 +181,9 @@ impl StatusTracker {
         }
         let first = !inner.tracked;
         inner.tracked = true;
+        if hook_may_open_dialog(event, signal.as_ref()) {
+            inner.request_at = Some(now);
+        }
         let mut changed = inner.machine.apply(Signal::BackgroundWork(background), now);
         if let Some(signal) = signal {
             changed |= inner.apply(signal, now);
@@ -233,32 +193,55 @@ impl StatusTracker {
         if changed || first {
             self.send(&inner);
         }
+        self.send_input(&mut inner);
     }
 
-    /// Output of the pane's process. True when a dialog left the screen: call `look_again`
-    /// after `DIALOG_GONE_MS`, as no more output may follow.
-    pub fn output(&self, bytes: &[u8], now: u64) -> bool {
+    /// Output of the pane's process. Hands back in how many ms to call `look_again`, as no more output may
+    /// follow: a dialog left the screen, or the input box came back after an Esc.
+    pub fn output(&self, bytes: &[u8], now: u64) -> Option<u64> {
         let mut inner = self.inner.lock().unwrap();
         if inner.silent() {
-            return false;
+            return None;
         }
         inner.screen.feed(bytes);
-        let was_gone = inner.gone_at.is_some();
-        if inner.look(now) {
+        inner.esc_answered = true;
+        let was_gone = inner.dialogs.leaving();
+        let (stopped, settle) = inner.watch_stop(now);
+        if inner.look(now) | stopped {
             self.send(&inner);
         }
-        !was_gone && inner.gone_at.is_some()
+        self.send_input(&mut inner);
+        let dialog = (!was_gone && inner.dialogs.leaving()).then_some(DIALOG_GONE_MS);
+        dialog.into_iter().chain(settle).min()
+    }
+
+    /// An Esc typed in Term: while a turn runs it may stop it.
+    pub fn esc_typed(&self, now: u64) {
+        let mut inner = self.inner.lock().unwrap();
+        if !inner.silent() && inner.machine.current().state == State::Running {
+            inner.stop_watch = Some(now + STOP_WATCH_MS);
+            inner.stop_back_at = None;
+        }
     }
 
     pub fn look_again(&self, now: u64) {
         let mut inner = self.inner.lock().unwrap();
-        if !inner.silent() && inner.look(now) {
+        if inner.silent() {
+            return;
+        }
+        let (stopped, _) = inner.watch_stop(now);
+        if inner.look(now) | stopped {
             self.send(&inner);
         }
+        self.send_input(&mut inner);
     }
 
     pub fn resize(&self, cols: u16, rows: u16) {
-        self.inner.lock().unwrap().screen.resize(cols, rows);
+        let mut inner = self.inner.lock().unwrap();
+        inner.screen.resize(cols, rows);
+        if !inner.silent() {
+            self.send_input(&mut inner);
+        }
     }
 
     /// Sends the final status, if the exit changes it, then `{"exited": code}`.
@@ -286,10 +269,103 @@ impl StatusTracker {
         if inner.apply(HookSignal::Apply(Signal::TurnFinished), now) {
             self.send(&inner);
         }
+        self.send_input(&mut inner);
+    }
+
+    /// Checks `text` against the screen and the hooks and writes it as one paste, under one lock.
+    pub fn paste(&self, text: &str, keys: &dyn Keys, now: u64) -> Result<(), Refusal> {
+        let inner = self.inner.lock().unwrap();
+        if inner.silent() {
+            return Err(Refusal::Ended);
+        }
+        gate(text, &inner.session(Some(now)))?;
+        let bytes = if inner.screen.bracketed_paste() {
+            [PASTE_START, text.as_bytes(), PASTE_END].concat()
+        } else if text.contains('\n') {
+            // Without bracketed paste a line break would submit early.
+            return Err(Refusal::Unrecognized);
+        } else {
+            text.as_bytes().to_vec()
+        };
+        keys.write(&bytes).map_err(|_| Refusal::Ended)
+    }
+
+    /// Claude Code's box holds text: a paste shows there only once Claude Code took all of it in.
+    pub fn box_holds_text(&self) -> bool {
+        matches!(self.inner.lock().unwrap().screen.input_box(), InputBox::Text(_))
+    }
+
+    /// Enter for the paste made at `pasted_at`, unless a dialog showed or was asked for since (SRS-FR-156),
+    /// or a stop began (SRS-FR-205).
+    pub fn enter(&self, pasted_at: u64, keys: &dyn Keys) -> Result<(), Refusal> {
+        let inner = self.inner.lock().unwrap();
+        if inner.silent() {
+            return Err(Refusal::Ended);
+        }
+        if inner.interrupting {
+            return Err(Refusal::Interrupting);
+        }
+        if inner.screen.shows_dialog() || inner.request_at.is_some_and(|at| at >= pasted_at) {
+            return Err(Refusal::Approval);
+        }
+        keys.write(b"\r").map_err(|_| Refusal::Ended)
+    }
+
+    /// Esc to a running turn, unless an interrupt is in progress (SRS-FR-205).
+    pub fn start_interrupt(&self, keys: &dyn Keys) -> Result<(), Refusal> {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.silent() {
+            return Err(Refusal::Ended);
+        }
+        if inner.interrupting {
+            return Err(Refusal::Interrupting);
+        }
+        if inner.machine.current().state != State::Running {
+            return Err(Refusal::NotRunning);
+        }
+        keys.write(ESC).map_err(|_| Refusal::Ended)?;
+        inner.interrupting = true;
+        inner.esc_answered = false;
+        self.send_input(&mut inner);
+        Ok(())
+    }
+
+    /// Claude Code's input box, once no turn shows on a screen drawn after the Esc.
+    pub fn box_back(&self) -> Option<InputBox> {
+        let inner = self.inner.lock().unwrap();
+        (inner.esc_answered && inner.box_is_back()).then(|| inner.screen.input_box())
+    }
+
+    /// Ends the interrupt. With the box back the turn is over: Claude Code fires no Stop hook for a turn
+    /// stopped before any output. Ctrl+C empties the box of the prompt it put back.
+    pub fn finish_interrupt(&self, back: Option<&str>, keys: &dyn Keys, now: u64) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.interrupting = false;
+        if inner.silent() {
+            return;
+        }
+        if let Some(text) = back {
+            if inner.apply(HookSignal::Apply(Signal::TurnFinished), now) {
+                self.send(&inner);
+            }
+            let still = inner.box_is_back() && inner.screen.input_box() == InputBox::Text(text.to_string());
+            if !text.is_empty() && still {
+                let _ = keys.write(CTRL_C);
+            }
+        }
+        self.send_input(&mut inner);
     }
 
     pub fn close_by_user(&self) {
         self.inner.lock().unwrap().closed = true;
+    }
+
+    fn send_input(&self, inner: &mut Tracked) {
+        let now = inner.readiness();
+        if inner.input_sent != Some(now) {
+            inner.input_sent = Some(now);
+            self.out.send_json(input_json(now));
+        }
     }
 
     fn send(&self, inner: &Tracked) {
@@ -315,6 +391,16 @@ fn status_json(change: &StatusChange, tracked: bool) -> String {
         status: StatusBody { change, tracked },
     };
     serde_json::to_string(&message).expect("status serializes")
+}
+
+fn input_json(readiness: Readiness) -> String {
+    let input = match readiness {
+        Readiness::Ready => serde_json::json!({ "ready": true }),
+        Readiness::NotReady { reason, side_commands } => {
+            serde_json::json!({ "ready": false, "reason": reason, "sideCommands": side_commands })
+        }
+    };
+    serde_json::json!({ "input": input }).to_string()
 }
 
 pub fn exit_json(code: Option<i32>) -> String {
@@ -354,6 +440,7 @@ mod tests {
         out: Outbox,
         now: Cell<u64>,
         background: Cell<bool>,
+        inputs: std::cell::RefCell<Vec<Value>>,
     }
 
     impl Pane {
@@ -364,6 +451,7 @@ mod tests {
                 out,
                 now: Cell::new(1000),
                 background: Cell::new(false),
+                inputs: Default::default(),
             }
         }
 
@@ -414,6 +502,7 @@ mod tests {
         fn shows(&self, text: &str) -> bool {
             self.t
                 .output(format!("\x1b[2J\x1b[H{text}").as_bytes(), self.now.get())
+                .is_some()
         }
 
         fn wait(&self, ms: u64) {
@@ -427,14 +516,23 @@ mod tests {
             self.t.look_again(self.now.get());
         }
 
+        /// The status and exit messages; the input messages are kept for `inputs`.
         fn take(&self) -> Vec<Value> {
-            self.out
-                .0
-                .lock()
-                .unwrap()
-                .drain(..)
-                .map(|s| serde_json::from_str(&s).unwrap())
-                .collect()
+            let sent: Vec<Value> = self.out.0.lock().unwrap().drain(..).map(|s| serde_json::from_str(&s).unwrap()).collect();
+            let (inputs, rest) = sent.into_iter().partition(|m: &Value| m.get("input").is_some());
+            self.inputs.borrow_mut().extend::<Vec<Value>>(inputs);
+            rest
+        }
+
+        fn inputs(&self) -> Vec<Value> {
+            self.take();
+            self.inputs.borrow_mut().drain(..).map(|m| m["input"].clone()).collect()
+        }
+
+        fn feed(&self, recorded: &[u8]) {
+            recorded.chunks(256).for_each(|chunk| {
+                self.t.output(chunk, self.now.get());
+            });
         }
 
         fn states(&self) -> Vec<String> {
@@ -949,6 +1047,127 @@ mod tests {
             p.wait(5000);
             p.t.look_again(p.now.get());
             assert_eq!(p.states(), NOTHING);
+        }
+    }
+
+    mod esc_in_term {
+        use super::*;
+
+        fn back(text: &str) -> String {
+            let rule = "─".repeat(120);
+            format!("{rule}\r\n❯ {text}\r\n{rule}\r\n  ⏸ manual mode on")
+        }
+
+        const TURN: &str = "✢ Sketching…\r\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\r\n❯\r\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\r\n  ⏸ manual mode on · esc to interrupt";
+
+        #[test]
+        fn the_box_back_for_a_moment_ends_the_turn() {
+            let p = Pane::running();
+            p.t.esc_typed(p.now.get());
+            assert!(p.shows(&back("go")));
+            assert_eq!(p.states(), NOTHING);
+            p.wait(STOP_SETTLE_MS);
+            p.t.look_again(p.now.get());
+            assert_eq!(p.states(), ["Done"]);
+        }
+
+        #[test]
+        fn a_turn_still_drawn_keeps_running() {
+            let p = Pane::running();
+            p.t.esc_typed(p.now.get());
+            p.shows(TURN);
+            p.wait(STOP_SETTLE_MS);
+            p.t.look_again(p.now.get());
+            assert_eq!(p.states(), NOTHING);
+        }
+
+        #[test]
+        fn the_box_three_seconds_later_is_not_the_stop() {
+            let p = Pane::running();
+            p.t.esc_typed(p.now.get());
+            p.wait(STOP_WATCH_MS + 1);
+            p.shows(&back(""));
+            p.wait(STOP_SETTLE_MS);
+            p.t.look_again(p.now.get());
+            assert_eq!(p.states(), NOTHING);
+        }
+
+        #[test]
+        fn esc_between_turns_watches_nothing() {
+            let p = Pane::new();
+            p.prompt();
+            p.named("Stop");
+            p.take();
+            p.t.esc_typed(p.now.get());
+            assert!(!p.shows(&back("")));
+        }
+    }
+
+    mod input {
+        use super::*;
+
+        const IDLE: &[u8] = include_bytes!("fixtures/claude-2.1.352/idle.bin");
+        const TYPED: &[u8] = include_bytes!("fixtures/claude-2.1.352/typed.bin");
+        const RUNNING: &[u8] = include_bytes!("fixtures/claude-2.1.352/running.bin");
+        const DIALOG: &[u8] = include_bytes!("fixtures/claude-2.1.349/permission.bin");
+
+        fn ready() -> Value {
+            json!({"ready": true})
+        }
+
+        fn not(reason: &str, side_commands: bool) -> Value {
+            json!({"ready": false, "reason": reason, "sideCommands": side_commands})
+        }
+
+        #[test]
+        fn an_empty_box_is_ready_once() {
+            let p = Pane::new();
+            p.feed(IDLE);
+            assert_eq!(p.inputs().last(), Some(&ready()));
+            p.feed(IDLE);
+            assert_eq!(p.inputs(), Vec::<Value>::new());
+        }
+
+        #[test]
+        fn text_in_the_box_is_unrecognized() {
+            let p = Pane::new();
+            p.feed(TYPED);
+            assert_eq!(p.inputs().last(), Some(&not("unrecognized", false)));
+        }
+
+        #[test]
+        fn a_running_turn_takes_side_commands() {
+            let p = Pane::new();
+            p.prompt();
+            p.feed(RUNNING);
+            assert_eq!(p.inputs().last(), Some(&not("running", true)));
+            p.named("Stop");
+            assert_eq!(p.inputs().last(), Some(&ready()));
+        }
+
+        #[test]
+        fn a_dialog_is_approval() {
+            let p = Pane::new();
+            p.feed(DIALOG);
+            assert_eq!(p.inputs().last(), Some(&not("approval", false)));
+        }
+
+        #[test]
+        fn a_turn_the_transcript_shows_stopped_is_ready() {
+            let p = Pane::new();
+            p.prompt();
+            p.feed(RUNNING);
+            p.inputs();
+            p.t.turn_interrupted(2000);
+            assert_eq!(p.inputs().last(), Some(&ready()));
+        }
+
+        #[test]
+        fn nothing_after_the_exit() {
+            let p = Pane::new();
+            p.t.exited(Some(0), 2000);
+            p.feed(IDLE);
+            assert_eq!(p.inputs(), Vec::<Value>::new());
         }
     }
 

@@ -24,6 +24,8 @@ type Props = {
   value: string;
   onChange(value: string): void;
   readiness: Readiness;
+  /** Why the backend refused the last send, until the text changes (SRS-FR-204). */
+  notice?: string | null;
   running: boolean;
   onSend(): void;
   onStop(): void;
@@ -47,7 +49,7 @@ type Props = {
 };
 
 /** The pane's prompt input under the Chat log (SRS-FR-154 to SRS-FR-162). */
-export function Composer({ paneId, value, onChange, readiness, running, onSend, onStop, onHistory, onEnterQuestion, browsing, inputRef: area, suggest, chips, onRemoveChip, onPasteFiles, textSize }: Props) {
+export function Composer({ paneId, value, onChange, readiness, notice = null, running, onSend, onStop, onHistory, onEnterQuestion, browsing, inputRef: area, suggest, chips, onRemoveChip, onPasteFiles, textSize }: Props) {
   const reasonId = useId();
 
   // The caret counts only for the text the user typed or chose: a recalled prompt or a cleared draft opens
@@ -95,13 +97,14 @@ export function Composer({ paneId, value, onChange, readiness, running, onSend, 
   };
 
   // The placeholder says why sending is locked only while the field is empty; with text the reason gets its own line.
-  const reasonShown = lock !== null && value !== "" && !running;
+  const reason = notice ?? lock;
+  const reasonShown = notice !== null || (lock !== null && value !== "" && !running);
 
   return (
     <div className="mx-3 mb-2 shrink-0 rounded-group bg-canvas px-3 py-2">
-      {lock && (
+      {reason && (
         <div id={reasonId} className={reasonShown ? "mb-1 truncate text-[11px] text-muted-foreground" : "sr-only"}>
-          {lock}
+          {reason}
         </div>
       )}
       <AttachmentChips chips={chips} onRemove={onRemoveChip} />
@@ -113,7 +116,7 @@ export function Composer({ paneId, value, onChange, readiness, running, onSend, 
             rows={1}
             data-composer={paneId}
             aria-label={labels.composerLabel}
-            aria-describedby={lock ? reasonId : undefined}
+            aria-describedby={reason ? reasonId : undefined}
             placeholder={lock ?? labels.composerPlaceholder}
             aria-autocomplete="list"
             aria-controls={menu ? menu.id : undefined}

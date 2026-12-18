@@ -3487,7 +3487,8 @@ describe("Composer (CR-016)", () => {
   const sendOf = (title = "p1") => within(paneNamed(title)).getByRole("button", { name: labels.send });
   const stopOf = (title = "p1") => within(paneNamed(title)).queryByRole("button", { name: labels.stop });
   const reads = (text: string, title = "p1") => vi.waitFor(() => expect(composer(title)).toHaveAttribute("placeholder", text));
-  const SENT = "\x1b[200~chạy lại test\x1b[201~\r";
+  const running = (sideCommands = true) => ({ ready: false, reason: "running", sideCommands }) as const;
+  const locked = (reason: "approval" | "unrecognized" | "ended") => ({ ready: false, reason }) as const;
 
   async function start(count = 1, sessions = fakeSessions()) {
     sessions.nextName = () => `p${sessions.opened.length + 1}`;
@@ -3499,85 +3500,93 @@ describe("Composer (CR-016)", () => {
     return { ...ctx, stream: sessions.opened[0].stream };
   }
 
-  /** Panes whose session terminals show Claude Code's empty input box. */
+  /** Panes the backend reads as Input Ready. */
   async function ready(count = 1, sessions = fakeSessions()) {
     const ctx = await start(count, sessions);
-    for (let n = 0; n < count; n++) act(() => ctx.adapters[n].showScreen(claude.idle));
+    for (let n = 0; n < count; n++) act(() => sessions.opened[n].stream.input({ ready: true }));
     for (let n = 1; n <= count; n++) await reads(labels.composerPlaceholder, `p${n}`);
     return ctx;
   }
 
-  it("sends exactly the typed prompt as one pasted, submitted write and empties (SC-1, SRS-FR-154)", async () => {
+  it("sends exactly the typed prompt through the backend and empties (SC-1, SRS-FR-154)", async () => {
     const { user, sessions, stream } = await ready();
     await user.type(composer(), "chạy lại test{Enter}");
-    expect(sessions.write).toHaveBeenCalledTimes(1);
-    expect(sessions.write).toHaveBeenCalledWith("p1", SENT);
+    expect(sessions.sendPrompt).toHaveBeenCalledTimes(1);
+    expect(sessions.sendPrompt).toHaveBeenCalledWith("p1", "chạy lại test");
+    expect(sessions.write).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(composer()).toHaveValue(""));
     act(() => stream.status({ state: "Running" }));
     expect(stopOf()).not.toBeNull();
   });
 
+  it("reads unrecognized until the backend tells the readiness (SRS-FR-155)", async () => {
+    const { user, sessions } = await start();
+    expect(composer()).toHaveAttribute("placeholder", labels.composerLockUnrecognized);
+    await user.type(composer(), "chạy lại test{Enter}");
+    expect(sessions.sendPrompt).not.toHaveBeenCalled();
+  });
+
+  it("does not read Claude Code's screen itself (SRS-FR-203)", async () => {
+    const { adapters } = await ready();
+    act(() => adapters[0].showScreen(claude.permission));
+    await act(async () => {});
+    expect(composer()).toHaveAttribute("placeholder", labels.composerPlaceholder);
+  });
+
   it("sends /btw while a turn runs and keeps a normal prompt (SC-1, SC-3, SRS-FR-188)", async () => {
-    const { user, sessions, stream, adapters } = await ready();
-    act(() => adapters[0].showScreen(claude.running));
+    const { user, sessions, stream } = await ready();
+    act(() => stream.input(running()));
     act(() => stream.status({ state: "Running" }));
     await vi.waitFor(() => expect(stopOf()).not.toBeNull());
     await user.type(composer(), "chạy lại test{Enter}");
-    expect(sessions.write).not.toHaveBeenCalled();
+    expect(sessions.sendPrompt).not.toHaveBeenCalled();
     await user.clear(composer());
     await user.type(composer(), "/btw 2+2 bằng mấy{Enter}");
-    expect(sessions.write).toHaveBeenCalledTimes(1);
-    expect(sessions.write).toHaveBeenCalledWith("p1", "\x1b[200~/btw 2+2 bằng mấy\x1b[201~\r");
+    expect(sessions.sendPrompt).toHaveBeenCalledTimes(1);
+    expect(sessions.sendPrompt).toHaveBeenCalledWith("p1", "/btw 2+2 bằng mấy");
     await vi.waitFor(() => expect(composer()).toHaveValue(""));
   });
 
   it("sends /usage chosen from the menu while a turn runs (SC-2, SRS-FR-188)", async () => {
-    const { user, sessions, stream, adapters } = await ready();
-    act(() => adapters[0].showScreen(claude.running));
+    const { user, sessions, stream } = await ready();
+    act(() => stream.input(running()));
     act(() => stream.status({ state: "Running" }));
     await vi.waitFor(() => expect(stopOf()).not.toBeNull());
     await user.type(composer(), "/usage{Enter}");
     await vi.waitFor(() => expect(composer()).toHaveValue("/usage "));
     await user.type(composer(), "{Enter}");
-    expect(sessions.write).toHaveBeenCalledWith("p1", "\x1b[200~/usage \x1b[201~\r");
+    expect(sessions.sendPrompt).toHaveBeenCalledWith("p1", "/usage ");
   });
 
-  it("keeps /usage while a turn runs under a permission dialog (SC-4, SRS-FR-188)", async () => {
-    const { user, sessions, stream, adapters } = await ready();
+  it("keeps /usage while a turn runs under a dialog (SC-4, SRS-FR-188)", async () => {
+    const { user, sessions, stream } = await ready();
     act(() => stream.status({ state: "Running" }));
-    act(() => adapters[0].showScreen(claude.permission));
+    act(() => stream.input(locked("approval")));
     await reads(labels.composerLockApproval);
     await user.type(composer(), "/usage{Enter}{Enter}");
-    expect(sessions.write).not.toHaveBeenCalled();
+    expect(sessions.sendPrompt).not.toHaveBeenCalled();
     expect(composer()).toHaveValue("/usage ");
-  });
-
-  it("sends a single line without paste markers when bracketed paste is off", async () => {
-    const { user, sessions, adapters } = await ready();
-    vi.mocked(adapters[0].bracketedPaste).mockReturnValue(false);
-    await user.type(composer(), "xin chào{Enter}");
-    expect(sessions.write).toHaveBeenCalledWith("p1", "xin chào\r");
   });
 
   it("sends nothing for a prompt of spaces only", async () => {
     const { user, sessions } = await ready();
     await user.type(composer(), "   {Enter}");
-    expect(sessions.write).not.toHaveBeenCalled();
+    expect(sessions.sendPrompt).not.toHaveBeenCalled();
     expect(composer()).toHaveValue("   ");
   });
 
-  it("locks with Claude Code đang chờ duyệt on a permission dialog and sends nothing (SC-2, SRS-FR-155)", async () => {
-    const { user, sessions, adapters } = await ready();
-    act(() => adapters[0].showScreen(claude.permission));
+  it("locks with Claude Code đang chờ duyệt on a dialog and sends nothing (SC-2, SRS-FR-155)", async () => {
+    const { user, sessions, stream } = await ready();
+    act(() => stream.input(locked("approval")));
     await reads(labels.composerLockApproval);
     expect(sendOf()).toHaveAttribute("aria-disabled", "true");
     await user.type(composer(), "chạy lại test{Enter}");
     await user.click(sendOf());
-    expect(sessions.write).not.toHaveBeenCalled();
+    expect(sessions.sendPrompt).not.toHaveBeenCalled();
     expect(composer()).toHaveValue("chạy lại test");
   });
 
-  it("reads the screen and shows no Dừng while the status is not tracked, whatever it says (SRS-FR-036)", async () => {
+  it("shows no Dừng while the status is not tracked, whatever it says (SRS-FR-036)", async () => {
     const { stream } = await ready();
     act(() => stream.status({ state: "Running", tracked: false }));
     await act(async () => {});
@@ -3586,107 +3595,117 @@ describe("Composer (CR-016)", () => {
     expect(composer()).toHaveAttribute("placeholder", labels.composerPlaceholder);
   });
 
-  it("locks on Needs Approval even at an empty input box", async () => {
-    const { stream } = await ready();
-    act(() => stream.status({ state: "Needs Approval" }));
-    await reads(labels.composerLockApproval);
-  });
-
   it("locks as unrecognized for text typed in Term", async () => {
-    const { adapters } = await ready();
-    act(() => adapters[0].showScreen(claude.typed));
+    const { stream } = await ready();
+    act(() => stream.input(locked("unrecognized")));
     await reads(labels.composerLockUnrecognized);
   });
 
-  it("delivers nothing when a dialog appeared after the last render (SC-3, SRS-FR-156)", async () => {
-    const { user, sessions, adapters } = await ready();
-    await user.type(composer(), "1 thêm test");
-    // On screen before any frame could redraw the Composer.
-    vi.mocked(adapters[0].screen).mockReturnValue(claude.permission);
-    await user.keyboard("{Enter}");
-    expect(sessions.write).not.toHaveBeenCalled();
+  it("keeps the prompt the backend refused for a dialog (SC-3, SRS-FR-156, SRS-FR-203)", async () => {
+    const sessions = fakeSessions({ sendPrompt: vi.fn(async () => Promise.reject("approval")) });
+    const { user } = await ready(1, sessions);
+    await user.type(composer(), "1 thêm test{Enter}");
+    await act(async () => {});
+    expect(sessions.sendPrompt).toHaveBeenCalledWith("p1", "1 thêm test");
     expect(composer()).toHaveValue("1 thêm test");
-    expect(composer()).toHaveAttribute("placeholder", labels.composerLockApproval);
   });
 
-  it("stops a running turn with Esc and shows no Dừng when Done (SC-4, SRS-FR-157)", async () => {
-    const { user, sessions, stream, adapters } = await ready();
+  it.each([
+    ["too_long", labels.composerTooLong],
+    ["control_character", labels.composerControlCharacter],
+  ])("says why the backend refused a prompt as %s and keeps it until it is edited (SRS-FR-204)", async (code, text) => {
+    const sessions = fakeSessions({ sendPrompt: vi.fn(async () => Promise.reject(code)) });
+    const { user } = await ready(1, sessions);
+    await user.type(composer(), "chạy lại test{Enter}");
+    expect(await within(paneNamed("p1")).findByText(text)).not.toHaveClass("sr-only");
+    expect(composer()).toHaveValue("chạy lại test");
+    await user.type(composer(), "!");
+    expect(within(paneNamed("p1")).queryByText(text)).toBeNull();
+  });
+
+  it("stops a running turn through the backend and shows no Dừng when Done (SC-4, SRS-FR-157)", async () => {
+    const { user, sessions, stream } = await ready();
     expect(stopOf()).toBeNull();
     act(() => stream.status({ state: "Running" }));
-    act(() => adapters[0].showScreen(claude.running));
+    act(() => stream.input(running(false)));
     await user.type(composer(), "tiếp{Enter}");
-    expect(sessions.write).not.toHaveBeenCalled();
+    expect(sessions.sendPrompt).not.toHaveBeenCalled();
     await user.click(stopOf()!);
-    expect(sessions.write).toHaveBeenCalledTimes(1);
-    expect(sessions.write).toHaveBeenCalledWith("p1", "\x1b");
+    expect(sessions.interrupt).toHaveBeenCalledTimes(1);
+    expect(sessions.interrupt).toHaveBeenCalledWith("p1");
+    expect(sessions.write).not.toHaveBeenCalled();
 
     act(() => stream.status({ state: "Done" }));
     expect(stopOf()).toBeNull();
     expect(sendOf()).toBeInTheDocument();
   });
 
-  it("stops with Esc in the Composer and brings the stopped prompt back into it", async () => {
-    const { user, sessions, stream, adapters } = await ready();
+  it("asks for one interrupt while one is under way (SRS-FR-205)", async () => {
+    let back: (text: string | null) => void = () => {};
+    const sessions = fakeSessions({ interrupt: vi.fn(() => new Promise<string | null>((resolve) => (back = resolve))) });
+    const { user, stream } = await ready(1, sessions);
     act(() => stream.status({ state: "Running" }));
-    act(() => adapters[0].showScreen(claude.running));
+    await user.click(stopOf()!);
+    await user.click(stopOf()!);
+    expect(sessions.interrupt).toHaveBeenCalledTimes(1);
+    await act(async () => back(null));
+  });
+
+  it("stops with Esc in the Composer and brings the stopped prompt back into it (SRS-FR-157)", async () => {
+    const sessions = fakeSessions({ interrupt: vi.fn(async () => "sửa lỗi đăng nhập\nrồi chạy test") });
+    const { user, stream } = await ready(1, sessions);
+    act(() => stream.status({ state: "Running" }));
     await user.click(composer());
     await user.keyboard("{Escape}");
-    expect(sessions.write).toHaveBeenCalledWith("p1", "\x1b");
-    act(() => adapters[0].showScreen(claude.afterEscRestored));
+    expect(sessions.interrupt).toHaveBeenCalledWith("p1");
     await vi.waitFor(() => expect(composer()).toHaveValue("sửa lỗi đăng nhập\nrồi chạy test"));
-    // Claude Code's own box is emptied, so the Composer can send the prompt again.
-    expect(sessions.write).toHaveBeenLastCalledWith("p1", "\x03");
-    // No interrupt reaches the transcript for a turn stopped before any output, so the screen ends it.
-    expect(sessions.turnStopped).toHaveBeenCalledWith("p1");
+    expect(sessions.write).not.toHaveBeenCalled();
   });
 
-  it("ends the turn when Esc typed in Term stops it", async () => {
+  it("leaves the turn to the backend when Esc is typed in Term (SRS-FR-157)", async () => {
     const { sessions, stream, adapters } = await ready();
     act(() => stream.status({ state: "Running" }));
-    act(() => adapters[0].showScreen(claude.running));
     act(() => adapters[0].type("\x1b"));
-    expect(sessions.turnStopped).not.toHaveBeenCalled();
-    act(() => adapters[0].showScreen(claude.afterEscRestored));
-    await vi.waitFor(() => expect(sessions.turnStopped).toHaveBeenCalledWith("p1"));
+    await act(async () => {});
+    expect(sessions.write).toHaveBeenCalledWith("p1", "\x1b");
+    expect(sessions.interrupt).not.toHaveBeenCalled();
   });
 
-  it("does not end the turn when Esc leaves it running", async () => {
-    const { user, sessions, stream, adapters } = await ready();
+  it("leaves the Composer as it is when the box does not come back", async () => {
+    const { user, sessions, stream } = await ready();
     act(() => stream.status({ state: "Running" }));
-    act(() => adapters[0].showScreen(claude.running));
     await user.click(stopOf()!);
-    act(() => adapters[0].showScreen(claude.running));
-    await act(() => new Promise((r) => setTimeout(r, 300)));
-    expect(sessions.turnStopped).not.toHaveBeenCalled();
+    await act(async () => {});
+    expect(sessions.interrupt).toHaveBeenCalledTimes(1);
+    expect(composer()).toHaveValue("");
   });
 
   it("brings Chat's last prompt back when the stopped turn leaves Claude Code's box empty", async () => {
-    const { user, sessions, stream, adapters } = await ready();
+    const sessions = fakeSessions({ interrupt: vi.fn(async () => "") });
+    const { user, stream } = await ready(1, sessions);
     act(() => stream.chat({ reset: true, items: [{ kind: "prompt", key: "u0", text: "chạy lại\ntoàn bộ test" }] }));
     act(() => stream.status({ state: "Running" }));
-    act(() => adapters[0].showScreen(claude.running));
     await user.click(stopOf()!);
-    act(() => adapters[0].showScreen(claude.afterEsc));
     await vi.waitFor(() => expect(composer()).toHaveValue("chạy lại\ntoàn bộ test"));
-    expect(sessions.write).toHaveBeenCalledTimes(1);
   });
 
   it("brings the running prompt back, not a /btw sent during the turn (SRS-FR-188)", async () => {
-    const { user, sessions, stream, adapters } = await ready();
+    const sessions = fakeSessions({ interrupt: vi.fn(async () => "") });
+    const { user, stream } = await ready(1, sessions);
     await user.type(composer(), "chạy lại test{Enter}");
     await vi.waitFor(() => expect(composer()).toHaveValue(""));
     act(() => stream.status({ state: "Running" }));
-    act(() => adapters[0].showScreen(claude.running));
+    act(() => stream.input(running()));
     await user.type(composer(), "/btw 2+2{Enter}");
-    await vi.waitFor(() => expect(sessions.write).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(sessions.sendPrompt).toHaveBeenCalledTimes(2));
     await vi.waitFor(() => expect(composer()).toHaveValue(""));
     await user.click(stopOf()!);
-    act(() => adapters[0].showScreen(claude.afterEsc));
     await vi.waitFor(() => expect(composer()).toHaveValue("chạy lại test"));
   });
 
   it("brings Chat's last real prompt back, not a /usage the transcript shows after it (SRS-FR-188)", async () => {
-    const { user, stream, adapters } = await ready();
+    const sessions = fakeSessions({ interrupt: vi.fn(async () => "") });
+    const { user, stream } = await ready(1, sessions);
     act(() =>
       stream.chat({
         reset: true,
@@ -3697,31 +3716,28 @@ describe("Composer (CR-016)", () => {
       }),
     );
     act(() => stream.status({ state: "Running" }));
-    act(() => adapters[0].showScreen(claude.running));
     await user.click(stopOf()!);
-    act(() => adapters[0].showScreen(claude.afterEsc));
     await vi.waitFor(() => expect(composer()).toHaveValue("chạy lại test"));
   });
 
   it("brings Chat's prompt back, not the folded paste Claude Code shows for it", async () => {
-    const { user, stream, adapters } = await ready();
+    const sessions = fakeSessions({ interrupt: vi.fn(async () => "[Pasted text #1 +1 lines]") });
+    const { user, stream } = await ready(1, sessions);
     act(() => stream.chat({ reset: true, items: [{ kind: "prompt", key: "u0", text: "dòng 1\ndòng 2" }] }));
     act(() => stream.status({ state: "Running" }));
-    act(() => adapters[0].showScreen(claude.running));
     await user.click(composer());
     await user.keyboard("{Escape}");
-    act(() => adapters[0].showScreen(claude.afterEscFolded));
     await vi.waitFor(() => expect(composer()).toHaveValue("dòng 1\ndòng 2"));
   });
 
   it("keeps a draft typed while the turn ran when Esc stops it", async () => {
-    const { user, sessions, stream, adapters } = await ready();
+    const sessions = fakeSessions({ interrupt: vi.fn(async () => "sửa lỗi đăng nhập") });
+    const { user, stream } = await ready(1, sessions);
     act(() => stream.status({ state: "Running" }));
-    act(() => adapters[0].showScreen(claude.running));
     await user.type(composer(), "việc mới");
     await user.keyboard("{Escape}");
-    act(() => adapters[0].showScreen(claude.afterEscRestored));
-    await vi.waitFor(() => expect(sessions.write).toHaveBeenLastCalledWith("p1", "\x03"));
+    await vi.waitFor(() => expect(sessions.interrupt).toHaveBeenCalled());
+    await act(async () => {});
     expect(composer()).toHaveValue("việc mới");
   });
 
@@ -3737,7 +3753,7 @@ describe("Composer (CR-016)", () => {
   it("recalls with ↑ only the prompts sent from that pane (SC-5, SRS-FR-158)", async () => {
     const { user, sessions } = await ready(2);
     await user.type(composer("p1"), "chạy lại test{Enter}");
-    expect(sessions.write).toHaveBeenCalledWith("p1", SENT);
+    expect(sessions.sendPrompt).toHaveBeenCalledWith("p1", "chạy lại test");
     await vi.waitFor(() => expect(composer("p1")).toHaveValue(""));
 
     await user.keyboard("{ArrowUp}");
@@ -3757,28 +3773,28 @@ describe("Composer (CR-016)", () => {
     expect(composer()).toHaveValue("một");
   });
 
-  it("keeps the prompt when the write fails", async () => {
-    const sessions = fakeSessions({ write: vi.fn(async () => Promise.reject("gone")) });
+  it("keeps the prompt when the backend cannot deliver it", async () => {
+    const sessions = fakeSessions({ sendPrompt: vi.fn(async () => Promise.reject("ended")) });
     const { user } = await ready(1, sessions);
     await user.type(composer(), "chạy lại test{Enter}");
     await act(async () => {});
-    expect(sessions.write).toHaveBeenCalledWith("p1", SENT);
+    expect(sessions.sendPrompt).toHaveBeenCalledWith("p1", "chạy lại test");
     expect(composer()).toHaveValue("chạy lại test");
   });
 
-  it("sends a prompt once when Enter is pressed again before its write lands", async () => {
+  it("sends a prompt once when Enter is pressed again before it is delivered", async () => {
     let land: () => void = () => {};
-    const sessions = fakeSessions({ write: vi.fn(() => new Promise<void>((resolve) => (land = resolve))) });
+    const sessions = fakeSessions({ sendPrompt: vi.fn(() => new Promise<void>((resolve) => (land = resolve))) });
     const { user } = await ready(1, sessions);
     await user.type(composer(), "chạy lại test{Enter}{Enter}");
-    expect(sessions.write).toHaveBeenCalledTimes(1);
+    expect(sessions.sendPrompt).toHaveBeenCalledTimes(1);
     await act(async () => land());
     expect(composer()).toHaveValue("");
   });
 
-  it("keeps what was typed while the write was pending", async () => {
+  it("keeps what was typed while the prompt was being delivered", async () => {
     let land: () => void = () => {};
-    const sessions = fakeSessions({ write: vi.fn(() => new Promise<void>((resolve) => (land = resolve))) });
+    const sessions = fakeSessions({ sendPrompt: vi.fn(() => new Promise<void>((resolve) => (land = resolve))) });
     const { user } = await ready(1, sessions);
     await user.type(composer(), "chạy lại test{Enter} nữa");
     await act(async () => land());

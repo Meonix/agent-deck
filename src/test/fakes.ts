@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import { type BookEntry, HOME_SHELL_ID, type RememberedPane, type OpenedPane, type PaneStatus, type PaneStream, type SessionsClient } from "../api/sessions";
+import { type BookEntry, HOME_SHELL_ID, type RememberedPane, type OpenedPane, type PaneStatus, type PaneStream, type Readiness, type SessionsClient } from "../api/sessions";
 import type { Activity, ChatMessage } from "../components/chatState";
 import type { ScreenLine } from "../components/TerminalPane";
 import type { TerminalAdapter, TerminalSize } from "../components/TerminalPane";
@@ -77,6 +77,7 @@ export type FakeStream = PaneStream & {
   session(id: string): void;
   chat(message: ChatMessage): void;
   activity(activity: Activity): void;
+  input(readiness: Readiness): void;
 };
 
 export function fakeStream(): FakeStream {
@@ -86,6 +87,7 @@ export function fakeStream(): FakeStream {
   let sessionCb: ((id: string) => void) | null = null;
   let chatCb: ((message: ChatMessage) => void) | null = null;
   let activityCb: ((activity: Activity) => void) | null = null;
+  let inputCb: ((readiness: Readiness) => void) | null = null;
   return {
     onOutput: (cb) => void (outputCb = cb),
     onExit: (cb) => void (exitCb = cb),
@@ -93,7 +95,9 @@ export function fakeStream(): FakeStream {
     onSession: (cb) => void (sessionCb = cb),
     onChat: (cb) => void (chatCb = cb),
     onActivity: (cb) => void (activityCb = cb),
+    onInput: (cb) => void (inputCb = cb),
     dispose: vi.fn(() => {
+      inputCb = null;
       sessionCb = null;
       outputCb = null;
       exitCb = null;
@@ -106,6 +110,7 @@ export function fakeStream(): FakeStream {
     session: (id) => sessionCb?.(id),
     chat: (message) => chatCb?.(message),
     activity: (activity) => activityCb?.(activity),
+    input: (readiness) => inputCb?.(readiness),
     status: (status) => statusCb?.({ since: Date.now(), reason: null, tracked: true, ...status }),
   };
 }
@@ -192,7 +197,8 @@ export function fakeSessions(over: Partial<SessionsClient> & FakeOptions = {}) {
       return run({ paneId, sessionId: entry.conversation, started: true, name: entry.name, refused: null });
     }),
     write: vi.fn(async () => {}),
-    turnStopped: vi.fn(async () => {}),
+    sendPrompt: vi.fn(async () => {}),
+    interrupt: vi.fn(async (): Promise<string | null> => null),
     resize: vi.fn(async () => {}),
     close: vi.fn(async (paneId: string) => void (client.book = client.book.filter((e) => e.id !== paneId))),
     listCommands: vi.fn(async () => []),

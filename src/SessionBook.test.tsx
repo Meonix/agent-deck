@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BookEntry } from "./api/sessions";
 import type { Workspace, WorkspacesClient } from "./api/workspaces";
 import App from "./App";
-import * as claude from "./components/fixtures/claude-screens";
 import { readSnapshot, writeLayout } from "./components/paneSnapshot";
 import type { Layout } from "./components/paneTree";
 import { labels } from "./labels";
@@ -548,9 +547,9 @@ describe("Mở lại (SRS-FR-194, SRS-FR-196)", () => {
     act(() => again.emit("Welcome back"));
     expect(adapters[0].dispose).toHaveBeenCalled();
     expect(adapters[1].written).toEqual(["Welcome back"]);
-    act(() => adapters[1].showScreen(claude.idle));
+    act(() => again.input({ ready: true }));
     await user.type(composer("Sửa login"), "tiếp tục{Enter}");
-    await vi.waitFor(() => expect(sessions.write).toHaveBeenCalledWith("p1", expect.stringContaining("tiếp tục")));
+    await vi.waitFor(() => expect(sessions.sendPrompt).toHaveBeenCalledWith("p1", "tiếp tục"));
 
     act(() => again.exit(1));
     expect(cardButtons("Sửa login")).toEqual(["Bỏ", "Mở lại"]);

@@ -35,6 +35,28 @@ export type PaneStatus = {
   tracked: boolean;
 };
 
+/** Why the backend refused a prompt or an interrupt, as Rust's `Refusal` serialises it. */
+export type RefusalCode =
+  | "empty"
+  | "too_long"
+  | "control_character"
+  | "approval"
+  | "running"
+  | "interrupting"
+  | "unrecognized"
+  | "ended"
+  | "busy"
+  | "not_running";
+
+type LockReason = Extract<RefusalCode, "approval" | "unrecognized" | "ended">;
+
+/** Whether the Composer may send, as the backend reads the session (RULE-12, SRS-FR-203). */
+export type Readiness =
+  | { ready: true }
+  | { ready: false; reason: LockReason }
+  /** sideCommands: Claude Code's box is empty, so /btw and /usage may still go (SRS-FR-188). */
+  | { ready: false; reason: "running"; sideCommands: boolean };
+
 export type CommandSource =
   | "builtin"
   | "user-skill"
@@ -72,11 +94,13 @@ export interface PaneStream {
   onSession(cb: (sessionId: string) => void): void;
   onChat(cb: (message: ChatMessage) => void): void;
   onActivity(cb: (activity: Activity) => void): void;
+  /** Whether the Composer may send, each time the backend's reading changes. */
+  onInput(cb: (readiness: Readiness) => void): void;
   dispose(): void;
 }
 
 /** A shell sends output and its exit, never a status, a session, a chat or an activity. */
-export type ShellStream = Omit<PaneStream, "onStatus" | "onSession" | "onChat" | "onActivity">;
+export type ShellStream = Omit<PaneStream, "onStatus" | "onSession" | "onChat" | "onActivity" | "onInput">;
 
 /** The Home Terminal's shell id; pane ids are UUIDs, so it never names a pane (design D1). */
 export const HOME_SHELL_ID = "home";
@@ -97,8 +121,11 @@ export interface SessionsClient {
     resumeSessionId?: string,
   ): Promise<{ pane: OpenedPane; stream: PaneStream }>;
   write(paneId: string, data: string): Promise<void>;
-  /** The screen shows the turn stopped by Esc; the turn then counts as finished. */
-  turnStopped(paneId: string): Promise<void>;
+  /** Rejects with a RefusalCode. */
+  sendPrompt(paneId: string, text: string): Promise<void>;
+  /** The text Claude Code put back into its box, "" for an empty box, null when the box did not come back.
+   *  Rejects with a RefusalCode. */
+  interrupt(paneId: string): Promise<string | null>;
   resize(paneId: string, cols: number, rows: number): Promise<void>;
   close(paneId: string): Promise<void>;
   /** The sessions to show at launch. */
@@ -218,6 +245,18 @@ function asActivity(value: unknown): Activity | null {
   return valid ? (a as Activity) : null;
 }
 
+const LOCKS: readonly string[] = ["approval", "unrecognized", "ended"] satisfies LockReason[];
+
+function asInput(value: unknown): Readiness | null {
+  const input = field(value, "input");
+  if (!input) return null;
+  const { ready, reason, sideCommands } = input;
+  if (ready === true) return { ready: true };
+  if (ready !== false) return null;
+  if (reason === "running" && typeof sideCommands === "boolean") return { ready: false, reason, sideCommands };
+  return typeof reason === "string" && LOCKS.includes(reason) ? ({ ready: false, reason } as Readiness) : null;
+}
+
 function safeParse(text: string): unknown {
   try {
     return JSON.parse(text);
@@ -260,6 +299,7 @@ function createStream(channel: Channel<unknown>): PaneStream {
   const sessions = queued<string>();
   const chats = queued<ChatMessage>();
   const activities = queued<Activity>();
+  const inputs = queued<Readiness>();
 
   // The exit waits for queued statuses once a status listener exists: the final status precedes it.
   const deliverExit = () => {
@@ -290,6 +330,8 @@ function createStream(channel: Channel<unknown>): PaneStream {
     if (chat) return chats.push(chat);
     const activity = asActivity(value);
     if (activity) return activities.push(activity);
+    const input = asInput(value);
+    if (input) return inputs.push(input);
     const exit = asExit(value);
     if (exit) {
       pendingExit = exit;
@@ -319,7 +361,9 @@ function createStream(channel: Channel<unknown>): PaneStream {
     onSession: sessions.on,
     onChat: chats.on,
     onActivity: activities.on,
+    onInput: inputs.on,
     dispose() {
+      inputs.clear();
       channel.onmessage = () => {};
       chats.clear();
       activities.clear();
@@ -356,7 +400,8 @@ export const tauriSessionsClient: SessionsClient = {
   open: (workspaceId, name, cols, rows, resumeSessionId) =>
     startPane("open_pane", { workspaceId, name, cols, rows, resumeSessionId: resumeSessionId ?? null }),
   write: (paneId, data) => invoke<void>("pane_write", { paneId, data }),
-  turnStopped: (paneId) => invoke<void>("pane_turn_stopped", { paneId }),
+  sendPrompt: (paneId, text) => invoke<void>("pane_send_prompt", { paneId, text }),
+  interrupt: (paneId) => invoke<string | null>("pane_interrupt", { paneId }),
   resize: (paneId, cols, rows) => invoke<void>("pane_resize", { paneId, cols, rows }),
   close: (paneId) => invoke<void>("close_pane", { paneId }),
   sessionBook: () => invoke<BookEntry[]>("session_book"),

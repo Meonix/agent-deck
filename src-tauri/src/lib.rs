@@ -3,15 +3,18 @@ pub mod claude_version;
 mod commands;
 pub mod diag;
 mod diag_commands;
+pub mod dialog_watch;
 pub mod hooks;
 pub mod launcher;
 mod pane_chat;
 mod pane_commands;
+pub mod pane_input;
 mod prompt_file_commands;
 pub mod pane_screen;
 pub mod pane_status;
 pub mod panes;
 pub mod prompt_files;
+pub mod prompt_gate;
 pub mod pty;
 mod session_commands;
 pub mod session_book;
@@ -116,8 +119,9 @@ pub fn run() {
             pane_commands::hold_pane,
             pane_commands::reopen_pane,
             pane_commands::pane_write,
+            pane_commands::pane_send_prompt,
+            pane_commands::pane_interrupt,
             pane_commands::pane_resize,
-            pane_commands::pane_turn_stopped,
             pane_commands::list_commands,
             pane_commands::list_files,
             prompt_file_commands::save_prompt_file,

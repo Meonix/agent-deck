@@ -237,9 +237,8 @@ impl PaneRegistry {
         self.process(pane)?.write(data)
     }
 
-    pub fn turn_stopped(&mut self, pane: &PaneId) -> io::Result<()> {
-        self.process(pane)?.turn_stopped();
-        Ok(())
+    pub fn input(&mut self, pane: &PaneId) -> Option<std::sync::Arc<crate::pane_input::PaneInput>> {
+        self.process(pane).ok()?.input()
     }
 
     pub fn resize(&mut self, pane: &PaneId, cols: u16, rows: u16) -> io::Result<()> {

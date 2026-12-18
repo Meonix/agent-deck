@@ -92,6 +92,8 @@ describe("Composer labels (CR-016)", () => {
     expect(labels.composerLockApproval).toBe("Claude Code đang chờ duyệt");
     expect(labels.composerLockUnrecognized).toBe("Không nhận ra màn hình Claude Code — gõ ở Term");
     expect(labels.composerLockEnded).toBe("Phiên đã kết thúc");
+    expect(labels.composerTooLong).toBe("Prompt quá 64 KB");
+    expect(labels.composerControlCharacter).toBe("Prompt có ký tự điều khiển — xoá đi rồi gửi lại");
     expect(labels.send).toBe("Gửi");
     expect(labels.stop).toBe("Dừng");
   });

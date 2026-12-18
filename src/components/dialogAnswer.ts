@@ -1,4 +1,3 @@
-import { normalisePrompt } from "./composerLogic";
 import type { Dialog } from "./dialogScreen";
 
 export type Choice =
@@ -14,6 +13,11 @@ export type Choice =
  * one chunk, the digit and the text answered the first option (measured), so they are written apart.
  */
 export type Steps = { key: string; text?: string };
+
+// C0 controls except tab and newline, and DEL: a typed ESC could end the answer and type keys.
+const CONTROLS = /[\x00-\x08\x0b-\x1f\x7f]/g;
+
+const normalisePrompt = (text: string) => text.replace(/\r\n?/g, "\n").replace(CONTROLS, "");
 
 // Claude Code's answer field is one line and submits at the first `\r`, so newlines become spaces;
 // so do tabs, which the dialog reads as "Tab to amend".

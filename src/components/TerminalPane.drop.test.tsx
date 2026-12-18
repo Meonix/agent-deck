@@ -5,14 +5,12 @@ import { labels } from "../labels";
 import { fakeAdapter, fakeSessions, fakeStream } from "../test/fakes";
 import { initialChat } from "./chatState";
 import { routeDrop } from "./dropTargets";
-import * as claude from "./fixtures/claude-screens";
 import { TerminalPane, type PaneEntry } from "./TerminalPane";
 
 const flush = () => act(async () => {});
 
 function entry(): PaneEntry {
   const adapter = fakeAdapter();
-  vi.mocked(adapter.screen).mockReturnValue(claude.idle);
   return {
     pane: { paneId: "p1", sessionId: "s1", started: true, name: "Sửa login", refused: null },
     workspaceId: "w",
@@ -25,6 +23,7 @@ function entry(): PaneEntry {
     name: "Sửa login",
     graceOver: false,
     status: { state: "Ready", since: 1, reason: null, tracked: false },
+    input: { ready: true },
     chat: initialChat,
     activity: null,
     shell: null,

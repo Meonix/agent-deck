@@ -138,6 +138,8 @@ export const labels = {
   composerLockApproval: "Claude Code đang chờ duyệt",
   composerLockUnrecognized: "Không nhận ra màn hình Claude Code — gõ ở Term",
   composerLockEnded: "Phiên đã kết thúc",
+  composerTooLong: "Prompt quá 64 KB",
+  composerControlCharacter: "Prompt có ký tự điều khiển — xoá đi rồi gửi lại",
   attachments: "File đính kèm",
   attachTooLarge: "File lớn hơn 50 MB",
   removeAttachment: (name: string) => `Bỏ ${name}`,

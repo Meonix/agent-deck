@@ -22,6 +22,7 @@ function e(id: string, workspaceId: string, status: Partial<PaneStatus>, session
     name: `title-${id}`,
     graceOver: false,
     status: { state: "Ready", since: 1, reason: null, tracked: true, ...status },
+    input: { ready: true },
     chat: initialChat,
     activity: null,
     shell: null,

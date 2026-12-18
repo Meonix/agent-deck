@@ -16,7 +16,9 @@ use crate::commands::AppState;
 use crate::hooks::{HookServer, HookSink, hook_settings_value};
 use crate::launcher::{find_claude, login_shell_path_with, session_env};
 use crate::pane_chat::{PaneChat, reported_session, send_unreadable};
-use crate::pane_status::{DIALOG_GONE_MS, StatusOut, StatusTracker, exit_json, now_ms};
+use crate::pane_input::{PaneInput, SystemClock};
+use crate::prompt_gate::Refusal;
+use crate::pane_status::{Keys, StatusOut, StatusTracker, exit_json, now_ms};
 use crate::panes::{OpenError, PaneId, SessionId, Spawner, Start, close_in_parallel, new_id, resume_id};
 use crate::settings::{Settings, SettingsStore};
 use crate::pty::{OutputSink, PaneProcess, ProcessKiller, PtySession, SpawnSpec};
@@ -129,10 +131,34 @@ pub fn pane_write(pane_id: String, data: String, state: State<'_, AppState>) -> 
         .map_err(io_error)
 }
 
+/// Sends a prompt as the Composer does; rejects with a refusal code (SRS-FR-203, SRS-FR-204).
 #[tauri::command]
-pub fn pane_turn_stopped(pane_id: String, state: State<'_, AppState>) -> Result<(), String> {
+pub async fn pane_send_prompt(pane_id: String, text: String, state: State<'_, AppState>) -> Result<(), String> {
+    let input = pane_input(&state, pane_id)?;
+    run_blocking(move || input.send_prompt(&text)).await
+}
+
+/// Interrupts a running turn; resolves with the text Claude Code put back, or null (SRS-FR-157, SRS-FR-205).
+#[tauri::command]
+pub async fn pane_interrupt(pane_id: String, state: State<'_, AppState>) -> Result<Option<String>, String> {
+    let input = pane_input(&state, pane_id)?;
+    run_blocking(move || input.interrupt()).await
+}
+
+fn pane_input(state: &AppState, pane_id: String) -> Result<Arc<PaneInput>, String> {
     let mut panes = state.panes.lock().unwrap();
-    panes.turn_stopped(&PaneId(pane_id)).map_err(io_error)
+    panes.input(&PaneId(pane_id)).ok_or_else(|| refusal_code(Refusal::Ended))
+}
+
+async fn run_blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T, Refusal> + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(refusal_code)
+}
+
+fn refusal_code(refusal: Refusal) -> String {
+    serde_json::to_value(refusal).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
 }
 
 #[tauri::command]
@@ -869,13 +895,13 @@ impl Spawner for PtySpawner<'_> {
                     Some(chat) => chat.start(),
                     None => send_unreadable(self.session_out.as_ref()),
                 }
-                Some(Box::new(TrackedProcess {
-                    inner: QueuedProcess::new(Box::new(session), Some(killer)),
-                    tracker: self.tracker.clone(),
+                Some(Box::new(TrackedProcess::new(
+                    QueuedProcess::new(Box::new(session), Some(killer)),
+                    self.tracker.clone(),
                     follower,
                     hook,
                     chat,
-                }))
+                )))
             }
             Err(e) => {
                 crate::diag::error("pane", &format!("claude could not be started: {e}"));
@@ -942,15 +968,15 @@ struct ChannelSink {
 
 impl OutputSink for ChannelSink {
     fn output(&self, chunk: Vec<u8>) {
-        let dialog_left = self.tracker.output(&chunk, now_ms());
+        let look_again = self.tracker.output(&chunk, now_ms());
         let _ = self.channel.send(InvokeResponseBody::Raw(chunk));
-        if dialog_left {
+        if let Some(ms) = look_again {
             let tracker = self.tracker.clone();
             // Without the thread the next output ends the wait.
             let _ = std::thread::Builder::new()
-                .name("dialog-gone".into())
+                .name("look-again".into())
                 .spawn(move || {
-                    std::thread::sleep(Duration::from_millis(DIALOG_GONE_MS + 20));
+                    std::thread::sleep(Duration::from_millis(ms + 20));
                     tracker.look_again(now_ms());
                 });
         }
@@ -1066,9 +1092,21 @@ struct TrackedProcess {
     /// None when the pane was spawned without a listener.
     hook: Option<(Arc<HookServer>, [String; 2])>,
     chat: Option<Arc<PaneChat>>,
+    input: Arc<PaneInput>,
 }
 
 impl TrackedProcess {
+    fn new(
+        inner: QueuedProcess,
+        tracker: Arc<StatusTracker>,
+        follower: Arc<SessionFollower>,
+        hook: Option<(Arc<HookServer>, [String; 2])>,
+        chat: Option<Arc<PaneChat>>,
+    ) -> Self {
+        let input = Arc::new(PaneInput::new(tracker.clone(), Box::new(inner.keys()), Box::new(SystemClock)));
+        TrackedProcess { inner, tracker, follower, hook, chat, input }
+    }
+
     fn release(&self) {
         if let Some((server, tokens)) = &self.hook {
             tokens.iter().for_each(|t| server.unregister(t));
@@ -1081,6 +1119,9 @@ impl TrackedProcess {
 
 impl PaneProcess for TrackedProcess {
     fn write(&mut self, data: &[u8]) -> io::Result<()> {
+        if data == b"\x1b" {
+            self.tracker.esc_typed(now_ms());
+        }
         self.inner.write(data)
     }
 
@@ -1103,8 +1144,8 @@ impl PaneProcess for TrackedProcess {
         Some(self.follower.current())
     }
 
-    fn turn_stopped(&self) {
-        self.tracker.turn_interrupted(now_ms());
+    fn input(&self) -> Option<Arc<PaneInput>> {
+        Some(self.input.clone())
     }
 }
 
@@ -1122,7 +1163,8 @@ enum Op {
 /// Runs a process's writes and resizes on its own thread, in order, so a child
 /// that stops reading input blocks only that thread and never the caller.
 pub struct QueuedProcess {
-    ops: Option<Sender<Op>>,
+    /// Shared with the keys of the pane's input; taking it out on close ends the worker.
+    ops: Arc<Mutex<Option<Sender<Op>>>>,
     worker: Option<JoinHandle<()>>,
     /// Ends the processes even while the worker is stuck in a write.
     killer: Option<ProcessKiller>,
@@ -1154,18 +1196,36 @@ impl QueuedProcess {
             process.close();
         });
         QueuedProcess {
-            ops: Some(ops),
+            ops: Arc::new(Mutex::new(Some(ops))),
             worker: Some(worker),
             killer,
             closing,
         }
     }
 
+    /// The process's queue for keys written from other threads.
+    fn keys(&self) -> QueuedKeys {
+        QueuedKeys(self.ops.clone())
+    }
+
     fn send(&self, op: Op) -> io::Result<()> {
-        self.ops
-            .as_ref()
-            .and_then(|ops| ops.send(op).ok())
-            .ok_or_else(|| io::Error::new(io::ErrorKind::BrokenPipe, "pane is closed"))
+        send_op(&self.ops, op)
+    }
+}
+
+fn send_op(ops: &Mutex<Option<Sender<Op>>>, op: Op) -> io::Result<()> {
+    ops.lock()
+        .unwrap()
+        .as_ref()
+        .and_then(|ops| ops.send(op).ok())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::BrokenPipe, "pane is closed"))
+}
+
+struct QueuedKeys(Arc<Mutex<Option<Sender<Op>>>>);
+
+impl Keys for QueuedKeys {
+    fn write(&self, bytes: &[u8]) -> io::Result<()> {
+        send_op(&self.0, Op::Write(bytes.to_vec()))
     }
 }
 
@@ -1184,7 +1244,7 @@ impl PaneProcess for QueuedProcess {
         if let Some(killer) = &self.killer {
             killer.end();
         }
-        self.ops = None;
+        self.ops.lock().unwrap().take();
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
@@ -2448,23 +2508,51 @@ mod tests {
     }
 
     fn tracked(calls: Arc<Mutex<Vec<Call>>>, tracker: Arc<StatusTracker>) -> TrackedProcess {
-        TrackedProcess {
-            inner: QueuedProcess::new(Box::new(Recorder(calls)), None),
+        TrackedProcess::new(
+            QueuedProcess::new(Box::new(Recorder(calls)), None),
             tracker,
-            follower: Arc::new(SessionFollower::new("s".into(), Arc::new(Outbox::default()))),
-            hook: None,
-            chat: None,
-        }
+            Arc::new(SessionFollower::new("s".into(), Arc::new(Outbox::default()))),
+            None,
+            None,
+        )
     }
 
     #[test]
-    fn tracked_process_ends_a_running_turn_the_screen_shows_stopped() {
+    fn a_prompt_reaches_the_process_as_a_paste_then_enter() {
+        let out = Outbox::default();
+        let tracker = tracker(&out);
+        let rule = "─".repeat(120);
+        tracker.output(format!("\x1b[?2004h{rule}\r\n\u{276f} \r\n{rule}\r\n  manual mode on").as_bytes(), now_ms());
+        let calls: Arc<Mutex<Vec<Call>>> = Arc::default();
+        let mut process = tracked(calls.clone(), tracker.clone());
+        let input = process.input().unwrap();
+        let drawn = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            let rule = "─".repeat(120);
+            tracker.output(format!("\x1b[2J\x1b[H{rule}\r\n\u{276f} hi\r\n{rule}\r\n  manual mode on").as_bytes(), now_ms());
+        });
+        assert_eq!(input.send_prompt("hi"), Ok(()));
+        drawn.join().unwrap();
+        wait_for(&calls, 2);
+        let writes: Vec<Vec<u8>> = calls.lock().unwrap().iter().filter_map(|c| match c { Call::Write(w) => Some(w.clone()), _ => None }).collect();
+        assert_eq!(writes, [b"\x1b[200~hi\x1b[201~".to_vec(), b"\r".to_vec()]);
+        process.close();
+    }
+
+    #[test]
+    fn an_esc_written_to_a_running_pane_ends_the_turn_once_the_box_is_back() {
         let out = Outbox::default();
         let tracker = tracker(&out);
         hook(&tracker, "UserPromptSubmit");
         states(&out);
-        let mut process = tracked(Arc::default(), tracker);
-        process.turn_stopped();
+        let mut process = tracked(Arc::default(), tracker.clone());
+        process.write(b"\x1b").unwrap();
+        let rule = "─".repeat(120);
+        let back = format!("\x1b[2J\x1b[H{rule}\r\n\u{276f} go\r\n{rule}\r\n  manual mode on");
+        let look_again = tracker.output(back.as_bytes(), now_ms());
+        assert!(look_again.is_some());
+        std::thread::sleep(Duration::from_millis(look_again.unwrap()));
+        tracker.look_again(now_ms());
         assert_eq!(states(&out), ["Done"]);
         process.close();
     }
