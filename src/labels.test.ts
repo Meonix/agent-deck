@@ -35,8 +35,9 @@ describe("Folder Tree labels (CR-016)", () => {
   it("names the tree groups, the Folder Menu and the chevron in Vietnamese", () => {
     expect(labels.otherFolders(2)).toBe("Folder khác (2)");
     expect(labels.stashedCount(1)).toBe("Để dành (1)");
-    expect(labels.viewFiles).toBe("Xem file");
     expect(labels.copyPath).toBe("Chép đường dẫn");
+    expect(labels.showMore(8)).toBe("Xem thêm 8 phiên");
+    expect(labels.closeSession("Sửa login")).toBe("Đóng phiên Sửa login");
     expect(labels.copyPathFailed).toBe("Không chép được đường dẫn");
     expect(labels.removeFolder).toBe("Bỏ folder");
     expect(labels.addFolder).toBe("Thêm folder");
@@ -61,9 +62,8 @@ describe("Session Chooser labels (CR-016)", () => {
 describe("View Switch labels (CR-016)", () => {
   it("names the View Switch, its items and a hidden busy shell", () => {
     expect(labels.viewSwitch).toBe("Chế độ của ô");
-    expect(labels.views).toEqual({ chat: "Chat", term: "Term", shell: "Shell", plan: "Plan" });
+    expect(labels.views).toEqual({ chat: "Chat", term: "Term", shell: "Shell" });
     expect(labels.shellRunning("npm run dev")).toEqual(["Shell ·", "npm run dev"]);
-    expect(labels.viewNotReady).toBe("Chưa có");
   });
 });
 

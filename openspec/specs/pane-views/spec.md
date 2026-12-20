@@ -4,11 +4,11 @@
 TBD - created by archiving change update-pane-views. Update Purpose after archive.
 ## Requirements
 ### Requirement: View Switch (SRS-FR-146)
-When the user chooses Chat, Term, Shell or Plan in the View Switch of a pane, the system SHALL show that view in the pane body.
+When the user chooses Chat, Term or Shell in the View Switch of a pane, the system SHALL show that view in the pane body.
 
 Traces: SRS-FR-146 ← BR-05 ← BO-01
 
-The View Switch is a segmented pill in the pane header with the items "Chat", "Term", "Shell" and "Plan" in that order; the item of the view shown is filled. Each pane has its own view. The items are buttons with their names as accessible names, grouped under one accessible group name, with exactly one item marked as pressed. Choosing an item moves keyboard focus into the view shown: the Composer for Chat, the terminal for Term and Shell. Until backlog item 43 (add-plan-view) lands, "Plan" is shown but disabled (`aria-disabled`) and cannot be chosen. The view is not kept between application launches (SRS section 3, Pane).
+The View Switch is a segmented pill in the pane header with the items "Chat", "Term" and "Shell" in that order; the item of the view shown is filled. Each pane has its own view. The items are buttons with their names as accessible names, grouped under one accessible group name, with exactly one item marked as pressed. Choosing an item moves keyboard focus into the view shown: the Composer for Chat, the terminal for Term and Shell. The view is not kept between application launches (SRS section 3, Pane).
 
 #### Scenario: Choose Term
 - **GIVEN** the pane "agent-deck · Fix login bug" shows Shell
@@ -21,11 +21,11 @@ The View Switch is a segmented pill in the pane header with the items "Chat", "T
 - **WHEN** the user switches pane 1 to Shell
 - **THEN** pane 2 still shows Term
 
-#### Scenario: Chat and Plan are present but disabled
+#### Scenario: Three items and no Plan
 - **GIVEN** a pane is open
-- **WHEN** the user looks at its View Switch
-- **THEN** it shows "Chat", "Term", "Shell" and "Plan" in that order
-- **AND** only "Plan" is marked disabled (Chat has been enabled by add-chat-view), and clicking "Plan" or pressing Enter on it leaves the pane in its current view
+- **WHEN** the user looks at its View Switch, also in a narrow pane
+- **THEN** it shows "Chat", "Term" and "Shell" in that order and no "Plan"
+- **AND** no item is marked disabled
 
 #### Scenario: Choose Chat
 - **GIVEN** the pane "agent-deck · Fix login bug" shows Term

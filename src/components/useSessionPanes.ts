@@ -12,7 +12,7 @@ import { hasSession } from "./statusHighlight";
 import type { Obstacle, Stopped } from "./StoppedCard";
 import type { PaneEntry, ShellEntry, TerminalAdapter, TerminalAdapterFactory, TerminalSize } from "./TerminalPane";
 import { useToast } from "./Toast";
-import { isAvailable, type PaneView } from "./ViewSwitch";
+import type { PaneView } from "./ViewSwitch";
 import { errorDetail } from "./useWorkspaces";
 
 const MAX_SESSIONS = 10;
@@ -54,7 +54,7 @@ export type SessionPanes = PanesState & {
   resizeSplit(path: SplitPath, ratio: number): void;
   /** Puts the pane on one side of the target, which it splits in half; the moved pane gets the keyboard. */
   movePane(paneId: string, targetId: string, side: Side): void;
-  /** Shell starts the pane's shell when it has none; Plan is not built yet and only gives the keyboard back. */
+  /** Shell starts the pane's shell when it has none. */
   chooseView(paneId: string, view: PaneView): Promise<void>;
   dismissShellFailure(paneId: string): void;
   /** A prompt reached the session from the pane's Composer (SRS-FR-154, SRS-FR-158). */
@@ -443,7 +443,7 @@ export function useSessionPanes(
       const starting = shellOpening.current.get(paneId);
       if (starting && view !== "shell") starting.show = false;
       // A view that changes takes the keyboard in TerminalPane once it is shown.
-      if (entry.view === view || !isAvailable(view)) {
+      if (entry.view === view) {
         shownView(entry)?.focus();
         return;
       }

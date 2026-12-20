@@ -75,6 +75,7 @@ const findWorkspace = (name: string) => vi.waitFor(() => workspaceName(name));
 const workspaceRow = (name: string) => workspaceName(name).closest("li")!;
 /** A Session Row of the Folder Tree. */
 const sessionRow = (title: string) => within(sidebar()).getByText(title).closest("li")!;
+const rowJump = (title: string) => within(sessionRow(title)).getByRole("button", { name: new RegExp(`^${title}`) });
 /** The + on a workspace row, which opens its Session Chooser. */
 const plusOf = (name: string) => {
   workspaceName(name);
@@ -605,7 +606,7 @@ describe("Folder Tree (CR-016)", () => {
     const { stream } = await openPane();
     act(() => stream.status({ state: "Needs Approval", since, reason: "Edit src/main.rs" }));
     const row = sessionRow("Scaffold Tauri app");
-    const button = within(row).getByRole("button");
+    const button = rowJump("Scaffold Tauri app");
     expect(row).toHaveClass("rounded-row");
     expect(button).toHaveClass("h-[52px]");
     const title = within(row).getByText("Scaffold Tauri app");
@@ -957,12 +958,13 @@ describe("Session Chooser (CR-016)", () => {
       expect(openButton(chooser())).toBeInTheDocument();
     });
 
-    it("lists 8 sessions and says 2 phiên không đọc được (SRS-FR-011)", async () => {
+    it("lists 8 sessions, 4 behind Xem thêm, and says 2 phiên không đọc được (SRS-FR-011)", async () => {
       const eight = Array.from({ length: 8 }, (_, i) => ({ id: `s${i}`, title: `Work ${i}`, lastActivity: now - i }));
       const { user } = setup([ws("a", "agent-deck")], fakeSessions({ list: listOf({ a: eight }, 2) }));
       await openChooser(user);
       expect(await within(chooser()).findByText(labels.unreadable(2))).toBeInTheDocument();
-      expect(within(chooserList()).getAllByRole("listitem")).toHaveLength(8);
+      expect(within(chooserList()).getAllByRole("listitem")).toHaveLength(4);
+      expect(within(chooser()).getByRole("button", { name: labels.showMore(4) })).toBeInTheDocument();
     });
 
     it("shows Đang mở in place of the time on an open session's row (SRS-FR-012)", async () => {
@@ -982,7 +984,9 @@ describe("Session Chooser (CR-016)", () => {
       const plus = await vi.waitFor(() => plusOf("agent-deck"));
       const start = performance.now();
       await user.click(plus);
-      await vi.waitFor(() => expect(within(chooserList()).getAllByRole("listitem")).toHaveLength(200));
+      await vi.waitFor(() => expect(within(chooserList()).getAllByRole("listitem")).toHaveLength(4));
+      await user.click(within(chooser()).getByRole("button", { name: labels.showMore(196) }));
+      expect(within(chooserList()).getAllByRole("listitem")).toHaveLength(200);
       expect(performance.now() - start).toBeLessThan(3_000);
     });
   });
@@ -1251,11 +1255,51 @@ describe("Session Chooser (CR-016)", () => {
       expect(sessions.open).not.toHaveBeenCalled();
     });
 
-    it("ticks all five with Chọn tất cả (SRS-FR-075)", async () => {
+    it("ticks all five with Chọn tất cả, showing the row behind Xem thêm (SRS-FR-075)", async () => {
       const { user } = await chooserWith(five);
+      expect(within(chooser()).queryByText("Add text zoom")).not.toBeInTheDocument();
       await user.click(box("Init repo"));
       await user.click(footer(labels.selectAll)!);
       expect(footer(labels.deleteSelected(5))).toBeInTheDocument();
+      expect(within(chooserList()).getAllByRole("listitem")).toHaveLength(5);
+      for (const row of five) expect(box(row.title)).toBeChecked();
+      expect(footer(labels.showMore(1))).not.toBeInTheDocument();
+    });
+
+    describe("Xem thêm (SRS-FR-230)", () => {
+      const twelve: Listed[] = Array.from({ length: 12 }, (_, i) => ({ id: `s-${i}`, title: `Session ${i + 1}`, lastActivity: now - i * 3_600_000 }));
+      const rowTitles = () => within(chooserList()).getAllByRole("checkbox").map((b) => b.getAttribute("aria-label"));
+
+      it("shows the 4 newest rows and Xem thêm 8 phiên", async () => {
+        // Listed oldest first but one, so the chooser does the ordering.
+        await chooserWith([twelve[3], ...twelve.slice(4).reverse(), ...twelve.slice(0, 3)]);
+        expect(rowTitles()).toEqual(twelve.slice(0, 4).map((r) => labels.select(r.title)));
+        expect(footer(labels.showMore(8))).toBeInTheDocument();
+      });
+
+      it("shows every row on Xem thêm and moves focus to the fifth", async () => {
+        const { user } = await chooserWith(twelve);
+        await user.click(footer(labels.showMore(8))!);
+        expect(rowTitles()).toHaveLength(12);
+        expect(within(chooser()).queryByRole("button", { name: /^Xem thêm/ })).not.toBeInTheDocument();
+        expect(within(chooserRow("Session 5")).getByRole("button", { name: /^Session 5/ })).toHaveFocus();
+      });
+
+      it("has no Xem thêm with 4 sessions", async () => {
+        await chooserWith(five.slice(0, 4));
+        expect(rowTitles()).toHaveLength(4);
+        expect(within(chooser()).queryByRole("button", { name: /^Xem thêm/ })).not.toBeInTheDocument();
+      });
+
+      it("shows 4 rows again once reopened", async () => {
+        const { user } = await chooserWith(twelve);
+        await user.click(footer(labels.showMore(8))!);
+        await closeChooser(user);
+        await openChooser(user);
+        await within(chooser()).findByText("Session 1");
+        expect(rowTitles()).toHaveLength(4);
+        expect(footer(labels.showMore(8))).toBeInTheDocument();
+      });
     });
 
     it("keeps the ticks on Huỷ in the confirm for the selection (SRS-FR-077)", async () => {
@@ -2166,7 +2210,7 @@ describe("Sidebar toggle (2.13)", () => {
 
 describe("Jump from the Folder Tree (2.3)", () => {
   const since = new Date(2026, 9, 16, 14, 2).getTime();
-  const rowButton = (title: string) => within(sessionRow(title)).getByRole("button");
+  const rowButton = rowJump;
 
   async function twoPanesSecondAsking() {
     const listed = { sessions: [{ id: "old", title: "Old work", lastActivity: 1 }], unreadable: 0 };
@@ -2197,6 +2241,7 @@ describe("Jump from the Folder Tree (2.3)", () => {
     await user.click(rowButton("Second"));
 
     expectJumpedToSecond(adapters, focusCalls);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     adapters[1].type("1");
     expect(sessions.write).toHaveBeenLastCalledWith("p2", "1");
   });
@@ -2224,6 +2269,49 @@ describe("Jump from the Folder Tree (2.3)", () => {
 
     expect(vi.mocked(adapters[0].focus).mock.calls.length).toBe(calls + 1);
     expect(panes()[0]).toHaveClass("pane-focus");
+  });
+});
+
+describe("Close from a Session Row (SRS-FR-231)", () => {
+  const rowClose = (title: string) => within(sessionRow(title)).getByRole("button", { name: labels.closeSession(title) });
+
+  async function twoPanes() {
+    const ctx = setup([ws("a", "agent-deck")], fakeSessions({ names: ["First", "Second"] }));
+    await newSessionIn(ctx.user, "agent-deck");
+    await newSessionIn(ctx.user);
+    await vi.waitFor(() => expect(panes()).toHaveLength(2));
+    await within(sidebar()).findByText("Second");
+    return ctx;
+  }
+
+  it("has a muted × beside the row's jump button", async () => {
+    await twoPanes();
+    expect(rowClose("First")).toHaveClass("text-muted-foreground");
+    expect(rowJump("First").contains(rowClose("First"))).toBe(false);
+  });
+
+  it("closes the pane after Đóng in its Close Dialog", async () => {
+    const { user, sessions } = await twoPanes();
+    await user.click(rowClose("First"));
+    const dialog = screen.getByRole("dialog", { name: labels.closeTitle("First") });
+    await user.click(within(dialog).getByRole("button", { name: labels.close }));
+
+    await vi.waitFor(() => expect(panes()).toHaveLength(1));
+    expect(sessions.close).toHaveBeenCalledWith("p1");
+    expect(within(sidebar()).queryByText("First")).not.toBeInTheDocument();
+  });
+
+  it("warns for a running session and keeps it on Huỷ", async () => {
+    const { user, sessions } = await twoPanes();
+    act(() => sessions.opened[1].stream.status({ state: "Running" }));
+    await user.click(rowClose("Second"));
+    const dialog = screen.getByRole("dialog", { name: labels.closeTitle("Second") });
+    expect(dialog).toHaveTextContent(labels.sessionBusy);
+    await user.click(within(dialog).getByRole("button", { name: labels.cancel }));
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(panes()).toHaveLength(2);
+    expect(sessions.close).not.toHaveBeenCalled();
   });
 });
 
@@ -2266,7 +2354,7 @@ describe("Row Focus Mark (2.3)", () => {
     const { user } = await twoIdlePanes();
     fireEvent.focus(panes()[1]);
 
-    await user.click(within(sessionRow("First")).getByRole("button"));
+    await user.click(rowJump("First"));
 
     expect(marked()).toEqual([sessionRow("First")]);
   });
@@ -3240,7 +3328,7 @@ describe("View Switch (CR-016)", () => {
 
   it("jumps from a Session Row into the shell of a pane showing Shell (SRS-FR-037)", async () => {
     const { user, shellTerminal } = await p1InShellThenP2Focused();
-    await user.click(within(sessionRow("p1")).getByRole("button"));
+    await user.click(rowJump("p1"));
     expect(shellTerminal.container).toContainElement(document.activeElement as HTMLElement);
   });
 
@@ -3287,19 +3375,6 @@ describe("View Switch (CR-016)", () => {
     viewItem(paneNamed("p1"), labels.views.shell).focus();
     await user.keyboard("{Enter}");
     await vi.waitFor(() => expect(pressed("p1")).toEqual([labels.views.shell]));
-    expect(adapters[1].container).toContainElement(document.activeElement as HTMLElement);
-  });
-
-  it("puts the keyboard back in the shown terminal on a click on Plan (SRS-FR-146)", async () => {
-    const { user, adapters } = await start(1);
-    await user.click(viewItem(paneNamed("p1"), labels.views.plan));
-    expect(pressed("p1")).toEqual([labels.views.term]);
-    expect(adapters[0].container).toContainElement(document.activeElement as HTMLElement);
-
-    await user.click(viewItem(paneNamed("p1"), labels.views.shell));
-    await vi.waitFor(() => expect(pressed("p1")).toEqual([labels.views.shell]));
-    await user.click(viewItem(paneNamed("p1"), labels.views.plan));
-    expect(pressed("p1")).toEqual([labels.views.shell]);
     expect(adapters[1].container).toContainElement(document.activeElement as HTMLElement);
   });
 
@@ -3461,7 +3536,7 @@ describe("Chat view (CR-016)", () => {
     await user.click(viewItem(paneNamed("p1"), labels.views.chat));
     await user.click(viewItem(paneNamed("p2"), labels.views.term));
     expect(adapters[1].container).toContainElement(document.activeElement as HTMLElement);
-    await user.click(within(sessionRow("p1")).getByRole("button"));
+    await user.click(rowJump("p1"));
     expect(composerOf(paneNamed("p1"))).toHaveFocus();
   });
 
@@ -3880,7 +3955,7 @@ describe("Composer (CR-016)", () => {
       const { user, adapters } = await start(2);
       await user.click(viewItem(paneNamed("p2"), labels.views.term));
       expect(adapters[1].container).toContainElement(document.activeElement as HTMLElement);
-      await user.click(within(sessionRow("p1")).getByRole("button"));
+      await user.click(rowJump("p1"));
       expect(composer("p1")).toHaveFocus();
     });
   });

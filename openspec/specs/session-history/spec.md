@@ -8,7 +8,7 @@ When the user chooses + on a workspace row, the system SHALL open the Session Ch
 
 Traces: SRS-FR-007 ← BR-02 ← BO-02
 
-The Session Chooser is a 440px modal dialog centred over a dimmed, blurred backdrop. It holds the workspace name and ×, the field "Tên phiên", the button "Mở", the label "Mở lại phiên cũ" and the session rows; focus stays inside and sessions are re-read on every open.
+The Session Chooser is a 440px modal dialog centred over a dimmed, blurred backdrop. It holds the workspace name and ×, the field "Tên phiên", the button "Mở", the label "Mở lại phiên cũ" and the session rows, the 4 newest first (SRS-FR-230); focus stays inside and sessions are re-read on every open.
 
 #### Scenario: Three sessions
 - **GIVEN** the workspace `agent-deck` has 3 Claude Code sessions started in `/Users/mionix/Project/personal/agent-deck`
@@ -283,10 +283,17 @@ When the user chooses Select all, the system SHALL add every session listed in t
 
 Traces: SRS-FR-075 ← BR-08 ← BO-02
 
+Rows hidden behind "Xem thêm" count as listed; choosing "Chọn tất cả" shows them, so every ticked row is in sight before "Xoá đã chọn".
+
 #### Scenario: Select all from one
 - **GIVEN** the Session Chooser lists 5 sessions and 1 is ticked
 - **WHEN** the user chooses "Chọn tất cả"
 - **THEN** the Session Chooser shows "Xoá đã chọn (5)"
+
+#### Scenario: Select all with hidden rows
+- **GIVEN** the Session Chooser of `agent-deck` shows 4 of its 12 sessions and 1 is ticked
+- **WHEN** the user chooses "Chọn tất cả"
+- **THEN** it shows all 12 rows, each ticked, and "Xoá đã chọn (12)"
 
 ### Requirement: Clear the selection (SRS-FR-076)
 When the Session Chooser closes, the system SHALL empty the Session Selection.
@@ -401,4 +408,32 @@ Opening a session (SRS-FR-013, SRS-FR-018) also closes it. When it closes withou
 - **GIVEN** the Session Chooser of `agent-deck` was closed
 - **WHEN** the user chooses + on `agent-deck` again
 - **THEN** the Session Chooser opens and the sessions of `agent-deck` are read again (SRS-FR-007)
+
+### Requirement: Show more sessions (SRS-FR-230)
+The system SHALL show the 4 most recent sessions of the workspace in the Session Chooser and a "Xem thêm <n> phiên" button that shows the rest.
+
+Traces: SRS-FR-230 ← BR-02 ← BO-02
+
+The rows follow the order of SRS-FR-009; open sessions count among them. Once shown, the rest stays shown until the Session Chooser closes.
+
+#### Scenario: Twelve sessions
+- **GIVEN** the workspace `agent-deck` has 12 sessions
+- **WHEN** the user opens its Session Chooser
+- **THEN** it shows the 4 newest session rows and the button "Xem thêm 8 phiên"
+
+#### Scenario: Show the rest
+- **GIVEN** the Session Chooser of `agent-deck` shows 4 of its 12 sessions
+- **WHEN** the user chooses "Xem thêm 8 phiên"
+- **THEN** it shows all 12 rows and no "Xem thêm" button
+- **AND** keyboard focus is on the fifth row
+
+#### Scenario: Four or fewer
+- **GIVEN** the workspace `notes` has 4 sessions
+- **WHEN** the user opens its Session Chooser
+- **THEN** it shows 4 rows and no "Xem thêm" button
+
+#### Scenario: Reopened
+- **GIVEN** the user showed all 12 rows of `agent-deck` and closed the Session Chooser
+- **WHEN** the user opens it again
+- **THEN** it shows 4 rows and "Xem thêm 8 phiên"
 

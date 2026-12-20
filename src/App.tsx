@@ -325,6 +325,7 @@ function Workbench({ workspaces: workspacesClient, sessions, createTerminal: mak
         tree={folderTree(panes.entries, workspaces.items ?? [], stash.items)}
         focusedPaneId={outlinedId}
         onJump={panes.jumpTo}
+        onClosePane={(paneId) => void requestClose(paneId)}
         onReopen={reopenStashed}
         onUnstash={stash.remove}
         onOpenChooser={chooser.open}

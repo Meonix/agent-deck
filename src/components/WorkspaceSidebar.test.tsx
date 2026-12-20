@@ -276,7 +276,7 @@ describe("Folder Tree rows (2.6)", () => {
 });
 
 describe("Folder Menu (3.1 to 3.3)", () => {
-  const ITEMS = [labels.viewFiles, labels.copyPath, labels.removeFolder];
+  const ITEMS = [labels.copyPath, labels.removeFolder];
 
   it("opens on ⋯ of a workspace with an open session, items in the design's order (SRS-FR-143)", async () => {
     const user = userEvent.setup();
@@ -302,22 +302,7 @@ describe("Folder Menu (3.1 to 3.3)", () => {
     expect(within(menu()).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(ITEMS);
   });
 
-  it("shows Xem file disabled; choosing it does nothing", async () => {
-    const user = userEvent.setup();
-    const client = fakeClient([ws("m", "mokairo")]);
-    renderSidebar(client);
-    await openOtherFolders(user);
-    await user.click(moreButton("mokairo"));
-    expect(item(labels.viewFiles)).toHaveAttribute("aria-disabled", "true");
-
-    await user.click(item(labels.viewFiles));
-
-    expect(menu()).toBeInTheDocument();
-    expect(client.remove).not.toHaveBeenCalled();
-    expect(nameButton("mokairo")).toBeInTheDocument();
-  });
-
-  it("focuses the first enabled item and moves with ↑ and ↓", async () => {
+  it("focuses the first item and moves with ↑ and ↓", async () => {
     const user = userEvent.setup();
     renderSidebar(fakeClient([ws("m", "mokairo")]));
     await openOtherFolders(user);
@@ -326,7 +311,7 @@ describe("Folder Menu (3.1 to 3.3)", () => {
     await user.keyboard("{ArrowDown}");
     expect(item(labels.removeFolder)).toHaveFocus();
     await user.keyboard("{ArrowDown}");
-    expect(item(labels.viewFiles)).toHaveFocus();
+    expect(item(labels.copyPath)).toHaveFocus();
     await user.keyboard("{ArrowUp}");
     expect(item(labels.removeFolder)).toHaveFocus();
   });
@@ -534,6 +519,7 @@ describe("Open the Session Chooser (CR-016)", () => {
           tree={tree}
           focusedPaneId={null}
           onJump={vi.fn()}
+          onClosePane={vi.fn()}
           onReopen={vi.fn()}
           onUnstash={vi.fn()}
           onOpenChooser={onOpenChooser}

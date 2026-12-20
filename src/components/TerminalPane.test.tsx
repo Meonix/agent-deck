@@ -406,7 +406,7 @@ describe("Pane header with View Switch (SRS-FR-030)", () => {
     expect(viewSwitch()).not.toHaveClass("shrink-0");
   });
 
-  it("drops Plan in a narrow header and keeps Để dành, Phóng to and ×", async () => {
+  it("keeps Chat, Term, Shell, Để dành, Phóng to and × in a narrow header", async () => {
     const observe = stubResizeObserver();
     renderPane(entry(fakeAdapter()));
     await flush();
@@ -422,7 +422,7 @@ describe("Pane header with View Switch (SRS-FR-030)", () => {
 
     width.mockReturnValue(new DOMRect(0, 0, 600, 40));
     act(() => observe());
-    expect(items()).toEqual(["Chat", "Term", "Shell", "Plan"]);
+    expect(items()).toEqual(["Chat", "Term", "Shell"]);
   });
 
   it("moves the View Switch to a second header line below 560px (CR-020)", async () => {
@@ -440,7 +440,7 @@ describe("Pane header with View Switch (SRS-FR-030)", () => {
     expect(lineBreak().parentElement).toHaveClass("flex-wrap");
     expect(lineBreak()).not.toHaveClass("hidden");
     expect(viewSwitch()).toHaveClass("order-2");
-    expect(within(viewSwitch()).getAllByRole("button").map((b) => b.textContent)).toEqual(["Chat", "Term", "Shell", "Plan"]);
+    expect(within(viewSwitch()).getAllByRole("button").map((b) => b.textContent)).toEqual(["Chat", "Term", "Shell"]);
     for (const name of [labels.stashSession, labels.maximizePane, labels.closePane]) {
       expect(within(header()).getByRole("button", { name }).parentElement).toBe(close().parentElement);
     }

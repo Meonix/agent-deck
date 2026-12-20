@@ -18,7 +18,6 @@ import {
   FileAddIcon,
   Folder01Icon,
   FolderAddIcon,
-  FolderOpenIcon,
   FolderRemoveIcon,
   HelpCircleIcon,
   Image01Icon,
@@ -77,7 +76,6 @@ export const Stop = icon("stop", StopIcon);
 
 // Folders and sidebar
 export const Folder = icon("folder", Folder01Icon);
-export const FolderOpen = icon("folder-open", FolderOpenIcon);
 export const FolderPlus = icon("folder-plus", FolderAddIcon);
 export const FolderMinus = icon("folder-minus", FolderRemoveIcon);
 export const Settings = icon("settings", Settings01Icon);

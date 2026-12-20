@@ -28,7 +28,7 @@ import { type PaneView, ViewSwitch } from "./ViewSwitch";
 const ICON_BTN_BASE =
   "inline-flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-muted hover:text-foreground transition-colors";
 const ICON_BTN = `${ICON_BTN_BASE} text-muted-foreground`;
-// Below this header width the View Switch drops Plan and the running shell command, so its second line fits a pane at the grid's minimum.
+// Below this header width the View Switch drops the running shell command, so its second line fits a pane at the grid's minimum.
 const COMPACT_HEADER_PX = 360;
 // Below this pane width the View Switch takes a second header line, so the title is never squeezed out (SRS-FR-030).
 const TWO_LINE_HEADER_PX = 560;

@@ -245,7 +245,9 @@ describe("10 sessions at most (SRS-FR-192)", () => {
     const list = vi.fn(async () => ({ sessions: [{ id: "c-b3", title: "x", lastActivity: 1 }, { id: "other", title: "Khác", lastActivity: 1 }], unreadable: 0 }));
     const { user, sessions } = await full({ list });
     await openChooser(user);
-    await user.click(await within(chooser()).findByRole("button", { name: /^Khác/ }));
+    // The 10 open sessions come first; Khác is behind Xem thêm (SRS-FR-230).
+    await user.click(await within(chooser()).findByRole("button", { name: /^Xem thêm/ }));
+    await user.click(within(chooser()).getByRole("button", { name: /^Khác/ }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Đã đủ 10 phiên");
     await user.click(within(chooser()).getByRole("button", { name: /^Saved b3/ }));
     expect(composer("Saved b3")).toHaveFocus();

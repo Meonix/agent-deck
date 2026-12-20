@@ -20,7 +20,7 @@ export function PlanCard({ plan, onApprove, onKeepPlanning }: Props) {
       {plan.text === null ? (
         <div className="sub text-[12px]">{labels.planInTerm}</div>
       ) : (
-        // Markdown stays plain text until the Plan view renders it; at most 12 rows, then it scrolls.
+        // Markdown stays plain text; at most 12 rows, then it scrolls.
         <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-5">{plan.text}</pre>
       )}
       <input

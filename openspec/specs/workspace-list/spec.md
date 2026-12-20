@@ -138,24 +138,22 @@ Traces: SRS-FR-141 ← BR-01 ← BO-02
 - **THEN** "Folder khác (1)" comes before "Để dành (1)"
 
 ### Requirement: Folder Menu (SRS-FR-143)
-When the user chooses ⋯ on a workspace row, the system SHALL show the Folder Menu with Xem file, Bỏ folder and Chép đường dẫn.
+When the user chooses ⋯ on a workspace row, the system SHALL show the Folder Menu with Chép đường dẫn and Bỏ folder.
 
 Traces: SRS-FR-143 ← BR-01 ← BO-02
+
+Tạo folder con joins the menu with backlog item 51 (SRS-FR-228).
 
 #### Scenario: Menu of a workspace with open sessions
 - **GIVEN** `mokairo` has a pane open
 - **WHEN** the user chooses ⋯ on the row `mokairo`
-- **THEN** the Folder Menu shows the three items Xem file, Bỏ folder and Chép đường dẫn
+- **THEN** the Folder Menu shows the two items Chép đường dẫn and Bỏ folder
+- **AND** it has no item Xem file
 
 #### Scenario: Menu of a workspace in Folder khác
 - **GIVEN** the group "Folder khác (1)" is open and holds `notes`
 - **WHEN** the user chooses ⋯ on the row `notes`
-- **THEN** the Folder Menu shows Xem file, Bỏ folder and Chép đường dẫn for `notes`
-
-#### Scenario: Xem file waits for the Files View
-- **GIVEN** the Files View (SRS-FR-174, backlog item 44) is not built yet
-- **WHEN** the user opens the Folder Menu of `mokairo`
-- **THEN** Xem file is shown disabled and choosing it does nothing
+- **THEN** the Folder Menu shows Chép đường dẫn and Bỏ folder for `notes`
 
 #### Scenario: Bỏ folder on a workspace with open panes
 - **GIVEN** `mokairo` has 2 open panes

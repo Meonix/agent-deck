@@ -141,10 +141,9 @@ body { background: var(--background); color: var(--foreground); font-family: var
 .pane-err::after { box-shadow: inset 0 0 0 2px var(--error); }
 .pane-focus { outline: 2px solid var(--ring); outline-offset: 2px; }
 
-/* View Switch, a pill on --muted with the shown item filled (CR-020); Plan stays muted until it is built. */
+/* View Switch, a pill on --muted with the shown item filled (CR-020). */
 .seg { background: var(--muted); border-radius: var(--oneui-radius-pill); padding: 2px; display: flex; overflow: hidden; white-space: nowrap; font-size: 11px; }
 .seg > button { padding: 3px 10px; border-radius: var(--oneui-radius-pill); color: var(--muted-foreground); transition: color var(--duration); }
-.seg > button:not(.seg-on):not([aria-disabled="true"]):hover { color: var(--foreground); }
+.seg > button:not(.seg-on):hover { color: var(--foreground); }
 .seg > button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
-.seg > button[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
 .seg > .seg-on { background: var(--primary); color: var(--primary-foreground); }

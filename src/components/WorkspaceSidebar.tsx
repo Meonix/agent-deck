@@ -24,6 +24,8 @@ type Props = {
   /** The pane with the Focus Outline; its row gets the Row Focus Mark (SRS-FR-099). */
   focusedPaneId: string | null;
   onJump(paneId: string): void;
+  /** × on a Session Row: asks as the × in the pane header does (SRS-FR-231). */
+  onClosePane(paneId: string): void;
   onReopen(row: StashedSession): void;
   onUnstash(sessionId: string): void;
   /** + on a workspace row, or its name: opens that workspace's Session Chooser (SRS-FR-007). */
@@ -40,7 +42,7 @@ type Props = {
   hidden: boolean;
 };
 
-export function WorkspaceSidebar({ workspaces, tree, focusedPaneId, onJump, onReopen, onUnstash, onOpenChooser, onOpenSettings, terminalShown, onToggleTerminal, terminalToggle, covered, hidden }: Props) {
+export function WorkspaceSidebar({ workspaces, tree, focusedPaneId, onJump, onClosePane, onReopen, onUnstash, onOpenChooser, onOpenSettings, terminalShown, onToggleTerminal, terminalToggle, covered, hidden }: Props) {
   const { items, selected, addFolder, removeFolder } = workspaces;
   // Fold state lives only as long as the app runs: a fresh launch shows every Session Row (SRS-FR-142).
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
@@ -87,6 +89,7 @@ export function WorkspaceSidebar({ workspaces, tree, focusedPaneId, onJump, onRe
               onToggle={() => toggle(node.workspace.id)}
               onOpenChooser={onOpenChooser}
               onJump={onJump}
+              onClosePane={onClosePane}
               onRemove={remove}
               hidden={hidden}
             />
@@ -201,7 +204,7 @@ function PlusButton({ workspace: w, onOpenChooser }: OpenChooser) {
   );
 }
 
-function WorkspaceItem({ node, selected, folded, focusedPaneId, onToggle, onOpenChooser, onJump, onRemove, hidden }: {
+function WorkspaceItem({ node, selected, folded, focusedPaneId, onToggle, onOpenChooser, onJump, onClosePane, onRemove, hidden }: {
   node: WorkspaceNode;
   selected: boolean;
   folded: boolean;
@@ -209,6 +212,7 @@ function WorkspaceItem({ node, selected, folded, focusedPaneId, onToggle, onOpen
   onToggle(): void;
   onOpenChooser(workspace: Workspace, opener: HTMLElement): void;
   onJump(paneId: string): void;
+  onClosePane(paneId: string): void;
   onRemove(id: string): void;
   hidden: boolean;
 }) {
@@ -238,7 +242,7 @@ function WorkspaceItem({ node, selected, folded, focusedPaneId, onToggle, onOpen
       {!folded && (
         <ul>
           {rows.map((row) => (
-            <SessionRowItem key={row.paneId} row={row} focused={row.paneId === focusedPaneId} onJump={onJump} />
+            <SessionRowItem key={row.paneId} row={row} focused={row.paneId === focusedPaneId} onJump={onJump} onClose={onClosePane} />
           ))}
         </ul>
       )}
@@ -246,13 +250,18 @@ function WorkspaceItem({ node, selected, folded, focusedPaneId, onToggle, onOpen
   );
 }
 
-function SessionRowItem({ row, focused, onJump }: { row: SessionRow; focused: boolean; onJump(paneId: string): void }) {
+function SessionRowItem({ row, focused, onJump, onClose }: {
+  row: SessionRow;
+  focused: boolean;
+  onJump(paneId: string): void;
+  onClose(paneId: string): void;
+}) {
   const tint = needsUser(row.state) ? ROW_TINT[row.state] : "";
   const detailId = useId();
   return (
     <li
       aria-current={focused ? "location" : undefined}
-      className={`mx-1 rounded-row ${tint} ${focused ? "side-on" : ""} ${tint ? "" : "hover:bg-muted"}`}
+      className={`mx-1 flex items-center rounded-row ${tint} ${focused ? "side-on" : ""} ${tint ? "" : "hover:bg-muted"}`}
     >
       <button
         onClick={() => onJump(row.paneId)}
@@ -263,7 +272,7 @@ function SessionRowItem({ row, focused, onJump }: { row: SessionRow; focused: bo
           onJump(row.paneId);
         }}
         aria-describedby={row.highlighted ? detailId : undefined}
-        className={`flex h-[52px] w-full items-center gap-3 rounded-row pl-2 pr-2 text-left ${FOCUS}`}
+        className={`flex h-[52px] min-w-0 flex-1 items-center gap-3 rounded-row pl-2 pr-2 text-left ${FOCUS}`}
       >
         <RoundMark mark={{ kind: "state", state: row.state }} />
         <span className="min-w-0 flex-1">
@@ -276,6 +285,14 @@ function SessionRowItem({ row, focused, onJump }: { row: SessionRow; focused: bo
           )}
         </span>
         <span className={`shrink-0 whitespace-nowrap text-[11px] font-medium ${tone[row.state].word}`}>{labels.state[row.state]}</span>
+      </button>
+      <button
+        aria-label={labels.closeSession(labels.title(row.title))}
+        title={labels.closeSession(labels.title(row.title))}
+        onClick={() => onClose(row.paneId)}
+        className={`mr-1 inline-flex size-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground ${FOCUS}`}
+      >
+        <Close {...ICON_SM} />
       </button>
     </li>
   );

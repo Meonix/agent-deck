@@ -7,6 +7,14 @@ import { useModalFocus } from "./useModalFocus";
 import type { SessionListState } from "./useSessionList";
 
 const ROW = "li[data-session-row]";
+const FIRST_ROWS = 4;
+
+/** Focuses the resume button of the row at `index`; false when there is no such row. */
+function focusRowAt(container: Element | null, index: number): boolean {
+  const button = container?.querySelectorAll<HTMLElement>(ROW)[index]?.querySelector<HTMLElement>("button");
+  button?.focus();
+  return button != null;
+}
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
 type RowAction = (workspaceId: string, row: { id: string; title: string }) => void;
@@ -55,8 +63,7 @@ export function SessionChooser({ workspaceName, blocked, returnFocusTo, onNewSes
     if (blocked || !last || last.row.isConnected || document.activeElement !== document.body) return;
     lastRow.current = null;
     // The row now at its place is the next one; past the end, the previous one.
-    const rows = rowsNow();
-    (rows[Math.min(last.index, rows.length - 1)]?.querySelector("button") ?? nameField.current)?.focus();
+    if (!focusRowAt(dialog.current, Math.min(last.index, rowsNow().length - 1))) nameField.current?.focus();
   });
   return (
     <div
@@ -143,6 +150,15 @@ function NewSession({ fieldRef, onStart }: { fieldRef: RefObject<HTMLInputElemen
 type ListProps = Omit<Props, "workspaceName" | "blocked" | "returnFocusTo" | "onNewSession" | "onClose">;
 
 function SessionList({ sessions: state, openSessions, now, onResume, onDelete, selected, onSelect, onDeleteSelected, deletingSelection }: ListProps) {
+  // The rest of the rows behind Xem thêm, until the chooser closes (SRS-FR-230).
+  const [expanded, setExpanded] = useState(false);
+  const list = useRef<HTMLUListElement>(null);
+  const focusRow = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (focusRow.current === null) return;
+    focusRowAt(list.current, focusRow.current);
+    focusRow.current = null;
+  });
   switch (state.kind) {
     case "none":
       return null;
@@ -153,7 +169,7 @@ function SessionList({ sessions: state, openSessions, now, onResume, onDelete, s
     case "loading":
       return (
         <ul aria-label={labels.loadingSessions} className="rounded-group bg-canvas">
-          {[1, 2, 3, 4].map((i) => (
+          {Array.from({ length: FIRST_ROWS }, (_, i) => (
             <li key={i} className="flex h-10 items-center gap-2 px-4">
               <span className="skel size-4 rounded-sm animate-pulse" />
               <span className="skel h-3 flex-1 rounded animate-pulse" />
@@ -168,6 +184,8 @@ function SessionList({ sessions: state, openSessions, now, onResume, onDelete, s
       // Only listed rows count: an id whose session went away since it was ticked is not deleted again.
       const ticked = rows.filter((r) => selected.includes(r.id)).map((r) => r.id);
       const workspaceId = state.workspaceId;
+      const shown = expanded ? rows : rows.slice(0, FIRST_ROWS);
+      const hidden = rows.length - shown.length;
       return (
         <>
           {unreadable > 0 && <Notice text={labels.unreadable(unreadable)} />}
@@ -175,8 +193,9 @@ function SessionList({ sessions: state, openSessions, now, onResume, onDelete, s
             <div className="px-4 py-6 text-center text-[13px] text-muted-foreground">{labels.noSessions}</div>
           ) : (
             <SessionRows
+              listRef={list}
               workspaceId={workspaceId}
-              rows={rows}
+              rows={shown}
               now={now}
               onResume={onResume}
               onDelete={onDelete}
@@ -184,11 +203,26 @@ function SessionList({ sessions: state, openSessions, now, onResume, onDelete, s
               onTick={(id, on) => onSelect(on ? [...ticked, id] : ticked.filter((t) => t !== id))}
             />
           )}
+          {hidden > 0 && (
+            <button
+              onClick={() => {
+                focusRow.current = shown.length;
+                setExpanded(true);
+              }}
+              className={`h-10 shrink-0 rounded-md px-4 text-left text-[13px] font-medium text-foreground hover:bg-muted transition-colors ${FOCUS}`}
+            >
+              {labels.showMore(hidden)}
+            </button>
+          )}
           {ticked.length > 0 && (
             // Below the scrolling rows, so it stays in view and moves no row.
             <div className="dlg-actions shrink-0">
               <button
-                onClick={() => onSelect(rows.map((r) => r.id))}
+                onClick={() => {
+                  onSelect(rows.map((r) => r.id));
+                  // A ticked row stays in sight before Xoá đã chọn (SRS-FR-075).
+                  setExpanded(true);
+                }}
                 className="hover:opacity-80 transition-opacity"
               >
                 {labels.selectAll}
@@ -208,7 +242,8 @@ function SessionList({ sessions: state, openSessions, now, onResume, onDelete, s
   }
 }
 
-function SessionRows({ workspaceId, rows, now, onResume, onDelete, ticked, onTick }: {
+function SessionRows({ listRef, workspaceId, rows, now, onResume, onDelete, ticked, onTick }: {
+  listRef: RefObject<HTMLUListElement | null>;
   workspaceId: string;
   rows: ListedSession[];
   now: number;
@@ -218,7 +253,7 @@ function SessionRows({ workspaceId, rows, now, onResume, onDelete, ticked, onTic
   onTick(id: string, on: boolean): void;
 }) {
   return (
-    <ul aria-label={labels.oldSessions} className="min-h-0 overflow-auto rounded-group bg-canvas">
+    <ul ref={listRef} aria-label={labels.oldSessions} className="min-h-0 overflow-auto rounded-group bg-canvas">
       {rows.map((row) => (
         <li key={row.id} data-session-row className="group flex h-10 items-center gap-2 px-4 hover:bg-surface transition-colors">
           <input

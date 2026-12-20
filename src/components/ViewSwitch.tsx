@@ -1,18 +1,14 @@
 import { labels } from "../labels";
 
-export type PaneView = "chat" | "term" | "shell" | "plan";
+export type PaneView = "chat" | "term" | "shell";
 
-const VIEWS: PaneView[] = ["chat", "term", "shell", "plan"];
-// Plan (backlog item 43) is not built yet.
-const UNAVAILABLE = new Set<PaneView>(["plan"]);
-
-export const isAvailable = (view: PaneView) => !UNAVAILABLE.has(view);
+const VIEWS: PaneView[] = ["chat", "term", "shell"];
 
 type Props = {
   view: PaneView;
   /** What a hidden shell runs; null while it is shown, at its prompt or absent (SRS-FR-058). */
   shellCommand: string | null;
-  /** A narrow header: the items not built yet and the shell command make room for the pane buttons. */
+  /** A narrow header: the shell command makes room for the pane buttons. */
   compact?: boolean;
   className?: string;
   onChoose(view: PaneView): void;
@@ -26,16 +22,13 @@ export function ViewSwitch({ view, shellCommand, compact = false, className = ""
   const command = compact ? null : shellCommand;
   return (
     <div role="group" aria-label={labels.viewSwitch} className={`seg min-w-0 ${className}`}>
-      {VIEWS.filter((v) => !compact || isAvailable(v)).map((v) => {
-        const unavailable = !isAvailable(v);
+      {VIEWS.map((v) => {
         const running = v === "shell" && command;
         return (
           <button
             key={v}
             type="button"
             aria-pressed={v === view}
-            aria-disabled={unavailable || undefined}
-            title={unavailable ? labels.viewNotReady : undefined}
             onClick={() => onChoose(v)}
             className={`${v === view ? "seg-on" : ""} ${running ? "flex min-w-0 gap-1" : ""}`}
           >

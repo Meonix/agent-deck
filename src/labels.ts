@@ -38,7 +38,6 @@ export const labels = {
   removeFolder: "Bỏ folder",
   missing: "Không còn",
   otherFolders: (n: number) => `Folder khác (${n})`,
-  viewFiles: "Xem file",
   copyPath: "Chép đường dẫn",
   copyPathFailed: "Không chép được đường dẫn",
   folderMenu: (name: string) => `Tuỳ chọn folder ${name}`,
@@ -74,6 +73,7 @@ export const labels = {
   deleteSession: (title: string) => `Xoá ${title}`,
   select: (title: string) => `Chọn ${title}`,
   selectAll: "Chọn tất cả",
+  showMore: (n: number) => `Xem thêm ${n} phiên`,
   deleteSelected: (n: number) => `Xoá đã chọn (${n})`,
 
   justNow: "vừa xong",
@@ -93,6 +93,7 @@ export const labels = {
   maximizePane: "Phóng to ô",
   restorePane: "Thu về ô",
   closePane: "Đóng ô",
+  closeSession: (title: string) => `Đóng phiên ${title}`,
   startFailed: "Không khởi động được Claude Code",
   /** SRS-FR-182: a Code Mode session resumed while Code Mode is off. */
   codeModeBlocked: "Bật Code Mode để mở lại",
@@ -116,10 +117,9 @@ export const labels = {
   dropHint: "Bỏ phiên này để dọn danh sách.",
 
   viewSwitch: "Chế độ của ô",
-  views: { chat: "Chat", term: "Term", shell: "Shell", plan: "Plan" },
+  views: { chat: "Chat", term: "Term", shell: "Shell" },
   /** The Shell item of a hidden busy shell: the lead, then the command in the terminal font. */
   shellRunning: (command: string) => ["Shell ·", command] as const,
-  viewNotReady: "Chưa có",
   shellFailed: "Không khởi động được shell",
   chatLog: "Hội thoại",
   chatUnreadable: "Không đọc được hội thoại, xem ở Term",

@@ -13,18 +13,22 @@ function renderSwitch(view: PaneView = "term", shellCommand: string | null = nul
 }
 
 describe("View Switch (SRS-FR-146)", () => {
-  it("is a group named Chế độ của ô with Chat, Term, Shell, Plan in that order", () => {
+  it("is a group named Chế độ của ô with Chat, Term and Shell in that order, none disabled", () => {
     const { group, items } = renderSwitch();
     expect(group).toHaveClass("seg");
-    expect(items.map((b) => b.textContent)).toEqual(["Chat", "Term", "Shell", "Plan"]);
-    for (const b of items) expect(b).toHaveAttribute("type", "button");
+    expect(items.map((b) => b.textContent)).toEqual(["Chat", "Term", "Shell"]);
+    for (const b of items) {
+      expect(b).toHaveAttribute("type", "button");
+      expect(b).not.toHaveAttribute("aria-disabled");
+      expect(b).not.toHaveAttribute("title");
+    }
   });
 
   it("marks only the current view as pressed and filled", () => {
     const { items } = renderSwitch("shell");
-    expect(items.map((b) => b.getAttribute("aria-pressed"))).toEqual(["false", "false", "true", "false"]);
+    expect(items.map((b) => b.getAttribute("aria-pressed"))).toEqual(["false", "false", "true"]);
     expect(items[2]).toHaveClass("seg-on");
-    for (const i of [0, 1, 3]) expect(items[i]).not.toHaveClass("seg-on");
+    for (const i of [0, 1]) expect(items[i]).not.toHaveClass("seg-on");
   });
 
   it("chooses Term or Shell on click and on Enter", async () => {
@@ -37,18 +41,6 @@ describe("View Switch (SRS-FR-146)", () => {
     expect(onChoose).toHaveBeenLastCalledWith("term");
   });
 
-  it("shows only Plan disabled and titled Chưa có, still in the tab order (SRS-FR-146)", () => {
-    const { items } = renderSwitch();
-    expect(items[3]).toHaveAttribute("aria-disabled", "true");
-    expect(items[3]).toHaveAttribute("title", labels.viewNotReady);
-    items[3].focus();
-    expect(items[3]).toHaveFocus();
-    for (const b of items.slice(0, 3)) {
-      expect(b).not.toHaveAttribute("aria-disabled");
-      expect(b).not.toHaveAttribute("title");
-    }
-  });
-
   it("chooses Chat on click and on Enter (SRS-FR-146)", async () => {
     const user = userEvent.setup();
     const { onChoose, items } = renderSwitch();
@@ -58,18 +50,6 @@ describe("View Switch (SRS-FR-146)", () => {
     items[0].focus();
     await user.keyboard("{Enter}");
     expect(onChoose).toHaveBeenLastCalledWith("chat");
-  });
-
-  // The pane ignores the choice and puts the keyboard back in the shown view.
-  it("passes a click or Enter on Plan to the pane", async () => {
-    const user = userEvent.setup();
-    const { onChoose, items } = renderSwitch();
-    await user.click(items[3]);
-    expect(onChoose).toHaveBeenLastCalledWith("plan");
-    onChoose.mockClear();
-    items[3].focus();
-    await user.keyboard("{Enter}");
-    expect(onChoose).toHaveBeenLastCalledWith("plan");
   });
 
   it("reads Shell · <command> for a hidden busy shell, the command in the terminal font (SRS-FR-058)", () => {

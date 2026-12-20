@@ -1,4 +1,4 @@
-import { Copy, More, FolderMinus, FolderOpen } from "./icons";
+import { Copy, More, FolderMinus } from "./icons";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { Workspace } from "../api/workspaces";
 import { labels } from "../labels";
@@ -43,7 +43,7 @@ export function FolderMenu({ workspace, onRemove, hidden }: { workspace: Workspa
 
   useEffect(() => {
     if (!open) return;
-    items(menu.current).find((i) => i.getAttribute("aria-disabled") !== "true")?.focus();
+    items(menu.current)[0]?.focus();
     const outside = (e: MouseEvent) => {
       const target = e.target as Node;
       if (menu.current?.contains(target) || button.current?.contains(target)) return;
@@ -108,11 +108,6 @@ export function FolderMenu({ workspace, onRemove, hidden }: { workspace: Workspa
           style={at ?? undefined}
           className="menu fixed z-20 w-[220px] py-1"
         >
-          {/* Shown, not yet usable: the Files View comes with backlog item 44 (SRS-FR-174). */}
-          <button role="menuitem" tabIndex={-1} aria-disabled="true" className={`${ITEM} cursor-default text-muted-foreground`}>
-            <FolderOpen {...ICON} />
-            {labels.viewFiles}
-          </button>
           <button role="menuitem" tabIndex={-1} onClick={copyPath} className={`${ITEM} text-foreground`}>
             <Copy {...ICON} />
             {labels.copyPath}
