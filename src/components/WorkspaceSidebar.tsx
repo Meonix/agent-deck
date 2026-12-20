@@ -2,6 +2,7 @@ import { ChevronDown, ChevronRight, FolderPlus, Plus, Settings, Close, Terminal 
 import { type RefObject, useEffect, useId, useRef, useState } from "react";
 import type { Workspace } from "../api/workspaces";
 import { labels } from "../labels";
+import { CreateFolderDialog } from "./CreateFolderDialog";
 import { FolderMenu } from "./FolderMenu";
 import { ICON, ICON_SM } from "./icon";
 import type { StashedSession } from "./stash";
@@ -43,7 +44,8 @@ type Props = {
 };
 
 export function WorkspaceSidebar({ workspaces, tree, focusedPaneId, onJump, onClosePane, onReopen, onUnstash, onOpenChooser, onOpenSettings, terminalShown, onToggleTerminal, terminalToggle, covered, hidden }: Props) {
-  const { items, selected, addFolder, removeFolder } = workspaces;
+  const { items, selected, addFolder, removeFolder, createFolder } = workspaces;
+  const [creatingIn, setCreatingIn] = useState<Workspace | null>(null);
   // Fold state lives only as long as the app runs: a fresh launch shows every Session Row (SRS-FR-142).
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
   // SRS-FR-141 (CR-017): with no pane open "Folder khác" holds every folder, so it starts open;
@@ -91,6 +93,7 @@ export function WorkspaceSidebar({ workspaces, tree, focusedPaneId, onJump, onCl
               onJump={onJump}
               onClosePane={onClosePane}
               onRemove={remove}
+              onCreate={setCreatingIn}
               hidden={hidden}
             />
           ))}
@@ -113,7 +116,7 @@ export function WorkspaceSidebar({ workspaces, tree, focusedPaneId, onJump, onCl
                       <span className={LEAD_BOX} />
                       <NameButton workspace={w} onOpenChooser={onOpenChooser} />
                       <PlusButton workspace={w} onOpenChooser={onOpenChooser} />
-                      <FolderMenu workspace={w} onRemove={remove} hidden={hidden} />
+                      <FolderMenu workspace={w} onRemove={remove} onCreate={setCreatingIn} hidden={hidden} />
                     </div>
                   </li>
                 ))}
@@ -171,6 +174,18 @@ export function WorkspaceSidebar({ workspaces, tree, focusedPaneId, onJump, onCl
           {labels.settings}
         </button>
       </div>
+      {creatingIn && (
+        <CreateFolderDialog
+          parent={creatingIn}
+          onCreate={createFolder}
+          onCreated={() => {
+            setCreatingIn(null);
+            // The new folder has no open pane, so it lands in Folder khác.
+            setOtherOpen(true);
+          }}
+          onCancel={() => setCreatingIn(null)}
+        />
+      )}
     </aside>
   );
 }
@@ -204,7 +219,7 @@ function PlusButton({ workspace: w, onOpenChooser }: OpenChooser) {
   );
 }
 
-function WorkspaceItem({ node, selected, folded, focusedPaneId, onToggle, onOpenChooser, onJump, onClosePane, onRemove, hidden }: {
+function WorkspaceItem({ node, selected, folded, focusedPaneId, onToggle, onOpenChooser, onJump, onClosePane, onRemove, onCreate, hidden }: {
   node: WorkspaceNode;
   selected: boolean;
   folded: boolean;
@@ -214,6 +229,7 @@ function WorkspaceItem({ node, selected, folded, focusedPaneId, onToggle, onOpen
   onJump(paneId: string): void;
   onClosePane(paneId: string): void;
   onRemove(id: string): void;
+  onCreate(workspace: Workspace): void;
   hidden: boolean;
 }) {
   const { workspace: w, rows, count } = node;
@@ -237,7 +253,7 @@ function WorkspaceItem({ node, selected, folded, focusedPaneId, onToggle, onOpen
           {count.n}
         </span>
         <PlusButton workspace={w} onOpenChooser={onOpenChooser} />
-        <FolderMenu workspace={w} onRemove={onRemove} hidden={hidden} />
+        <FolderMenu workspace={w} onRemove={onRemove} onCreate={onCreate} hidden={hidden} />
       </div>
       {!folded && (
         <ul>

@@ -58,7 +58,7 @@ Nguồn: `SRS.md` Baselined v1.26 (2026-12-17), CR-001 thêm mục 9, 10, 11; CR
 | 48 | Trạng thái phiên theo remote | update-session-status | SRS-FR-032, SRS-FR-052, SRS-FR-189, SRS-FR-198, SRS-FR-199, SRS-FR-200, SRS-FR-201, SRS-FR-202 | 47 | Must; CR-027; CR-029 sửa SRS-FR-198, SRS-FR-201, mục 5; → /dev-update | archived |
 | 49 | Cổng prompt ở Rust | update-prompt-guard | SRS-FR-157, SRS-FR-203, SRS-FR-204, SRS-FR-205 | 39 | Must; CR-027; → /dev-update; mang theo các fix guard mới nhất của remote | archived |
 | 50 | Session Chooser và cột trái theo remote, bỏ Plan và Xem file | update-sidebar-chooser | SRS-FR-007, SRS-FR-143, SRS-FR-146, SRS-FR-230, SRS-FR-231 | 47 | Should; CR-027; → /dev-update | archived |
-| 51 | Tạo folder | add-create-folder | SRS-FR-228, SRS-FR-229 | 50 | Should; CR-027; → /dev-feature | todo |
+| 51 | Tạo folder | add-create-folder | SRS-FR-228, SRS-FR-229 | 50 | Should; CR-027; → /dev-feature | archived |
 | 52 | Terminal thường đóng cả cây process | update-pane-shell-tree | SRS-FR-062 | 37 | Should; CR-027; → /dev-update | archived |
 | 53 | Home Terminal | add-home-terminal | SRS-FR-225, SRS-FR-226, SRS-FR-227 | 52 | Should; CR-027; → /dev-feature | archived |
 | 54 | Chat theo lượt | update-chat-turns | SRS-FR-149, SRS-FR-152, SRS-FR-216, SRS-FR-217, SRS-FR-218, SRS-FR-219, SRS-FR-220, SRS-FR-222 | 48 | Must; CR-027; → /dev-update | todo |

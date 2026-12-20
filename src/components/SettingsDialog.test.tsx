@@ -40,6 +40,7 @@ const workspaces = (): WorkspacesClient => ({
   pickFolder: vi.fn(async () => null),
   add: vi.fn(async () => ({ outcome: "added" as const, id: "w" })),
   remove: vi.fn(async () => ({ ok: true as const })),
+  createFolder: vi.fn(async () => ({ ok: true as const, id: "x" })),
 });
 
 describe("Settings button and dialog (SRS-FR-145)", () => {

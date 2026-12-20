@@ -1,4 +1,4 @@
-import { Copy, More, FolderMinus } from "./icons";
+import { Copy, More, FolderMinus, FolderPlus } from "./icons";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { Workspace } from "../api/workspaces";
 import { labels } from "../labels";
@@ -10,7 +10,13 @@ const ITEM =
   "mx-1 flex h-8 w-[calc(100%-0.5rem)] items-center gap-2 rounded-row px-3 text-left text-[13px] outline-none hover:bg-accent focus-visible:bg-accent";
 
 /** ⋯ on a workspace row and the Folder Menu it opens (SRS-FR-143). */
-export function FolderMenu({ workspace, onRemove, hidden }: { workspace: Workspace; onRemove(id: string): void; hidden: boolean }) {
+export function FolderMenu({ workspace, onRemove, onCreate, hidden }: {
+  workspace: Workspace;
+  onRemove(id: string): void;
+  /** Tạo folder con (SRS-FR-228). */
+  onCreate(workspace: Workspace): void;
+  hidden: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const [at, setAt] = useState<{ top: number; left: number } | null>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -108,6 +114,18 @@ export function FolderMenu({ workspace, onRemove, hidden }: { workspace: Workspa
           style={at ?? undefined}
           className="menu fixed z-20 w-[220px] py-1"
         >
+          <button
+            role="menuitem"
+            tabIndex={-1}
+            onClick={() => {
+              close();
+              onCreate(workspace);
+            }}
+            className={`${ITEM} text-foreground`}
+          >
+            <FolderPlus {...ICON} />
+            {labels.createSubfolder}
+          </button>
           <button role="menuitem" tabIndex={-1} onClick={copyPath} className={`${ITEM} text-foreground`}>
             <Copy {...ICON} />
             {labels.copyPath}

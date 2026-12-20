@@ -107,6 +107,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::list_workspaces,
             commands::add_workspace,
+            commands::create_workspace_folder,
             commands::remove_workspace,
             settings::get_settings,
             settings::set_permission_mode,

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Workspace, WorkspacesClient } from "../api/workspaces";
+import type { CreateFolderResult, Workspace, WorkspacesClient } from "../api/workspaces";
 import { labels } from "../labels";
 import { useToast } from "./Toast";
 
@@ -11,6 +11,8 @@ export type WorkspacesState = {
   addFolder(): Promise<void>;
   /** Resolves true once the folder is gone from the list. */
   removeFolder(id: string): Promise<boolean>;
+  /** Tạo folder con (SRS-FR-228): on success the new workspace is selected and listed. */
+  createFolder(parent: Workspace, name: string): Promise<CreateFolderResult>;
   refresh(): Promise<void>;
 };
 
@@ -98,6 +100,18 @@ export function useWorkspaces(client: WorkspacesClient): WorkspacesState {
     [client, refresh, fail, showToast],
   );
 
+  const createFolder = useCallback(
+    async (parent: Workspace, name: string) => {
+      const result = await client.createFolder(parent.path, name);
+      if (result.ok) {
+        setSelectedId(result.id);
+        await refresh();
+      }
+      return result;
+    },
+    [client, refresh],
+  );
+
   const selected = items?.find((w) => w.id === selectedId) ?? null;
-  return { items, selected, select, addFolder, removeFolder, refresh };
+  return { items, selected, select, addFolder, removeFolder, createFolder, refresh };
 }

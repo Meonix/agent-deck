@@ -58,6 +58,11 @@ function fakeClient(initial: Workspace[], over: Partial<WorkspacesClient> = {}) 
       items = items.filter((w) => w.id !== id);
       return { ok: true as const };
     }),
+    createFolder: vi.fn(async (parent: string, name: string) => {
+      const path = `${parent}/${name}`;
+      items = [...items, { id: `id-${name}`, name, path, missing: false }];
+      return { ok: true as const, id: `id-${name}` };
+    }),
     ...over,
   };
   return client;
@@ -276,7 +281,7 @@ describe("Folder Tree rows (2.6)", () => {
 });
 
 describe("Folder Menu (3.1 to 3.3)", () => {
-  const ITEMS = [labels.copyPath, labels.removeFolder];
+  const ITEMS = [labels.createSubfolder, labels.copyPath, labels.removeFolder];
 
   it("opens on ⋯ of a workspace with an open session, items in the design's order (SRS-FR-143)", async () => {
     const user = userEvent.setup();
@@ -307,11 +312,13 @@ describe("Folder Menu (3.1 to 3.3)", () => {
     renderSidebar(fakeClient([ws("m", "mokairo")]));
     await openOtherFolders(user);
     await user.click(moreButton("mokairo"));
+    expect(item(labels.createSubfolder)).toHaveFocus();
+    await user.keyboard("{ArrowDown}");
     expect(item(labels.copyPath)).toHaveFocus();
     await user.keyboard("{ArrowDown}");
     expect(item(labels.removeFolder)).toHaveFocus();
     await user.keyboard("{ArrowDown}");
-    expect(item(labels.copyPath)).toHaveFocus();
+    expect(item(labels.createSubfolder)).toHaveFocus();
     await user.keyboard("{ArrowUp}");
     expect(item(labels.removeFolder)).toHaveFocus();
   });
@@ -564,5 +571,87 @@ describe("Open the Session Chooser (CR-016)", () => {
     await user.click(nameButton("gone"));
     expect(onOpenChooser).toHaveBeenLastCalledWith(gone, nameButton("gone"));
     expect(onOpenChooser).toHaveBeenCalledTimes(4);
+  });
+});
+
+describe("Tạo folder con (SRS-FR-228, SRS-FR-229)", () => {
+  const dialog = (parent: string) => screen.getByRole("dialog", { name: labels.createFolderTitle(parent) });
+  const field = (parent: string) => within(dialog(parent)).getByRole("textbox", { name: labels.folderName });
+  async function openDialog(user: ReturnType<typeof userEvent.setup>, parent: string) {
+    await user.click(moreButton(parent));
+    await user.click(item(labels.createSubfolder));
+  }
+
+  it("creates the folder inside the workspace, selects it and opens Folder khác so it shows (SRS-FR-228)", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient([ws("p", "Project"), ws("n", "notes")]);
+    renderSidebar(client);
+    await openOtherFolders(user);
+    await openPaneIn(user, "Project");
+    if (otherFolders().getAttribute("aria-expanded") === "true") await user.click(otherFolders());
+
+    await openDialog(user, "Project");
+    expect(field("Project")).toHaveFocus();
+    await user.keyboard("demo{Enter}");
+
+    expect(client.createFolder).toHaveBeenCalledWith("/p/Project", "demo");
+    const row = await within(sidebar()).findByRole("button", { name: /^demo$/ });
+    expect(row.closest("li")).toHaveAttribute("aria-current", "true");
+    expect(otherFolders()).toHaveAttribute("aria-expanded", "true");
+    expect(screen.queryByRole("dialog", { name: labels.createFolderTitle("Project") })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["", "empty_name", labels.folderNameEmpty],
+    ["demo", "name_taken", labels.folderNameTaken],
+    ["a:b", "bad_char", labels.folderNameBadChar],
+    ["x.", "bad_end", labels.folderNameBadEnd],
+    ["CON", "reserved_name", labels.folderNameReserved],
+  ] as const)("refuses %j with its reason and keeps the dialog and the name (SRS-FR-229)", async (name, reason, text) => {
+    const user = userEvent.setup();
+    const client = fakeClient([ws("p", "Project")], { createFolder: vi.fn(async () => ({ ok: false as const, reason })) });
+    renderSidebar(client);
+    await openOtherFolders(user);
+    await openDialog(user, "Project");
+    if (name) await user.type(field("Project"), name);
+    await user.click(within(dialog("Project")).getByRole("button", { name: labels.create }));
+
+    expect(client.createFolder).toHaveBeenCalledWith("/p/Project", name);
+    expect(await within(dialog("Project")).findByText(text)).toBeInTheDocument();
+    expect(field("Project")).toHaveValue(name);
+    expect(field("Project")).toHaveAccessibleDescription(text);
+    expect(client.list).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the system's reason when the disk refuses", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient([ws("p", "Project")], {
+      createFolder: vi.fn(async () => ({ ok: false as const, reason: "failed" as const, message: "Access is denied." })),
+    });
+    renderSidebar(client);
+    await openOtherFolders(user);
+    await openDialog(user, "Project");
+    await user.keyboard("demo{Enter}");
+    expect(await within(dialog("Project")).findByText(`${labels.createFolderFailed}: Access is denied.`)).toBeInTheDocument();
+  });
+
+  it("closes on Huỷ and on Esc without creating, giving focus back to ⋯", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient([ws("p", "Project")]);
+    renderSidebar(client);
+    await openOtherFolders(user);
+
+    await openDialog(user, "Project");
+    await user.keyboard("demo");
+    await user.click(within(dialog("Project")).getByRole("button", { name: labels.cancel }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(moreButton("Project")).toHaveFocus();
+
+    await openDialog(user, "Project");
+    expect(field("Project")).toHaveValue("");
+    await user.keyboard("demo{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(moreButton("Project")).toHaveFocus();
+    expect(client.createFolder).not.toHaveBeenCalled();
   });
 });

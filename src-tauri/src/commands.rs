@@ -9,7 +9,7 @@ use crate::panes::PaneRegistry;
 use crate::shell::ShellRegistry;
 use crate::workspace::{
     AddOutcome, DiskProbe, OpenPanes, RemoveError, WorkspaceId, WorkspaceList, WorkspaceStore,
-    WorkspaceView,
+    WorkspaceView, create_folder,
 };
 
 /// Lock order: `list` before `panes` before `shells` whenever more than one is held.
@@ -39,6 +39,18 @@ pub fn add_workspace(path: String, state: State<'_, AppState>) -> Result<AddOutc
     validate_folder(path)?;
     let mut list = state.list.lock().unwrap();
     add_and_save(&mut list, &state.store, path)
+}
+
+/// Tạo folder con: makes `name` inside `parent` and adds it as a workspace (SRS-FR-228, SRS-FR-229).
+#[tauri::command]
+pub fn create_workspace_folder(
+    parent: String,
+    name: String,
+    state: State<'_, AppState>,
+) -> Result<AddOutcome, String> {
+    let folder = make_folder(Path::new(&parent), &name)?;
+    let mut list = state.list.lock().unwrap();
+    add_and_save(&mut list, &state.store, &folder)
 }
 
 #[tauri::command]
@@ -71,6 +83,22 @@ fn add_and_save(
         return Err(e.to_string());
     }
     Ok(outcome)
+}
+
+fn create_and_add(
+    list: &mut WorkspaceList,
+    store: &WorkspaceStore,
+    parent: &Path,
+    name: &str,
+) -> Result<AddOutcome, String> {
+    let folder = make_folder(parent, name)?;
+    add_and_save(list, store, &folder)
+}
+
+// Disk work stays outside the list lock, so a slow drive does not hold up the Sidebar.
+fn make_folder(parent: &Path, name: &str) -> Result<std::path::PathBuf, String> {
+    validate_folder(parent)?;
+    create_folder(parent, name).map_err(|e| e.to_string())
 }
 
 fn remove_and_save(
@@ -123,6 +151,36 @@ mod tests {
         let mut list = WorkspaceList::from_paths(vec![canonical]);
         let outcome = add_and_save(&mut list, &store, existing.path()).unwrap();
         assert!(matches!(outcome, AddOutcome::AlreadyPresent(_)));
+    }
+
+    #[test]
+    fn create_and_add_makes_the_folder_and_saves_it_in_the_list() {
+        let data = tempdir().unwrap();
+        let store = WorkspaceStore::new(data.path().to_path_buf());
+        let parent = tempdir().unwrap();
+        let mut list = WorkspaceList::new();
+        let outcome = create_and_add(&mut list, &store, parent.path(), "demo").unwrap();
+        assert!(matches!(outcome, AddOutcome::Added(_)));
+        let made = dunce::canonicalize(parent.path().join("demo")).unwrap();
+        assert_eq!(list.paths(), [made.clone()]);
+        assert_eq!(store.load().unwrap().paths(), [made]);
+    }
+
+    #[test]
+    fn create_and_add_refuses_a_bad_name_or_parent_and_keeps_the_list() {
+        let data = tempdir().unwrap();
+        let store = WorkspaceStore::new(data.path().to_path_buf());
+        let parent = tempdir().unwrap();
+        let mut list = WorkspaceList::new();
+        assert_eq!(
+            create_and_add(&mut list, &store, parent.path(), "CON"),
+            Err("reserved_name".to_string())
+        );
+        assert_eq!(
+            create_and_add(&mut list, &store, Path::new("relative"), "demo"),
+            Err("invalid_folder".to_string())
+        );
+        assert!(list.paths().is_empty());
     }
 
     #[test]
