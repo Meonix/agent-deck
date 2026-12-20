@@ -22,15 +22,6 @@ const REPLY: ChatEntry = { kind: "reply", key: "a2:0", text: "Đã sửa lỗi t
 
 const log = () => screen.getByRole("log", { name: labels.chatLog });
 
-describe("resume blocked by Code Mode off (SRS-FR-182)", () => {
-  it("shows the blocked message and its reason instead of the generic start failure", () => {
-    render(<ChatView chat={chat([])} started={false} startError="code_mode_off" />);
-    expect(within(log()).getByText(labels.codeModeBlocked)).toBeInTheDocument();
-    expect(within(log()).getByText(labels.codeModeBlockedHint)).toBeInTheDocument();
-    expect(screen.queryByText(labels.startFailed)).not.toBeInTheDocument();
-  });
-});
-
 describe("Chat view (SRS-FR-149)", () => {
   it("is a polite log that can take focus", () => {
     render(<ChatView chat={chat([])} />);
@@ -198,24 +189,16 @@ describe("Activity Bar (SRS-FR-152)", () => {
     expect(screen.getByRole("status").textContent).toBe("Bash npm test · 42% context · 1 shell · 2 subagent · 1 monitor · 1 workflow");
   });
 
-  it("stays while Idle with background work, without the tool or the busy dot (SRS-FR-189)", () => {
-    render(<ActivityBar state="Idle" activity={ALL} />);
+  it("shows the counts in Background, with the busy dot and without the tool (SRS-FR-189)", () => {
+    render(<ActivityBar state="Background" activity={ALL} />);
     const bar = screen.getByRole("status");
     expect(bar.textContent).toBe("42% context · 1 shell · 2 subagent");
-    expect(bar.querySelector(".dot.dot-busy")).toBeNull();
-    expect(bar.querySelector(".dot.dot-ready")).not.toBeNull();
+    expect(bar.querySelector(".dot.dot-busy")).not.toBeNull();
   });
 
-  it.each(["shells", "subagents", "monitors", "workflows"] as const)("stays while Idle with only %s running (SRS-FR-189)", (count) => {
-    const none = { tool: null, arg: null, context: 42, shells: 0, subagents: 0, monitors: 0, workflows: 0 };
-    render(<ActivityBar state="Idle" activity={{ ...none, [count]: 1 }} />);
-    expect(screen.getByRole("status")).toBeInTheDocument();
-  });
-
-  it("renders nothing while Idle with no background work, or in any other state (SRS-FR-189)", () => {
-    const idle = { tool: null, arg: null, context: 42, shells: 0, subagents: 0, monitors: 0, workflows: 0 };
-    for (const [state, activity] of [["Idle", idle], ["Idle", null], ["Needs Approval", ALL], ["Error", ALL], ["Ended", ALL]] as const) {
-      const { container, unmount } = render(<ActivityBar state={state} activity={activity} />);
+  it("renders nothing in any other state, whatever still runs (SRS-FR-189)", () => {
+    for (const state of ["Ready", "Done", "Needs Approval", "Error", "Interrupted", "Ended"] as const) {
+      const { container, unmount } = render(<ActivityBar state={state} activity={ALL} />);
       expect(container).toBeEmptyDOMElement();
       unmount();
     }

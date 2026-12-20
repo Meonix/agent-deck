@@ -1,0 +1,23 @@
+/* CR-027 · đề xuất đổi màu nhấn sang #fa82cc (PO yêu cầu 2026-12-10). Chỉ trang design nạp file này, sau tokens.css và tokens-oneui.css;
+   app chưa đổi (src/index.css import tokens.css dùng chung) — chép vào tokens.css khi làm code.
+   Thang: https://cdn.jsdelivr.net/npm/@radix-ui/colors/pink.css, pink-dark.css.
+   #fa82cc gần pink-dark-11 #ff8dcc, xa pink-9 #d6409f → bậc 9 (--primary) giữ hex gốc ở cả light và dark (TOKENS.md › 2);
+   thang pink chỉ dùng cho accent, ring, selection. Đo bằng script TOKENS.md › 5. */
+:root {
+  --primary: #fa82cc;             /* hex gốc PO · làm chữ trên surface chỉ 2.24 → chữ/icon màu nhấn dùng --accent-foreground */
+  --primary-foreground: #202020;  /* 7.08 AA trên --primary (trắng chỉ 2.30) */
+  --accent: #fee9f5;             /* pink-3 · 1.13 so với surface */
+  --accent-foreground: #c2298a; /* pink-11 · 4.57 AA trên --accent, 5.15 AA trên surface */
+  --ring: #d6409f;               /* pink-9 · 4.02 trên surface, 3.62 trên canvas; fill thanh % 2.84 trên track */
+  --row-focus: #d6409f;          /* pink-9 · 3.57 trên --accent */
+  --selection: #f6cee7;          /* pink-5 */
+}
+.dark {
+  --primary: #fa82cc;             /* hex gốc PO */
+  --primary-foreground: #111111;  /* 8.21 AA trên --primary */
+  --accent: #37172f;             /* pink-dark-3 · 1.11 so với surface */
+  --accent-foreground: #ff8dcc; /* pink-dark-11 · 7.49 AA trên --accent, 8.32 AA trên surface */
+  --ring: #fa82cc;                /* 7.64 trên surface; fill thanh % 4.65 trên track */
+  --row-focus: #fa82cc;           /* 6.88 trên --accent */
+  --selection: #591c47;          /* pink-dark-5 */
+}

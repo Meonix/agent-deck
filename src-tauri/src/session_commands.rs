@@ -29,13 +29,15 @@ pub async fn delete_session(
     let workspace = present_workspace(&app, &workspace_id)?;
     let projects = projects_dir(&app)?;
     let process = match pane_id {
-        Some(pane) => app
-            .state::<AppState>()
-            .panes
-            .lock()
-            .unwrap()
-            .take_for_session(&PaneId(pane), &SessionId(session_id.clone()))
-            .map_err(|_| "wrong_pane".to_string())?,
+        Some(pane) => {
+            let state = app.state::<AppState>();
+            let mut panes = state.panes.lock().unwrap();
+            let process = panes
+                .take_for_session(&PaneId(pane.clone()), &SessionId(session_id.clone()))
+                .map_err(|_| "wrong_pane".to_string())?;
+            state.book.remove(&pane);
+            process
+        }
         None => None,
     };
     tauri::async_runtime::spawn_blocking(move || {

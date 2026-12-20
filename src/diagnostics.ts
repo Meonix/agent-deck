@@ -3,7 +3,7 @@ import type { TerminalAdapter, TerminalAdapterFactory } from "./components/Termi
 export type DiagLevel = "ERROR" | "WARN" | "INFO";
 
 /** What the UI holds, counted by the UI; the backend warns when the counts disagree. */
-export type UiReport = { terminals: number; expectedTerminals: number; titleTimers: number; livePanes: number };
+export type UiReport = { terminals: number; expectedTerminals: number };
 
 export type DiagClient = {
   log(level: DiagLevel, source: string, message: string): Promise<void>;

@@ -506,6 +506,83 @@ describe("dialogScreen", () => {
     });
   });
 
+  describe("on Claude Code 2.1.349, with its footers in lower case", () => {
+    const pick = { question: "Which one?", options: [{ label: "Zod", key: "1" }, { label: "Valibot", key: "2" }] };
+
+    it("reads a Bash permission", () => {
+      const command = "curl -s http://127.0.0.1:9/x";
+      expect(dialogScreen(screens.permission349)).toEqual({
+        kind: "permission",
+        title: "Bash command",
+        subject: command,
+        command,
+        yes: "1",
+        no: "4",
+      });
+    });
+
+    it("reads a multi-line command whose menu holds a wrapped row", () => {
+      expect(dialogScreen(screens.permissionBox349)).toMatchObject({
+        kind: "permission",
+        subject: "mkdir -p build \\\n  && npm ci\nnpm run build -- --mode production",
+        no: "4",
+      });
+    });
+
+    it("reads the Write and the Edit dialog, the path as subject", () => {
+      expect(dialogScreen(screens.write349)).toMatchObject({ kind: "permission", title: "Create file", subject: "new.txt", no: "3" });
+      expect(dialogScreen(screens.edit349)).toMatchObject({ kind: "permission", title: "Edit file", subject: "login.ts", no: "3" });
+    });
+
+    it("keeps the asking subagent out of the title, and reads the path under it", () => {
+      expect(dialogScreen(screens.agentPermission349)).toMatchObject({
+        kind: "permission",
+        title: "Bash command",
+        fromAgent: true,
+        subject: "curl -s http://127.0.0.1:9/sub",
+      });
+      const write = screens.write349.map((l) => (l.text === " Create file" ? rows(" Create file · from the general-purpose agent")[0] : l));
+      expect(dialogScreen(write)).toMatchObject({ kind: "permission", title: "Create file", subject: "new.txt" });
+    });
+
+    it("reads a question whose last item is the field, and the steps of a typed answer", () => {
+      const field = { key: "3", label: "Type something else" };
+      expect(dialogScreen(screens.question349)).toEqual({ kind: "question", ...pick, field, cursor: "1" });
+      expect(dialogScreen(screens.questionOnOther349)).toEqual({ kind: "question", ...pick, field, cursor: "3" });
+      expect(dialogScreen(screens.questionTyped349)).toEqual({
+        kind: "question",
+        ...pick,
+        field: { key: "3", label: "valibot" },
+        cursor: "3",
+      });
+    });
+
+    it("reads a question whose footer a narrow pane wraps", () => {
+      const screen = [...screens.question349.slice(0, -1), ...rows("  ↑/↓ to navigate · enter to", "  select · esc to cancel")];
+      expect(dialogScreen(screen)).toMatchObject({ kind: "question", ...pick });
+    });
+
+    it("marks several questions, and reads no card from a question with check boxes", () => {
+      expect(dialogScreen(screens.questionSeveral349)).toMatchObject({ kind: "question", several: true });
+      expect(dialogScreen(screens.questionChecks349)).toEqual({ kind: "other" });
+    });
+
+    it("is other when the question's last item is not the field", () => {
+      const screen = screens.question349.filter((l) => l.text !== "    3. Type something else");
+      expect(dialogScreen(screen)).toEqual({ kind: "other" });
+    });
+
+    it("reads the plan", () => {
+      expect(dialogScreen(screens.plan349)).toEqual({
+        kind: "plan",
+        approve: "2",
+        field: { key: "3", label: "Tell Claude what to change" },
+        cursor: "1",
+        plan: "Sửa login\n\n1. Đọc login.ts\n2. Sửa redirect",
+      });
+    });
+  });
+
   it("is other when dialog words sit below the box", () => {
     expect(dialogScreen(screens.dialogBelowBox)).toEqual({ kind: "other" });
   });

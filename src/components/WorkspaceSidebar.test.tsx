@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { Workspace, WorkspacesClient } from "../api/workspaces";
 import App from "../App";
+import { startSession } from "../test/chooser";
 import { fakeAdapter, fakeSessions } from "../test/fakes";
 import { labels } from "../labels";
 import type { FolderTree } from "./statusHighlight";
@@ -27,7 +28,7 @@ const item = (name: string) => within(menu()).getByRole("menuitem", { name });
 
 async function openPaneIn(user: ReturnType<typeof userEvent.setup>, name: string) {
   await user.click(within(sidebar()).getByRole("button", { name: labels.openChooser(name) }));
-  await user.click(within(screen.getByRole("dialog", { name })).getByRole("button", { name: labels.newSession }));
+  startSession(screen.getByRole("dialog", { name }));
   await within(sidebar()).findByRole("button", { name: labels.collapse(name) });
 }
 
@@ -522,6 +523,7 @@ describe("Open the Session Chooser (CR-016)", () => {
     open: [{ workspace: open, rows: [], count: { n: 1, tone: "grey" } }],
     other: [notes, gone],
     stash: [],
+    pills: [],
   };
   function renderTree(onOpenChooser = vi.fn()) {
     const workspaces = { items: [open, notes, gone], selected: null, select: vi.fn(), addFolder: vi.fn(), removeFolder: vi.fn(), refresh: vi.fn() };
@@ -536,6 +538,9 @@ describe("Open the Session Chooser (CR-016)", () => {
           onUnstash={vi.fn()}
           onOpenChooser={onOpenChooser}
           onOpenSettings={vi.fn()}
+          terminalShown={false}
+          onToggleTerminal={vi.fn()}
+          terminalToggle={{ current: null }}
           covered={false}
           hidden={false}
         />

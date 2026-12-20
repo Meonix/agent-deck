@@ -8,7 +8,7 @@ type Props = {
   action: string;
   /** A second, neutral choice shown between Cancel and `action`. */
   extra?: { label: string; onChoose(): void };
-  /** `action` moves something to the Trash: red rather than iris. */
+  /** `action` moves something to the Trash: red rather than the accent. */
   danger?: boolean;
   onCancel(): void;
   onConfirm(): void;

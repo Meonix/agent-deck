@@ -13,6 +13,13 @@ use crate::workspace::{OpenPanes, WorkspaceId, WorkspaceView};
 #[serde(transparent)]
 pub struct PaneId(pub String);
 
+impl PaneId {
+    /// The Home Terminal's shell; a pane id is never this, so it cannot clash with a pane's shell.
+    pub fn home() -> Self {
+        PaneId("home".into())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 #[serde(transparent)]
 pub struct SessionId(pub String);
@@ -25,11 +32,12 @@ pub enum OpenError {
     AlreadyOpen(PaneId),
     /// The session last ran with Code Mode on and Code Mode is now off (SRS-FR-182).
     CodeModeOff,
+    PaneNotFound,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Start {
-    New,
+    New(SessionId),
     Resume(SessionId),
 }
 
@@ -123,6 +131,7 @@ impl PaneRegistry {
 
     pub fn open(
         &mut self,
+        pane_id: PaneId,
         workspace: &WorkspaceView,
         start: Start,
         spawner: &dyn Spawner,
@@ -131,17 +140,10 @@ impl PaneRegistry {
         if workspace.missing {
             return Err(OpenError::WorkspaceMissing);
         }
-        let pane_id = PaneId(new_id());
         let (session_id, resume) = match start {
-            Start::New => (SessionId(new_id()), false),
+            Start::New(id) => (id, false),
             Start::Resume(id) => {
-                if let Some((pane_id, _)) = self
-                    .panes
-                    .iter()
-                    .find(|(_, p)| p.session == id && p.is_running())
-                {
-                    return Err(OpenError::AlreadyOpen(pane_id.clone()));
-                }
+                self.refuse_running(&id)?;
                 (id, true)
             }
         };
@@ -169,13 +171,74 @@ impl PaneRegistry {
         })
     }
 
+    /// Registers a pane without a process, so a session that stopped keeps its place: its
+    /// shell can run and its workspace cannot be removed. A pane already there stays as it is.
+    pub fn hold(&mut self, pane: PaneId, workspace: WorkspaceId, session: SessionId) {
+        self.panes.entry(pane).or_insert_with(|| Pane {
+            workspace,
+            session,
+            process: None,
+            ended: Arc::default(),
+        });
+    }
+
+    /// Starts a session in a pane that has no running process. Hands back whether it started,
+    /// and the process it replaced for the caller to close outside the lock.
+    pub fn reopen(
+        &mut self,
+        pane: &PaneId,
+        workspace: &WorkspaceView,
+        start: Start,
+        spawner: &dyn Spawner,
+        sink: Box<dyn OutputSink>,
+    ) -> Result<(bool, Option<Box<dyn PaneProcess>>), OpenError> {
+        if workspace.missing {
+            return Err(OpenError::WorkspaceMissing);
+        }
+        let (session, resume) = match start {
+            Start::New(id) => (id, false),
+            Start::Resume(id) => (id, true),
+        };
+        match self.panes.get(pane) {
+            None => return Err(OpenError::PaneNotFound),
+            Some(open) if open.is_running() => return Err(OpenError::AlreadyOpen(pane.clone())),
+            Some(_) => self.refuse_running(&session)?,
+        }
+        spawner.preflight(&session, resume)?;
+        let ended = Arc::new(AtomicBool::new(false));
+        let sink = Box::new(EndSink {
+            ended: ended.clone(),
+            inner: sink,
+        });
+        let Some(process) = spawner.spawn(&workspace.path, &session, resume, sink) else {
+            return Ok((false, None));
+        };
+        let replaced = self.panes.insert(
+            pane.clone(),
+            Pane {
+                workspace: workspace.id.clone(),
+                session,
+                process: Some(process),
+                ended,
+            },
+        );
+        Ok((true, replaced.and_then(|p| p.process)))
+    }
+
+    fn refuse_running(&self, session: &SessionId) -> Result<(), OpenError> {
+        let running = |p: &Pane| p.session == *session && p.is_running();
+        match self.panes.iter().find(|(_, p)| running(p)) {
+            Some((pane, _)) => Err(OpenError::AlreadyOpen(pane.clone())),
+            None => Ok(()),
+        }
+    }
+
     pub fn write(&mut self, pane: &PaneId, data: &[u8]) -> io::Result<()> {
         self.process(pane)?.write(data)
     }
 
-    pub fn turn_stopped(&mut self, pane: &PaneId) -> io::Result<()> {
-        self.process(pane)?.turn_stopped();
-        Ok(())
+    pub fn input(&mut self, pane: &PaneId) -> Option<std::sync::Arc<crate::pane_input::PaneInput>> {
+        self.process(pane).ok()?.input()
     }
 
     pub fn resize(&mut self, pane: &PaneId, cols: u16, rows: u16) -> io::Result<()> {
@@ -226,6 +289,10 @@ impl PaneRegistry {
             .collect()
     }
 
+    pub fn is_running(&self, pane: &PaneId) -> bool {
+        self.panes.get(pane).is_some_and(Pane::is_running)
+    }
+
     pub fn session_of(&self, pane: &PaneId) -> Option<SessionId> {
         self.panes.get(pane).map(Pane::current_session)
     }
@@ -259,7 +326,7 @@ pub fn close_in_parallel(processes: Vec<Box<dyn PaneProcess>>) {
     });
 }
 
-fn new_id() -> String {
+pub fn new_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
@@ -384,6 +451,7 @@ mod tests {
         spawner.refuse = Some(OpenError::CodeModeOff);
 
         let result = reg.open(
+            PaneId(new_id()),
             &ws,
             Start::Resume(SessionId("s1".into())),
             &spawner,
@@ -396,7 +464,8 @@ mod tests {
     }
 
     fn open(reg: &mut PaneRegistry, ws: &WorkspaceView, spawner: &FakeSpawner) -> Opened {
-        reg.open(ws, Start::New, spawner, Box::new(NullSink))
+        let start = Start::New(SessionId(new_id()));
+        reg.open(PaneId(new_id()), ws, start, spawner, Box::new(NullSink))
             .unwrap()
     }
 
@@ -406,7 +475,8 @@ mod tests {
         let spawner = FakeSpawner::new(true);
         let ws = workspace("/w/gone", true);
 
-        let result = reg.open(&ws, Start::New, &spawner, Box::new(NullSink));
+        let start = Start::New(SessionId(new_id()));
+        let result = reg.open(PaneId(new_id()), &ws, start, &spawner, Box::new(NullSink));
 
         assert_eq!(result, Err(OpenError::WorkspaceMissing));
         assert!(spawner.spawns.borrow().is_empty());
@@ -573,22 +643,124 @@ mod tests {
         assert!(!reg.has_open_panes(&b.id));
     }
 
+    fn hold(reg: &mut PaneRegistry, ws: &WorkspaceView) -> PaneId {
+        let pane = PaneId(new_id());
+        reg.hold(pane.clone(), ws.id.clone(), SessionId(SID.into()));
+        pane
+    }
+
+    fn reopen(
+        reg: &mut PaneRegistry,
+        pane: &PaneId,
+        ws: &WorkspaceView,
+        spawner: &FakeSpawner,
+    ) -> Result<(bool, Option<Box<dyn PaneProcess>>), OpenError> {
+        let start = Start::Resume(SessionId(SID.into()));
+        reg.reopen(pane, ws, start, spawner, Box::new(NullSink))
+    }
+
     #[test]
-    fn two_opens_get_distinct_uuid_ids() {
+    fn a_held_pane_keeps_its_workspace_and_session_without_a_process() {
+        let mut reg = PaneRegistry::new();
+        let ws = workspace("/w/gone", true);
+
+        let pane = hold(&mut reg, &ws);
+
+        assert!(reg.has_open_panes(&ws.id));
+        assert_eq!(reg.workspace_of(&pane), Some(ws.id));
+        assert_eq!(reg.session_of(&pane), Some(SessionId(SID.into())));
+        assert_eq!(reg.write(&pane, b"x").unwrap_err().kind(), io::ErrorKind::NotConnected);
+    }
+
+    #[test]
+    fn holding_a_running_pane_changes_nothing() {
         let mut reg = PaneRegistry::new();
         let spawner = FakeSpawner::new(true);
         let ws = workspace("/w/a", false);
+        let opened = open(&mut reg, &ws, &spawner);
 
-        let first = open(&mut reg, &ws, &spawner);
-        let second = open(&mut reg, &ws, &spawner);
+        reg.hold(opened.pane_id.clone(), ws.id, SessionId(SID.into()));
 
-        assert_ne!(first.pane_id, second.pane_id);
-        assert_ne!(first.session_id, second.session_id);
-        assert_ne!(first.pane_id.0, first.session_id.0);
-        for id in [&first.pane_id.0, &first.session_id.0] {
-            let parsed = uuid::Uuid::parse_str(id).unwrap();
-            assert_eq!(parsed.get_version_num(), 4);
+        assert_eq!(reg.session_of(&opened.pane_id), Some(opened.session_id));
+        assert!(reg.write(&opened.pane_id, b"x").is_ok());
+    }
+
+    #[test]
+    fn reopen_resumes_the_session_in_the_same_pane() {
+        let mut reg = PaneRegistry::new();
+        let spawner = FakeSpawner::new(true);
+        let ws = workspace("/w/a", false);
+        let pane = hold(&mut reg, &ws);
+
+        let (started, replaced) = reopen(&mut reg, &pane, &ws, &spawner).unwrap();
+
+        assert!(started && replaced.is_none());
+        assert_eq!(
+            spawner.spawns.borrow().as_slice(),
+            [(PathBuf::from("/w/a"), SessionId(SID.into()))]
+        );
+        assert_eq!(*spawner.resumes.borrow(), [true]);
+        reg.write(&pane, b"hi").unwrap();
+        assert_eq!(spawner.log(0), [Call::Write(b"hi".to_vec())]);
+    }
+
+    #[test]
+    fn reopen_after_an_exit_hands_back_the_ended_process() {
+        let mut reg = PaneRegistry::new();
+        let spawner = FakeSpawner::new(true);
+        let ws = workspace("/w/a", false);
+        let first = resume(&mut reg, &ws, &spawner).unwrap();
+        spawner.exit(0);
+
+        let (started, replaced) = reopen(&mut reg, &first.pane_id, &ws, &spawner).unwrap();
+
+        assert!(started);
+        replaced.expect("the ended process").close();
+        assert_eq!(spawner.log(0), [Call::Close]);
+        reg.write(&first.pane_id, b"hi").unwrap();
+        assert_eq!(spawner.log(1), [Call::Write(b"hi".to_vec())]);
+    }
+
+    #[test]
+    fn reopen_is_refused_while_the_session_runs_here_or_in_another_pane() {
+        let mut reg = PaneRegistry::new();
+        let spawner = FakeSpawner::new(true);
+        let ws = workspace("/w/a", false);
+        let pane = hold(&mut reg, &ws);
+        let running = resume(&mut reg, &ws, &spawner).unwrap().pane_id;
+
+        for target in [&running, &pane] {
+            let refused = reopen(&mut reg, target, &ws, &spawner).err();
+            assert_eq!(refused, Some(OpenError::AlreadyOpen(running.clone())));
         }
+        assert_eq!(spawner.spawns.borrow().len(), 1);
+    }
+
+    #[test]
+    fn a_reopen_that_cannot_start_leaves_the_pane_held() {
+        let mut reg = PaneRegistry::new();
+        let ws = workspace("/w/a", false);
+        let pane = hold(&mut reg, &ws);
+        let mut refusing = FakeSpawner::new(true);
+        refusing.refuse = Some(OpenError::CodeModeOff);
+
+        assert_eq!(reopen(&mut reg, &pane, &ws, &refusing).err(), Some(OpenError::CodeModeOff));
+        let gone = workspace("/w/a", true);
+        assert_eq!(reopen(&mut reg, &pane, &gone, &refusing).err(), Some(OpenError::WorkspaceMissing));
+        assert!(refusing.spawns.borrow().is_empty());
+        let (started, _) = reopen(&mut reg, &pane, &ws, &FakeSpawner::new(false)).unwrap();
+        assert!(!started);
+
+        assert!(reg.has_open_panes(&ws.id));
+        assert!(reopen(&mut reg, &pane, &ws, &FakeSpawner::new(true)).unwrap().0);
+    }
+
+    #[test]
+    fn reopen_of_an_unknown_pane_fails() {
+        let mut reg = PaneRegistry::new();
+        let ws = workspace("/w/a", false);
+        let result = reopen(&mut reg, &PaneId("nope".into()), &ws, &FakeSpawner::new(true));
+        assert_eq!(result.err(), Some(OpenError::PaneNotFound));
     }
 
     const SID: &str = "0b6f9a52-6c4e-4a39-9d6e-3f1f4f2a7c10";
@@ -599,6 +771,7 @@ mod tests {
         spawner: &FakeSpawner,
     ) -> Result<Opened, OpenError> {
         reg.open(
+            PaneId(new_id()),
             ws,
             Start::Resume(SessionId(SID.into())),
             spawner,
@@ -731,8 +904,9 @@ mod tests {
         let spawner = FakeSpawner::new(true);
         let codes = Arc::new(Mutex::new(Vec::new()));
         reg.open(
+            PaneId(new_id()),
             &workspace("/w/a", false),
-            Start::New,
+            Start::New(SessionId(new_id())),
             &spawner,
             Box::new(Recording(codes.clone())),
         )

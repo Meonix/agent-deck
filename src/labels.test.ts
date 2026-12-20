@@ -5,8 +5,7 @@ describe("labels.reason", () => {
   it("translates the reasons the app itself makes up", () => {
     expect(labels.reason("Waiting for you")).toBe("Đang chờ bạn");
     expect(labels.reason("Question")).toBe("Câu hỏi");
-    expect(labels.reason("killed")).toBe("bị dừng");
-    expect(labels.reason("exit code 3")).toBe("mã thoát 3");
+    expect(labels.reason("Plan")).toBe("Kế hoạch");
     expect(labels.reason("unknown")).toBe("không rõ");
   });
 
@@ -14,6 +13,21 @@ describe("labels.reason", () => {
     expect(labels.reason("Edit src/main.rs")).toBe("Edit src/main.rs");
     expect(labels.reason("Bash npm install")).toBe("Bash npm install");
     expect(labels.reason("rate_limit")).toBe("rate_limit");
+  });
+});
+
+describe("labels.state (SRS-FR-032)", () => {
+  it("names the eight states", () => {
+    expect(labels.state).toEqual({
+      Running: "Đang chạy",
+      Background: "Chạy nền",
+      "Needs Approval": "Cần duyệt",
+      Error: "Lỗi",
+      Done: "Xong lượt",
+      Ready: "Sẵn sàng",
+      Interrupted: "Bị ngắt",
+      Ended: "Đã kết thúc",
+    });
   });
 });
 
@@ -78,6 +92,8 @@ describe("Composer labels (CR-016)", () => {
     expect(labels.composerLockApproval).toBe("Claude Code đang chờ duyệt");
     expect(labels.composerLockUnrecognized).toBe("Không nhận ra màn hình Claude Code — gõ ở Term");
     expect(labels.composerLockEnded).toBe("Phiên đã kết thúc");
+    expect(labels.composerTooLong).toBe("Prompt quá 64 KB");
+    expect(labels.composerControlCharacter).toBe("Prompt có ký tự điều khiển — xoá đi rồi gửi lại");
     expect(labels.send).toBe("Gửi");
     expect(labels.stop).toBe("Dừng");
   });

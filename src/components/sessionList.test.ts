@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { labels } from "../labels";
-import { formatWhen, mergeSessions } from "./sessionList";
+import { formatClock, formatWhen, mergeSessions } from "./sessionList";
 
 describe("formatWhen", () => {
   const now = new Date(2026, 9, 16, 14, 0).getTime();
@@ -29,6 +29,16 @@ describe("formatWhen", () => {
   });
 });
 
+describe("formatClock", () => {
+  const now = new Date(2026, 11, 12, 14, 0).getTime();
+
+  it("is the time of day, with the date when it was not today", () => {
+    expect(formatClock(new Date(2026, 11, 12, 9, 12).getTime(), now)).toBe("09:12");
+    expect(formatClock(new Date(2026, 11, 11, 23, 5).getTime(), now)).toBe("23:05 11/12");
+    expect(formatClock(new Date(2025, 11, 12, 9, 12).getTime(), now)).toBe("09:12 12/12/2025");
+  });
+});
+
 describe("mergeSessions", () => {
   const scanned = [
     { id: "b", title: "Scaffold Tauri app", lastActivity: 300 },
@@ -36,15 +46,15 @@ describe("mergeSessions", () => {
   ];
 
   it("keeps the scan order and marks sessions open in a pane as Live", () => {
-    const rows = mergeSessions(scanned, [{ sessionId: "a", workspaceId: "w", title: "(untitled)", openedAt: 50 }], "w");
+    const rows = mergeSessions(scanned, [{ sessionId: "a", workspaceId: "w", title: "Init repo", openedAt: 50, live: true }], "w");
     expect(rows.map((r) => [r.id, r.title, r.live])).toEqual([
       ["b", "Scaffold Tauri app", false],
       ["a", "Init repo", true],
     ]);
   });
 
-  it("adds a new pane session missing from the scan, newest first, with the pane title", () => {
-    const rows = mergeSessions(scanned, [{ sessionId: "n", workspaceId: "w", title: "Fix login", openedAt: 400 }], "w");
+  it("adds a new pane session missing from the scan, newest first, with its name", () => {
+    const rows = mergeSessions(scanned, [{ sessionId: "n", workspaceId: "w", title: "Fix login", openedAt: 400, live: true }], "w");
     expect(rows.map((r) => [r.id, r.title, r.lastActivity, r.live])).toEqual([
       ["n", "Fix login", 400, true],
       ["b", "Scaffold Tauri app", 300, false],
@@ -52,18 +62,26 @@ describe("mergeSessions", () => {
     ]);
   });
 
-  it("ignores panes of other workspaces and prefers a real pane title", () => {
+  it("ignores panes of other workspaces and shows an open session's name (RULE-01)", () => {
     const rows = mergeSessions(
       scanned,
       [
-        { sessionId: "x", workspaceId: "other", title: "Elsewhere", openedAt: 999 },
-        { sessionId: "b", workspaceId: "w", title: "Renamed by Claude", openedAt: 1 },
+        { sessionId: "x", workspaceId: "other", title: "Elsewhere", openedAt: 999, live: true },
+        { sessionId: "b", workspaceId: "w", title: "Sửa login", openedAt: 1, live: true },
       ],
       "w",
     );
     expect(rows.map((r) => [r.id, r.title])).toEqual([
-      ["b", "Renamed by Claude"],
+      ["b", "Sửa login"],
       ["a", "Init repo"],
+    ]);
+  });
+
+  it("names a stopped session without marking it open, and adds no row for one that is not on disk", () => {
+    const stopped = (sessionId: string) => ({ sessionId, workspaceId: "w", title: "Sửa login", openedAt: 1, live: false });
+    expect(mergeSessions(scanned, [stopped("b"), stopped("gone")], "w").map((r) => [r.id, r.title, r.live])).toEqual([
+      ["b", "Sửa login", false],
+      ["a", "Init repo", false],
     ]);
   });
 });

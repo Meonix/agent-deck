@@ -3,23 +3,25 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fakeAdapter, fakeSessions, fakeStream, type FakeAdapter } from "../test/fakes";
 import css from "../index.css?raw";
-import { TerminalPane, UNTITLED, type PaneEntry } from "./TerminalPane";
+import type { Stopped } from "./StoppedCard";
+import { TerminalPane, type PaneEntry } from "./TerminalPane";
 import { labels } from "../labels";
 import { initialChat } from "./chatState";
 
 function entry(adapter: FakeAdapter | null, over: Partial<PaneEntry> = {}): PaneEntry {
   return {
-    pane: { paneId: "p1", sessionId: "s1", started: adapter !== null },
+    pane: { paneId: "p1", sessionId: "s1", started: adapter !== null, name: "Sửa login", refused: null },
     workspaceId: "w",
     openedAt: 1,
     workspaceName: "agent-deck",
     adapter,
     stream: fakeStream(),
     openedSize: { cols: 80, rows: 24 },
-    ended: false,
-    title: UNTITLED,
+    stopped: null,
+    name: "Sửa login",
     graceOver: false,
-    status: { state: "Idle", since: 1, reason: null, tracked: false },
+    status: { state: "Ready", since: 1, reason: null, tracked: false },
+    input: { ready: true },
     chat: initialChat,
     activity: null,
     shell: null,
@@ -34,13 +36,15 @@ function entry(adapter: FakeAdapter | null, over: Partial<PaneEntry> = {}): Pane
 
 function renderPane(e: PaneEntry, client = fakeSessions(), on = { focus: vi.fn(), close: vi.fn() }, focused = true) {
   const view = render(
-    <TerminalPane entry={e} client={client} focused={focused} maximized={false} textSize={1} othersBadge={null} onBadge={vi.fn()} onMaximize={vi.fn()} onRestore={vi.fn()} canStash onStash={vi.fn()} onFocus={on.focus} onClose={on.close} onChooseView={vi.fn()} onDismissShellFailure={vi.fn()} onSent={vi.fn()} />,
+    <TerminalPane entry={e} client={client} focused={focused} maximized={false} textSize={1} othersBadge={null} onBadge={vi.fn()} onMaximize={vi.fn()} onRestore={vi.fn()} canStash onStash={vi.fn()} onFocus={on.focus} onClose={on.close} onChooseView={vi.fn()} onDismissShellFailure={vi.fn()} onSent={vi.fn()} onReopen={vi.fn()} onDrop={vi.fn()} />,
   );
   return { client, on, view };
 }
 
+const crashed: Stopped = { at: 1, code: 1, opening: false, obstacle: null };
+
 const flush = () => act(async () => {});
-/** The Term layer of the only pane, which holds the Session ended note. */
+/** The Term layer of the only pane, which keeps the session's output. */
 const termLayer = () => document.querySelector<HTMLElement>("[data-view=term]")!;
 const rule = (selector: string) => css.match(new RegExp(`(?:^|[\\s}])${selector.replace(/\./g, "\\.")}\\s*\\{([^}]*)\\}`))?.[1] ?? "";
 
@@ -116,7 +120,7 @@ describe("TerminalPane (5.3)", () => {
   });
 
   it("shows the Code Mode blocked message in Chat and Term, not the generic failure (SRS-FR-182)", async () => {
-    renderPane(entry(null, { startError: "code_mode_off" }));
+    renderPane(entry(null, { stopped: { at: null, code: null, opening: false, obstacle: { kind: "code_mode_off" } } }));
     await flush();
     for (const view of ["term", "chat"]) {
       const layer = document.querySelector<HTMLElement>(`[data-view="${view}"]`)!;
@@ -126,15 +130,15 @@ describe("TerminalPane (5.3)", () => {
     }
   });
 
-  it("keeps the terminal and shows Session ended once the session has ended", async () => {
+  it("keeps the terminal and its output once the session has stopped", async () => {
     const adapter = fakeAdapter();
     const { client, view } = renderPane(entry(adapter));
     await flush();
     view.rerender(
-      <TerminalPane entry={entry(adapter, { ended: true })} client={client} focused maximized={false} textSize={1} othersBadge={null} onBadge={vi.fn()} onMaximize={vi.fn()} onRestore={vi.fn()} canStash onStash={vi.fn()} onFocus={vi.fn()} onClose={vi.fn()} onChooseView={vi.fn()} onDismissShellFailure={vi.fn()} onSent={vi.fn()} />,
+      <TerminalPane entry={entry(adapter, { stopped: crashed })} client={client} focused maximized={false} textSize={1} othersBadge={null} onBadge={vi.fn()} onMaximize={vi.fn()} onRestore={vi.fn()} canStash onStash={vi.fn()} onFocus={vi.fn()} onClose={vi.fn()} onChooseView={vi.fn()} onDismissShellFailure={vi.fn()} onSent={vi.fn()} onReopen={vi.fn()} onDrop={vi.fn()} />,
     );
-    expect(within(termLayer()).getByText(labels.sessionEnded)).toBeInTheDocument();
-    expect(screen.getByText(labels.state["Ended"])).toBeInTheDocument();
+    expect(termLayer()).toContainElement(adapter.container);
+    expect(screen.getByText(labels.state.Interrupted)).toBeInTheDocument();
     expect(adapter.dispose).not.toHaveBeenCalled();
     adapter.type("x");
     expect(client.write).not.toHaveBeenCalled();
@@ -143,7 +147,7 @@ describe("TerminalPane (5.3)", () => {
   it("refits an ended terminal without resizing the gone session", async () => {
     const observe = stubResizeObserver();
     const adapter = fakeAdapter();
-    const { client } = renderPane(entry(adapter, { ended: true }));
+    const { client } = renderPane(entry(adapter, { stopped: crashed }));
     await flush();
     adapter.size = { cols: 132, rows: 40 };
     act(() => observe());
@@ -166,7 +170,7 @@ describe("TerminalPane (5.3)", () => {
     adapter.sendBinary("\x1b[M #!");
     expect(client.write).toHaveBeenCalledWith("p1", "\x1b[M #!");
     view.rerender(
-      <TerminalPane entry={entry(adapter, { ended: true })} client={client} focused maximized={false} textSize={1} othersBadge={null} onBadge={vi.fn()} onMaximize={vi.fn()} onRestore={vi.fn()} canStash onStash={vi.fn()} onFocus={vi.fn()} onClose={vi.fn()} onChooseView={vi.fn()} onDismissShellFailure={vi.fn()} onSent={vi.fn()} />,
+      <TerminalPane entry={entry(adapter, { stopped: crashed })} client={client} focused maximized={false} textSize={1} othersBadge={null} onBadge={vi.fn()} onMaximize={vi.fn()} onRestore={vi.fn()} canStash onStash={vi.fn()} onFocus={vi.fn()} onClose={vi.fn()} onChooseView={vi.fn()} onDismissShellFailure={vi.fn()} onSent={vi.fn()} onReopen={vi.fn()} onDrop={vi.fn()} />,
     );
     adapter.sendBinary("\x1b[M #!");
     expect(client.write).toHaveBeenCalledTimes(1);
@@ -184,40 +188,39 @@ describe("TerminalPane (5.3)", () => {
     expect(screen.getByText(labels.state["Running"])).toBeInTheDocument();
   });
 
-  it("shows the pane title from the entry", () => {
-    renderPane(entry(fakeAdapter(), { title: "Fix login" }));
+  it("shows the session name in the header", () => {
+    renderPane(entry(fakeAdapter(), { name: "Fix login" }));
     expect(screen.getByRole("region", { name: "agent-deck · Fix login" })).toBeInTheDocument();
   });
 
   it("shows Status unavailable once the grace period is over for an untracked pane", () => {
     renderPane(entry(fakeAdapter(), { graceOver: true }));
     expect(screen.getByText(labels.statusUnavailable)).toBeInTheDocument();
-    expect(screen.queryByText(labels.state["Idle"])).not.toBeInTheDocument();
+    expect(screen.queryByText(labels.state["Ready"])).not.toBeInTheDocument();
   });
 
-  it("prefers Not started, then Ended, over Status unavailable", () => {
+  it("prefers Not started, then Bị ngắt, over Status unavailable", () => {
     const first = renderPane(entry(null, { graceOver: true }));
     expect(screen.getByText(labels.notStarted)).toBeInTheDocument();
     expect(screen.queryByText(labels.statusUnavailable)).not.toBeInTheDocument();
     first.view.unmount();
-    renderPane(entry(fakeAdapter(), { graceOver: true, ended: true }));
-    expect(screen.getByText(labels.state["Ended"], { selector: "span.chip" })).toBeInTheDocument();
+    renderPane(entry(fakeAdapter(), { graceOver: true, stopped: crashed }));
+    expect(screen.getByText(labels.state.Interrupted, { selector: "span.chip" })).toBeInTheDocument();
     expect(screen.queryByText(labels.statusUnavailable)).not.toBeInTheDocument();
   });
 
-  it("keeps the Error chip and border after an abnormal exit (M1)", () => {
-    renderPane(
-      entry(fakeAdapter(), { ended: true, status: { state: "Error", since: 1, reason: "exit code 1", tracked: true } }),
-    );
-    expect(screen.getByText(labels.state["Error"], { selector: "span.chip" })).toBeInTheDocument();
-    expect(screen.queryByText(labels.state["Ended"], { selector: "span.chip" })).not.toBeInTheDocument();
-    expect(screen.getByRole("region")).toHaveClass("pane-err");
-    expect(within(termLayer()).getByText(labels.sessionEnded)).toBeInTheDocument();
+  it("shows Bị ngắt without a frame on a Stopped Card, whatever state came before (SRS-FR-200)", () => {
+    for (const state of ["Interrupted", "Error"] as const) {
+      const { view } = renderPane(entry(fakeAdapter(), { stopped: crashed, status: { state, since: 1, reason: null, tracked: true } }));
+      expect(screen.getByText(labels.state.Interrupted, { selector: "span.chip" })).toBeInTheDocument();
+      expect(screen.getByRole("region")).not.toHaveClass("pane-err");
+      view.unmount();
+    }
   });
 
-  it("shows the Ended badge after a normal exit", () => {
-    renderPane(entry(fakeAdapter(), { ended: true, status: { state: "Ended", since: 1, reason: null, tracked: true } }));
-    expect(screen.getByText(labels.state["Ended"], { selector: "span.chip" })).toBeInTheDocument();
+  it("shows Đã kết thúc on the pane of a normal exit that could not be closed", () => {
+    renderPane(entry(fakeAdapter(), { stopped: crashed, status: { state: "Ended", since: 1, reason: null, tracked: true } }));
+    expect(screen.getByText(labels.state.Ended, { selector: "span.chip" })).toBeInTheDocument();
     expect(screen.getByRole("region")).not.toHaveClass("pane-err");
   });
 
@@ -231,7 +234,7 @@ describe("TerminalPane (5.3)", () => {
     const s = (state: PaneEntry["status"]["state"], tracked = true) => ({ state, since: 1, reason: null, tracked });
     expect(at(s("Needs Approval"))).toContain("pane-app");
     expect(at(s("Error"))).toContain("pane-err");
-    for (const cls of [at(s("Running")), at(s("Idle")), at(s("Needs Approval", false))]) {
+    for (const cls of [at(s("Running")), at(s("Ready")), at(s("Needs Approval", false))]) {
       expect(cls).not.toContain("pane-app");
       expect(cls).not.toContain("pane-err");
     }
@@ -245,8 +248,8 @@ describe("TerminalPane (5.3)", () => {
       view.unmount();
       return cls;
     };
-    expect(at("Idle", true)).toContain("pane-focus");
-    expect(at("Idle", false)).not.toContain("pane-focus");
+    expect(at("Ready", true)).toContain("pane-focus");
+    expect(at("Ready", false)).not.toContain("pane-focus");
     expect(at("Needs Approval", true)).toEqual(expect.arrayContaining(["pane-app", "pane-focus"]));
     expect(at("Error", false)).not.toContain("pane-focus");
   });
@@ -276,7 +279,7 @@ describe("TerminalPane attention and dimming (app-theme)", () => {
   const classes = (state: PaneEntry["status"]["state"], focused: boolean, maximized = false) => {
     const status = { state, since: 1, reason: null, tracked: true };
     const view = render(
-      <TerminalPane entry={entry(fakeAdapter(), { status })} client={fakeSessions()} focused={focused} maximized={maximized} textSize={1} othersBadge={null} onBadge={vi.fn()} onMaximize={vi.fn()} onRestore={vi.fn()} canStash onStash={vi.fn()} onFocus={vi.fn()} onClose={vi.fn()} onChooseView={vi.fn()} onDismissShellFailure={vi.fn()} onSent={vi.fn()} />,
+      <TerminalPane entry={entry(fakeAdapter(), { status })} client={fakeSessions()} focused={focused} maximized={maximized} textSize={1} othersBadge={null} onBadge={vi.fn()} onMaximize={vi.fn()} onRestore={vi.fn()} canStash onStash={vi.fn()} onFocus={vi.fn()} onClose={vi.fn()} onChooseView={vi.fn()} onDismissShellFailure={vi.fn()} onSent={vi.fn()} onReopen={vi.fn()} onDrop={vi.fn()} />,
     );
     const cls = screen.getByRole("region").className.split(/\s+/);
     view.unmount();
@@ -291,7 +294,7 @@ describe("TerminalPane attention and dimming (app-theme)", () => {
 
   it("dims a pane that is neither focused, maximized, Needs Approval nor Error", () => {
     expect(classes("Running", false)).toContain("opacity-pane-dim");
-    expect(classes("Idle", false)).toContain("opacity-pane-dim");
+    expect(classes("Ready", false)).toContain("opacity-pane-dim");
     expect(classes("Running", true)).not.toContain("opacity-pane-dim");
     expect(classes("Needs Approval", false)).not.toContain("opacity-pane-dim");
     expect(classes("Error", false)).not.toContain("opacity-pane-dim");
@@ -305,7 +308,7 @@ describe("TerminalPane header in a narrow pane", () => {
     for (const name of [labels.maximizePane, labels.closePane]) {
       expect(screen.getByRole("button", { name })).toHaveClass("shrink-0");
     }
-    expect(screen.getByText(labels.state["Idle"])).toHaveClass("min-w-0", "truncate");
+    expect(screen.getByText(labels.state["Ready"])).toHaveClass("min-w-0", "truncate");
   });
 });
 
@@ -344,7 +347,9 @@ describe("TerminalPane header", () => {
     expect(look("Needs Approval")).toEqual(expect.arrayContaining(["chip", "chip-app"]));
     expect(look("Error")).toEqual(expect.arrayContaining(["chip", "chip-err"]));
     expect(look("Running")).toEqual(expect.arrayContaining(["chip", "chip-busy"]));
-    expect(look("Idle")).toEqual(expect.arrayContaining(["chip", "chip-ready"]));
+    expect(look("Background")).toEqual(expect.arrayContaining(["chip", "chip-busy"]));
+    for (const state of ["Ready", "Done"] as const) expect(look(state)).toEqual(expect.arrayContaining(["chip", "chip-ready"]));
+    for (const state of ["Interrupted", "Ended"] as const) expect(look(state)).toEqual(expect.arrayContaining(["chip", "chip-idle"]));
   });
 
   it("draws the chips as pills and the header with no border or fill of its own on the card (CR-020)", () => {
@@ -381,7 +386,7 @@ describe("Pane header with View Switch (SRS-FR-030)", () => {
   const before = (a: Element, b: Element) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
 
   it("reads the title, then the state chip, the View Switch, Để dành, Phóng to and × in that order", () => {
-    renderPane(entry(fakeAdapter(), { title: "Scaffold Tauri app", status: { state: "Running", since: 1, reason: null, tracked: true } }));
+    renderPane(entry(fakeAdapter(), { name: "Scaffold Tauri app", status: { state: "Running", since: 1, reason: null, tracked: true } }));
     expect(header()).toHaveTextContent(/^agent-deck · Scaffold Tauri app/);
     const order = [
       screen.getByText(labels.state["Running"]),
@@ -396,7 +401,7 @@ describe("Pane header with View Switch (SRS-FR-030)", () => {
   it("lets the title give way first, then the state chip, then the View Switch, never the buttons", () => {
     renderPane(entry(fakeAdapter()));
     expect(screen.getByText(/^agent-deck ·/).parentElement).toHaveClass("flex-1", "basis-0", "min-w-0", "truncate");
-    expect(screen.getByText(labels.state["Idle"])).toHaveClass("min-w-0", "shrink-[10]", "truncate");
+    expect(screen.getByText(labels.state["Ready"])).toHaveClass("min-w-0", "shrink-[10]", "truncate");
     expect(viewSwitch()).toHaveClass("min-w-0");
     expect(viewSwitch()).not.toHaveClass("shrink-0");
   });
@@ -422,7 +427,7 @@ describe("Pane header with View Switch (SRS-FR-030)", () => {
 
   it("moves the View Switch to a second header line below 560px (CR-020)", async () => {
     const observe = stubResizeObserver();
-    renderPane(entry(fakeAdapter(), { title: "Fix login bug" }));
+    renderPane(entry(fakeAdapter(), { name: "Fix login bug" }));
     await flush();
     const width = vi.spyOn(header(), "getBoundingClientRect");
     const close = () => within(header()).getByRole("button", { name: labels.closePane });
@@ -479,7 +484,7 @@ describe("Shell view focus", () => {
   function paneWith(view: "term" | "shell", adapter: FakeAdapter, shellAdapter: FakeAdapter, client = fakeSessions()) {
     const e = entry(adapter, { view, shell: { adapter: shellAdapter, stream: fakeStream(), activity: null } });
     return (
-      <TerminalPane entry={e} client={client} focused maximized={false} textSize={1} othersBadge={null} onBadge={vi.fn()} onMaximize={vi.fn()} onRestore={vi.fn()} canStash onStash={vi.fn()} onFocus={vi.fn()} onClose={vi.fn()} onChooseView={vi.fn()} onDismissShellFailure={vi.fn()} onSent={vi.fn()} />
+      <TerminalPane entry={e} client={client} focused maximized={false} textSize={1} othersBadge={null} onBadge={vi.fn()} onMaximize={vi.fn()} onRestore={vi.fn()} canStash onStash={vi.fn()} onFocus={vi.fn()} onClose={vi.fn()} onChooseView={vi.fn()} onDismissShellFailure={vi.fn()} onSent={vi.fn()} onReopen={vi.fn()} onDrop={vi.fn()} />
     );
   }
 

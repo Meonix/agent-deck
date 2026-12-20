@@ -19,7 +19,7 @@ The system SHALL dim every pane that is not focused, not maximized, and not in N
 
 #### Scenario: Focus moves
 - **WHEN** the user focuses another pane
-- **THEN** the newly focused pane shows at full opacity and the previously focused pane, if it is Running or Idle, is dimmed
+- **THEN** the newly focused pane shows at full opacity and the previously focused pane, if it is neither Needs Approval nor Error, is dimmed
 
 #### Scenario: Maximized pane is never dimmed
 - **WHEN** a pane is maximized
@@ -78,3 +78,4 @@ The canvas, card colours, the 24px card radius and the 12px gap come from `desig
 - **GIVEN** two panes are open side by side
 - **WHEN** the user drags in the gap between them 200 px to the right
 - **THEN** the left pane card grows by 200 px and the gap stays 12px
+

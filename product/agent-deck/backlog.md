@@ -4,7 +4,7 @@ slug: agent-deck
 ---
 # Backlog — agent-deck
 
-Nguồn: `SRS.md` Baselined v1.23 (2026-11-30), CR-001 thêm mục 9, 10, 11; CR-002 thêm mục 12; CR-003 thêm mục 13; CR-004 thêm mục 14, 15, 16; CR-005 thêm mục 17, 18, 19; CR-006 thêm mục 20, 21; CR-007 thêm mục 22; CR-008 thêm mục 23; CR-009 thêm mục 24; CR-010 thêm mục 25; CR-011 thêm mục 26; CR-012 thêm mục 27, 28; CR-013 thêm mục 29 (SRS v1.13); CR-014 thêm mục 30 (SRS v1.14); CR-015 thêm mục 31, 32, 33 (SRS v1.15); CR-016 thêm mục 34 đến 45 (SRS v1.16); CR-018 chuyển SRS-FR-147 từ mục 37 sang mục 38; CR-019 chuyển SRS-FR-147 từ mục 38 sang mục 39; CR-020 thêm mục 46; CR-021 sửa thuật ngữ Session Row (SRS v1.18); CR-022 sửa SRS-FR-171, SRS-FR-172 (SRS v1.19); CR-023 sửa SRS-FR-068 (SRS v1.20); CR-024 sửa SRS-FR-177, thêm SRS-FR-181 đến SRS-FR-187 vào mục 45 (SRS v1.21); CR-025 thêm SRS-FR-188 vào mục 39 (SRS v1.22); CR-026 sửa SRS-FR-152, thêm SRS-FR-189 vào mục 38 (SRS v1.23). Thứ tự: phụ thuộc → MoSCoW → giá trị BO (BO-01 là mục tiêu chính).
+Nguồn: `SRS.md` Baselined v1.26 (2026-12-17), CR-001 thêm mục 9, 10, 11; CR-002 thêm mục 12; CR-003 thêm mục 13; CR-004 thêm mục 14, 15, 16; CR-005 thêm mục 17, 18, 19; CR-006 thêm mục 20, 21; CR-007 thêm mục 22; CR-008 thêm mục 23; CR-009 thêm mục 24; CR-010 thêm mục 25; CR-011 thêm mục 26; CR-012 thêm mục 27, 28; CR-013 thêm mục 29 (SRS v1.13); CR-014 thêm mục 30 (SRS v1.14); CR-015 thêm mục 31, 32, 33 (SRS v1.15); CR-016 thêm mục 34 đến 45 (SRS v1.16); CR-018 chuyển SRS-FR-147 từ mục 37 sang mục 38; CR-019 chuyển SRS-FR-147 từ mục 38 sang mục 39; CR-020 thêm mục 46; CR-021 sửa thuật ngữ Session Row (SRS v1.18); CR-022 sửa SRS-FR-171, SRS-FR-172 (SRS v1.19); CR-023 sửa SRS-FR-068 (SRS v1.20); CR-024 sửa SRS-FR-177, thêm SRS-FR-181 đến SRS-FR-187 vào mục 45 (SRS v1.21); CR-025 thêm SRS-FR-188 vào mục 39 (SRS v1.22); CR-026 sửa SRS-FR-152, thêm SRS-FR-189 vào mục 38 (SRS v1.23); CR-027 xoá mục 43, 44, thêm mục 47 đến 64 (SRS v1.24); CR-028 tách mục 65 khỏi mục 47 (SRS v1.25). Thứ tự: phụ thuộc → MoSCoW → giá trị BO (BO-01 là mục tiêu chính).
 
 | # | Mục | change-id | SRS-ID | Phụ thuộc | Lý do | Trạng thái |
 |---|---|---|---|---|---|---|
@@ -50,7 +50,26 @@ Nguồn: `SRS.md` Baselined v1.23 (2026-11-30), CR-001 thêm mục 9, 10, 11; CR
 | 40 | Approval Strip và Question Card | add-chat-approval | SRS-FR-163, SRS-FR-164, SRS-FR-165, SRS-FR-166, SRS-FR-167, SRS-FR-168 | 39 | Must; CR-016; → /dev-feature | archived |
 | 41 | Gợi ý "/" và "@" | add-composer-suggestions | SRS-FR-159, SRS-FR-160 | 39 | Should; CR-016; → /dev-feature | archived |
 | 42 | Đính kèm file vào prompt | add-prompt-files | SRS-FR-161, SRS-FR-162 | 39 | Should; CR-016; → /dev-feature | archived |
-| 43 | Chế độ Plan | add-plan-view | SRS-FR-169, SRS-FR-170, SRS-FR-171, SRS-FR-172, SRS-FR-173 | 38 | Should; CR-016; CR-022; → /dev-feature | todo |
-| 44 | Files View | add-files-view | SRS-FR-174, SRS-FR-175, SRS-FR-176 | 35 | Could; CR-016; → /dev-feature | todo |
+| 43 | Chế độ Plan | add-plan-view | SRS-FR-169, SRS-FR-170, SRS-FR-171, SRS-FR-172, SRS-FR-173 | 38 | Should; CR-016; CR-022; CR-027 bỏ Plan | Deleted (CR-027) |
+| 44 | Files View | add-files-view | SRS-FR-174, SRS-FR-175, SRS-FR-176 | 35 | Could; CR-016; CR-027 bỏ Files View | Deleted (CR-027) |
 | 45 | Trang Cài đặt | add-settings-page | SRS-FR-145, SRS-FR-177, SRS-FR-178, SRS-FR-179, SRS-FR-180, SRS-FR-181, SRS-FR-182, SRS-FR-183, SRS-FR-184, SRS-FR-185, SRS-FR-186, SRS-FR-187 | 42 | Should; CR-016; CR-024; → /dev-feature | archived |
-| 46 | Giao diện One UI, giữ chức năng | update-oneui-theme | (không SRS-ID; spec app-theme, session-history) | 34 | Should; CR-020; CR-021; đổi hình đã archived → /dev-update; làm trước 43, 44, 45 để các màn mới dựng thẳng trên One UI; trước đó /design-ui vẽ lại One UI trên bố cục hiện tại | proposed |
+| 46 | Giao diện One UI, giữ chức năng | update-oneui-theme | (không SRS-ID; spec app-theme, session-history) | 34 | Should; CR-020; CR-021; đổi hình đã archived → /dev-update; làm trước 43, 44, 45 để các màn mới dựng thẳng trên One UI; trước đó /design-ui vẽ lại One UI trên bố cục hiện tại | archived |
+| 47 | Sổ phiên, tên phiên, thẻ phiên dừng | update-session-book | SRS-FR-018, SRS-FR-028, SRS-FR-030, SRS-FR-084, SRS-FR-085, SRS-FR-086, SRS-FR-190, SRS-FR-191, SRS-FR-192, SRS-FR-193, SRS-FR-194, SRS-FR-195, SRS-FR-196, SRS-FR-254 | 36 | Must; CR-027, CR-028; đổi hành vi đã archived → /dev-update | archived |
+| 48 | Trạng thái phiên theo remote | update-session-status | SRS-FR-032, SRS-FR-052, SRS-FR-189, SRS-FR-198, SRS-FR-199, SRS-FR-200, SRS-FR-201, SRS-FR-202 | 47 | Must; CR-027; CR-029 sửa SRS-FR-198, SRS-FR-201, mục 5; → /dev-update | archived |
+| 49 | Cổng prompt ở Rust | update-prompt-guard | SRS-FR-157, SRS-FR-203, SRS-FR-204, SRS-FR-205 | 39 | Must; CR-027; → /dev-update; mang theo các fix guard mới nhất của remote | archived |
+| 50 | Session Chooser và cột trái theo remote, bỏ Plan và Xem file | update-sidebar-chooser | SRS-FR-007, SRS-FR-143, SRS-FR-146, SRS-FR-230, SRS-FR-231 | 47 | Should; CR-027; → /dev-update | todo |
+| 51 | Tạo folder | add-create-folder | SRS-FR-228, SRS-FR-229 | 50 | Should; CR-027; → /dev-feature | todo |
+| 52 | Terminal thường đóng cả cây process | update-pane-shell-tree | SRS-FR-062 | 37 | Should; CR-027; → /dev-update | archived |
+| 53 | Home Terminal | add-home-terminal | SRS-FR-225, SRS-FR-226, SRS-FR-227 | 52 | Should; CR-027; → /dev-feature | archived |
+| 54 | Chat theo lượt | update-chat-turns | SRS-FR-149, SRS-FR-152, SRS-FR-216, SRS-FR-217, SRS-FR-218, SRS-FR-219, SRS-FR-220, SRS-FR-222 | 48 | Must; CR-027; → /dev-update | todo |
+| 55 | Duyệt quyền và câu hỏi qua hook | update-chat-approval | SRS-FR-163, SRS-FR-164, SRS-FR-165, SRS-FR-166, SRS-FR-167, SRS-FR-168, SRS-FR-223, SRS-FR-224 | 54 | Must; CR-027; → /dev-update; bước đầu là spike A-18 trên Windows và macOS | todo |
+| 56 | Panel lệnh trong Chat | add-command-panels | SRS-FR-221 | 54 | Should; CR-027; → /dev-feature | todo |
+| 57 | Composer: gợi ý, đính kèm, Tab, trích đoạn | update-composer-tools | SRS-FR-158, SRS-FR-159, SRS-FR-160, SRS-FR-161, SRS-FR-210, SRS-FR-211, SRS-FR-212, SRS-FR-213, SRS-FR-214, SRS-FR-215, SRS-FR-253 | 54 | Should; CR-027; → /dev-update | todo |
+| 58 | Nháp, lệnh nhanh, nút bước tiếp theo | add-prompt-helpers | SRS-FR-206, SRS-FR-207, SRS-FR-208, SRS-FR-209 | 54 | Should; CR-027; → /dev-feature | todo |
+| 59 | Ghim Claude Code và Cài đặt theo remote | update-settings | SRS-FR-177, SRS-FR-178, SRS-FR-183, SRS-FR-184, SRS-FR-185, SRS-FR-186, SRS-FR-187, SRS-FR-232 | 45 | Should; CR-027; → /dev-update | todo |
+| 60 | Profile Claude | add-claude-profiles | SRS-FR-234, SRS-FR-235, SRS-FR-236, SRS-FR-237, SRS-FR-238, SRS-FR-239, SRS-FR-240, SRS-NFR-015 | 59 | Should; CR-027; → /dev-feature | todo |
+| 61 | Usage và thẻ tài khoản | add-week-usage | SRS-FR-241, SRS-FR-242, SRS-FR-243, SRS-FR-244 | 60 | Should; CR-027; → /dev-feature | todo |
+| 62 | Hẹn làm tiếp sau hạn mức | add-limit-resume | SRS-FR-245, SRS-FR-246, SRS-FR-247, SRS-FR-248, SRS-FR-249 | 49, 61 | Should; CR-027; → /dev-feature | todo |
+| 63 | Dọn bộ nhớ | update-cache-cleanup | SRS-FR-179, SRS-FR-180, SRS-FR-233 | 60 | Should; CR-027; → /dev-update | todo |
+| 64 | Thẻ Máy này | add-machine-metrics | SRS-FR-250, SRS-FR-251, SRS-FR-252 | 50 | Could; CR-027; → /dev-feature | todo |
+| 65 | Tự nhận hộp trust | add-trust-accept | SRS-FR-197 | 47 | Should; CR-028 tách từ mục 47; đã đo trên Windows (2.1.347), còn đo macOS; trước khi viết spec hỏi PO có tự nhận khi folder có sẵn hook hoặc quyền không | todo |

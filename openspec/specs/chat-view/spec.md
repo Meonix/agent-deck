@@ -3,9 +3,7 @@
 ## Purpose
 
 The Chat view of a pane: the session's conversation read from its transcript and shown as messages, kept up to date, and the Activity Bar of what a running session is doing.
-
 ## Requirements
-
 ### Requirement: Chat messages (SRS-FR-149)
 While a pane shows Chat, the system SHALL show the conversation of its session as messages: user prompts, Claude Code replies, and each tool call with its result.
 
@@ -108,7 +106,7 @@ The strip at the bottom of the Chat view, laid out as `design.html` › `activit
 - **THEN** the Activity Bar shows no shell count
 
 #### Scenario: Not Running
-- **GIVEN** a pane shows Chat and its session is `Idle` with no background shell, subagent, monitor or workflow running
+- **GIVEN** a pane shows Chat and its session is `Ready` or `Done`
 - **WHEN** the user looks at the bottom of the Chat view
 - **THEN** no Activity Bar is shown
 
@@ -145,24 +143,30 @@ The conversation cannot be read when its transcript file exists but cannot be op
 - **WHEN** the pane shows Chat
 - **THEN** Chat shows the prompt and the reply and no error
 
-### Requirement: Activity Bar while Idle (SRS-FR-189)
-While a session is `Idle` and at least one background shell, subagent, monitor or workflow is still running, the system SHALL show the Activity Bar with the share of context used and those counts.
+### Requirement: Activity Bar while Background (SRS-FR-189)
+While a session is `Background`, the system SHALL show the Activity Bar with the counts of background shells, subagents, monitors and workflows.
 
 Traces: SRS-FR-189 ← BR-11 ← BO-05
 
-No tool name is shown, and the dot follows `Idle`, not the busy dot. Counts refresh when Claude Code next reports its background tasks (SRS A-17).
+The share of context used stays in front of the counts until the Context Ring takes it over (SRS-FR-220). No tool name is shown, and the dot is the busy dot. A task that ends by itself starts a new turn, so the counts refresh when that turn ends (SRS A-17).
 
 #### Scenario: A background shell outlives the turn
 - **GIVEN** a pane shows Chat, its session has used 42% of its context and `npm run dev` runs as a background shell
-- **WHEN** the turn ends and the session turns `Idle` with the shell still running
+- **WHEN** the turn ends with the shell still running
 - **THEN** the Activity Bar reads "42% context · 1 shell" with no tool name
 
+#### Scenario: Only a monitor is left
+- **GIVEN** a `Running` session whose only background task is one monitor, before Claude Code reported any context share
+- **WHEN** the turn ends
+- **THEN** the Activity Bar reads "1 monitor"
+
 #### Scenario: The last background task ends
-- **GIVEN** a session is `Idle` and the Activity Bar shows "1 shell"
+- **GIVEN** a session is `Background` and the Activity Bar shows "1 shell"
 - **WHEN** Claude Code reports no background task running when its next turn ends
 - **THEN** no Activity Bar is shown
 
-#### Scenario: Waiting for approval or ended
+#### Scenario: Waiting for approval, interrupted or ended
 - **GIVEN** a background shell is still running
-- **WHEN** the session is `Needs Approval` or has ended
+- **WHEN** the session is `Needs Approval`, `Interrupted` or `Ended`
 - **THEN** no Activity Bar is shown
+

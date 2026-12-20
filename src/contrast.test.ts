@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import tokens from "../design/agent-deck/tokens.css?raw";
+import pink from "../design/agent-deck/cr027/tokens-pink.css?raw";
 import oneui from "../design/agent-deck/tokens-oneui.css?raw";
 import indexCss from "./index.css?raw";
 
@@ -32,11 +33,16 @@ const PAIRS: [text: string, background: string][] = [
   ["--approval-foreground", "--approval-bg"],
   ["--error-foreground", "--error-bg"],
   ["--running-foreground", "--running-bg"],
-  // The Idle state chip of the pane header (CR-020).
+  // The Ready and Done state chips of the pane header (CR-020).
   ["--ready-foreground", "--running-bg"],
+  // The running Status Pill (SRS-FR-202).
+  ["--busy-foreground", "--muted"],
   // Readable sidebar labels and hover (app-theme); the selected row is --accent.
   ["--muted-foreground", "--muted"],
   ["--muted-foreground", "--accent"],
+  // The accent pair: text on the selected row, and the button label on the primary fill.
+  ["--accent-foreground", "--accent"],
+  ["--primary-foreground", "--primary"],
 ];
 
 describe.each([
@@ -51,6 +57,19 @@ describe.each([
   });
 });
 
+
+const ACCENT_TOKENS = ["--primary", "--primary-foreground", "--accent", "--accent-foreground", "--ring", "--row-focus", "--selection"];
+const [pinkLight, pinkDark] = pink.split(/^\.dark\s*\{/m);
+
+describe.each([
+  ["light", colours(light), colours(pinkLight)],
+  ["dark", colours(dark), colours(pinkDark)],
+])("accent tokens in %s (CR-027)", (_, theme, proposal) => {
+  it.each(ACCENT_TOKENS)("%s equals the pink proposal", (name) => {
+    expect(proposal.get(name), name).toBeDefined();
+    expect(theme.get(name)).toBe(proposal.get(name));
+  });
+});
 
 const sources = import.meta.glob(["./**/*.tsx", "!./**/*.test.tsx"], { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 

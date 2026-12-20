@@ -206,7 +206,6 @@ mod tests {
     use std::cell::RefCell;
     use std::path::PathBuf;
     use std::sync::Mutex;
-    #[cfg(unix)]
     use std::time::{Duration, Instant};
 
     fn label(argv: &[&str]) -> Option<String> {
@@ -462,6 +461,33 @@ mod tests {
     }
 
     #[test]
+    fn the_home_shell_opens_in_the_home_folder_beside_a_pane_shell() {
+        let mut reg = ShellRegistry::new();
+        let spawner = FakeSpawner::new(true);
+        open(&mut reg, "p1", &spawner).unwrap();
+
+        reg.open(
+            PaneId::home(),
+            Path::new("/home/me"),
+            &spawner,
+            Box::new(NullSink),
+        )
+        .unwrap();
+        reg.write(&PaneId::home(), b"ls\n").unwrap();
+        reg.resize(&PaneId::home(), 100, 10).unwrap();
+
+        assert_eq!(
+            *spawner.cwds.borrow(),
+            [PathBuf::from("/w/a"), PathBuf::from("/home/me")]
+        );
+        assert!(spawner.log(0).is_empty());
+        assert_eq!(
+            spawner.log(1),
+            [Call::Write(b"ls\n".to_vec()), Call::Resize(100, 10)]
+        );
+    }
+
+    #[test]
     fn an_unknown_pane_is_not_found() {
         let mut reg = ShellRegistry::new();
         let unknown = pane("nope");
@@ -550,10 +576,8 @@ mod tests {
     }
 
     /// Collects a real shell's output.
-    #[cfg(unix)]
     struct Collect(Arc<Mutex<Vec<u8>>>, std::sync::mpsc::Sender<Option<i32>>);
 
-    #[cfg(unix)]
     impl OutputSink for Collect {
         fn output(&self, chunk: Vec<u8>) {
             self.0.lock().unwrap().extend(chunk);
@@ -563,7 +587,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     type Exit = std::sync::mpsc::Receiver<Option<i32>>;
 
     /// `/bin/sh` rather than the user's shell, so the test does not depend on their rc files.
@@ -587,7 +610,6 @@ mod tests {
         (shell, out, exit)
     }
 
-    #[cfg(unix)]
     fn wait_until(what: &str, within: Duration, mut done: impl FnMut() -> bool) {
         let end = Instant::now() + within;
         while !done() {
@@ -608,17 +630,15 @@ mod tests {
             .unwrap_or_else(|_| panic!("no {name} under {parent}"))
     }
 
-    #[cfg(unix)]
     fn text(out: &Mutex<Vec<u8>>) -> String {
         String::from_utf8_lossy(&out.lock().unwrap()).into_owned()
     }
 
     /// The pid a command printed as `bg=<pid>;`, skipping the echoed command line. `$!` ends
     /// the line, so interactive history expansion leaves it alone.
-    #[cfg(unix)]
-    fn printed_pid(out: &Mutex<Vec<u8>>) -> libc::pid_t {
+    fn printed_pid(out: &Mutex<Vec<u8>>, within: Duration) -> u32 {
         let mut pid = None;
-        wait_until("the background pid", Duration::from_secs(3), || {
+        wait_until("the background pid", within, || {
             pid = text(out).split("bg=").skip(1).find_map(|rest| {
                 let (digits, _) = rest.split_once(';')?;
                 digits.parse().ok()
@@ -629,10 +649,101 @@ mod tests {
     }
 
     #[cfg(unix)]
-    fn assert_gone(pid: libc::pid_t) {
+    fn assert_gone(pid: u32) {
         wait_until("the job to end", Duration::from_secs(3), || unsafe {
-            libc::kill(pid, 0) != 0
+            libc::kill(pid as libc::pid_t, 0) != 0
         });
+    }
+
+    /// PowerShell starts slowly on a busy machine.
+    #[cfg(windows)]
+    const POWERSHELL_WAIT: Duration = Duration::from_secs(20);
+
+    /// Without the user's profile, so the test does not depend on it.
+    #[cfg(windows)]
+    fn powershell_in(cwd: &Path) -> (PtyShell, Arc<Mutex<Vec<u8>>>, Exit) {
+        let out = Arc::new(Mutex::new(Vec::new()));
+        let (exit_tx, exit) = std::sync::mpsc::channel();
+        let spec = SpawnSpec {
+            program: "powershell.exe".into(),
+            args: vec!["-NoLogo".into(), "-NoProfile".into()],
+            cwd: cwd.to_path_buf(),
+            env: std::env::vars().collect(),
+            cols: 200,
+            rows: 24,
+        };
+        let mut shell = spawn_shell(spec, Box::new(Collect(out.clone(), exit_tx))).unwrap();
+        // ConPTY holds the shell back until the terminal answers its cursor query.
+        wait_until("the cursor query", POWERSHELL_WAIT, || {
+            text(&out).contains("\x1b[6n")
+        });
+        shell.write(b"\x1b[1;1R").unwrap();
+        wait_until("the prompt", POWERSHELL_WAIT, || text(&out).contains("PS "));
+        (shell, out, exit)
+    }
+
+    /// A process with a console of its own: one that shares the shell's console ends with
+    /// that console, whether or not the job object ends it.
+    #[cfg(windows)]
+    struct HiddenPing(std::os::windows::io::OwnedHandle);
+
+    #[cfg(windows)]
+    impl HiddenPing {
+        fn start(shell: &mut PtyShell, out: &Mutex<Vec<u8>>) -> Self {
+            use std::os::windows::io::{FromRawHandle, OwnedHandle};
+            use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE};
+
+            shell
+                .write(
+                    b"$p = Start-Process ping -ArgumentList '-n','60','127.0.0.1' \
+                      -WindowStyle Hidden -PassThru; \"bg=$($p.Id);\"\r",
+                )
+                .unwrap();
+            let pid = printed_pid(out, POWERSHELL_WAIT);
+            let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+            assert!(!handle.is_null(), "ping {pid} is not running");
+            let ping = HiddenPing(unsafe { OwnedHandle::from_raw_handle(handle) });
+            assert!(!ping.ended_within(Duration::ZERO), "ping ended by itself");
+            ping
+        }
+
+        fn ended_within(&self, limit: Duration) -> bool {
+            use std::os::windows::io::AsRawHandle;
+            use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+            use windows_sys::Win32::System::Threading::WaitForSingleObject;
+
+            let millis = limit.as_millis() as u32;
+            unsafe { WaitForSingleObject(self.0.as_raw_handle(), millis) == WAIT_OBJECT_0 }
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn close_ends_a_process_with_its_own_console() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut shell, out, _exit) = powershell_in(dir.path());
+        let ping = HiddenPing::start(&mut shell, &out);
+
+        // On a thread: a shell that outlives its job would block the close, and so the test.
+        let closing = std::thread::spawn(move || shell.close());
+
+        assert!(ping.ended_within(Duration::from_secs(3)), "ping still runs");
+        closing.join().unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_shell_that_exits_ends_a_process_with_its_own_console() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut shell, out, exit) = powershell_in(dir.path());
+        let ping = HiddenPing::start(&mut shell, &out);
+
+        shell.write(b"exit\r").unwrap();
+
+        exit.recv_timeout(POWERSHELL_WAIT)
+            .expect("exit message");
+        assert!(ping.ended_within(Duration::from_secs(3)), "ping still runs");
+        shell.close();
     }
 
     /// A job-control shell gives each job its own process group, so ending only the
@@ -649,7 +760,7 @@ mod tests {
         shell
             .write(b"(trap '' HUP; exec sleep 30) & printf 'bg=%s;' $!\n")
             .unwrap();
-        let job = printed_pid(&out);
+        let job = printed_pid(&out, Duration::from_secs(3));
 
         shell.close();
 
@@ -667,7 +778,7 @@ mod tests {
         });
 
         shell.write(b"sleep 30 & printf 'bg=%s;' $!\n").unwrap();
-        let job = printed_pid(&out);
+        let job = printed_pid(&out, Duration::from_secs(3));
         shell.write(b"exit\n").unwrap();
 
         exit.recv_timeout(Duration::from_secs(5))

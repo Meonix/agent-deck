@@ -115,11 +115,7 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 
 /// Reads the file backwards in chunks until the newest timestamp and title are known.
 pub fn read_tail(path: &Path) -> io::Result<TailFacts> {
-    read_tail_until(path, |f| f.last_activity.is_some() && f.ai_title.is_some())
-}
-
-/// Like `read_tail`, but stops as soon as `done` holds (a pane header needs only the title).
-pub fn read_tail_until(path: &Path, done: impl Fn(&TailFacts) -> bool) -> io::Result<TailFacts> {
+    let done = |f: &TailFacts| f.last_activity.is_some() && f.ai_title.is_some();
     let mut file = File::open(path)?;
     let mut pos = file.metadata()?.len();
     let mut facts = TailFacts::default();
@@ -435,6 +431,30 @@ mod tests {
             parse_timestamp("2026-10-16T07:00:00.000Z")
         );
         assert!(facts.last_prompt.unwrap().starts_with("yyy"));
+    }
+
+    #[test]
+    fn tail_skips_records_it_cannot_use() {
+        let root = TempDir::new().unwrap();
+        let path = root.path().join("s.jsonl");
+        let mut data = line(serde_json::json!({"type": "ai-title", "aiTitle": "Good"})).into_bytes();
+        data.extend_from_slice(b"{\"type\":\"ai-title\",\"aiTitle\":\"\xff\xfe\"}\n\n{not json\n");
+        fs::write(&path, data).unwrap();
+        assert_eq!(read_tail(&path).unwrap().title(), "Good");
+    }
+
+    #[test]
+    fn title_falls_back_to_the_newest_prompt() {
+        let root = TempDir::new().unwrap();
+        let text = [
+            serde_json::json!({"type": "last-prompt", "lastPrompt": "one"}),
+            serde_json::json!({"type": "last-prompt", "lastPrompt": "two"}),
+            serde_json::json!({"type": "last-prompt", "leafUuid": "x"}),
+        ]
+        .map(line)
+        .concat();
+        let facts = read_tail(&write(&root, "p", "s", &text)).unwrap();
+        assert_eq!(facts.title(), "two");
     }
 
     #[test]

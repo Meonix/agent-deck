@@ -2,26 +2,25 @@
 
 ## Purpose
 TBD - created by archiving change add-session-pane. Update Purpose after archive.
-
 ## Requirements
-
 ### Requirement: Start a new session (SRS-FR-018)
-When the user chooses Phiên mới in the Session Chooser, the system SHALL close the Session Chooser and open a new pane that runs a new Claude Code session in that workspace folder.
+When the user enters a session name and chooses Mở in the Session Chooser, the system SHALL close the Session Chooser and open a new pane that runs a new Claude Code session in that workspace folder.
 
 Traces: SRS-FR-018 ← BR-04 ← BO-02
 
-"Phiên mới" is the primary button at the top of the Session Chooser and holds keyboard focus when the chooser opens. The empty pane area has no "Phiên mới" button.
+The field "Tên phiên" and the primary button "Mở" are at the top of the Session Chooser; the field holds keyboard focus when the chooser opens. The empty pane area has neither.
 
 #### Scenario: New session in agent-deck
 - **GIVEN** the workspace `agent-deck` is at `/Users/mionix/Project/personal/agent-deck`
-- **WHEN** the user chooses + on the row `agent-deck` and then "Phiên mới"
+- **WHEN** the user chooses + on the row `agent-deck`, types "Sửa login" and chooses "Mở"
 - **THEN** the Session Chooser closes
-- **AND** a new pane opens running Claude Code with working folder `/Users/mionix/Project/personal/agent-deck` and keyboard focus in it
+- **AND** a new pane "agent-deck · Sửa login" opens running Claude Code with working folder `/Users/mionix/Project/personal/agent-deck` and keyboard focus in it
 
-#### Scenario: Enter right after opening
-- **GIVEN** the user just chose + on the row `agent-deck`
+#### Scenario: Enter in the name field
+- **GIVEN** the user just chose + on the row `agent-deck` and typed "Sửa login"
 - **WHEN** the user presses Enter
-- **THEN** a new session starts in `agent-deck` as with a click on "Phiên mới"
+- **THEN** a new session starts in `agent-deck` as with a click on "Mở"
+- **AND** that Enter does not reach the new pane
 
 ### Requirement: Reject a new session in a missing workspace (SRS-FR-020)
 If the user starts a new session in a `Missing` workspace, then the system SHALL reject the request and show the message "Folder not found".
@@ -30,7 +29,7 @@ Traces: SRS-FR-020 ← BR-04 ← BO-02
 
 #### Scenario: Missing workspace
 - **GIVEN** the workspace `mokairo` is `Missing`
-- **WHEN** the user chooses + on the row `mokairo` and then "Phiên mới"
+- **WHEN** the user chooses + on the row `mokairo`, types "Sửa login" and chooses "Mở"
 - **THEN** no pane opens
 - **AND** the message "Không tìm thấy folder" is shown
 
@@ -100,20 +99,6 @@ This applies in the Term view and, once it exists, in the Composer (CR-016).
 - **WHEN** the pane shows "ddang nhaap" for typed "đăng nhập"
 - **THEN** the requirement is not met
 
-### Requirement: Show session ended (SRS-FR-028)
-When the session in a pane exits abnormally, the system SHALL show the message "Session ended" in that pane.
-
-Traces: SRS-FR-028 ← BR-05 ← BO-01
-
-#### Scenario: Claude Code is killed
-- **WHEN** the Claude Code process of a pane exits with a non-zero code or from a signal
-- **THEN** the pane shows "Session ended"
-- **AND** the earlier pane content can still be scrolled and read
-
-#### Scenario: User exits Claude Code
-- **WHEN** the user types `/exit` in a pane
-- **THEN** the pane closes (SRS-FR-083) and no "Session ended" is shown
-
 ### Requirement: Close pane ends its session (SRS-FR-029)
 When the user closes a pane, the system SHALL end the Claude Code session running in that pane.
 
@@ -131,24 +116,25 @@ Traces: SRS-FR-029 ← BR-05 ← BO-01
 - **THEN** "Fix login bug" is still listed in the Session Chooser of its workspace, without the chip "Đang mở"
 
 ### Requirement: Pane header (SRS-FR-030)
-The system SHALL show the workspace name, the session title and the View Switch in the header of each pane.
+The system SHALL show the workspace name, the session name and the View Switch in the header of each pane.
 
 Traces: SRS-FR-030 ← BR-05 ← BO-01
 
-The header reads, left to right: the status glyph in a 28px slot, "<workspace> · <title>", the state chip, the View Switch "Chat · Term · Shell · Plan", then the buttons Để dành, Phóng to (Thu về on the Maximized Pane) and ×. When the pane is narrower than 560px the View Switch moves to a second header line, so the title is never squeezed out.
+The header reads, left to right: the status glyph in a 28px slot, "<workspace> · <session name>", the state chip, the View Switch "Chat · Term · Shell · Plan", then the buttons Để dành, Phóng to (Thu về on the Maximized Pane) and ×. When the pane is narrower than 560px the View Switch moves to a second header line, so the name is never squeezed out.
 
 #### Scenario: Named session
-- **WHEN** a pane runs the session titled "Scaffold Tauri app" in workspace `agent-deck`
+- **WHEN** a pane runs the session named "Scaffold Tauri app" in workspace `agent-deck`
 - **THEN** the pane header reads "agent-deck · Scaffold Tauri app" with the View Switch "Chat · Term · Shell · Plan"
 
-#### Scenario: New session not yet named
-- **WHEN** a pane runs a new session that Claude Code has not titled and that has no prompt yet
-- **THEN** the pane header reads "agent-deck · (untitled)" per RULE-01
+#### Scenario: Claude Code changes its title
+- **GIVEN** a pane "agent-deck · Sửa login"
+- **WHEN** Claude Code titles the conversation "Fix OAuth redirect loop"
+- **THEN** the pane header still reads "agent-deck · Sửa login" (RULE-01)
 
 #### Scenario: Order of the header controls
 - **GIVEN** a pane "agent-deck · Fix login bug" that is not maximized
 - **WHEN** the user looks at its header
-- **THEN** after the title and the state chip it shows the View Switch, then Để dành, Phóng to and × in that order
+- **THEN** after the name and the state chip it shows the View Switch, then Để dành, Phóng to and × in that order
 
 #### Scenario: Narrow pane
 - **GIVEN** a pane 420px wide running "agent-deck · Fix login bug"
@@ -203,8 +189,8 @@ Traces: SRS-FR-027 ← BR-05 ← BO-01
 - **WHEN** the user chooses Close
 - **THEN** the pane closes and its session ends
 
-#### Scenario: Idle pane has no warning
-- **GIVEN** a pane is `Idle`
+#### Scenario: Pane between turns has no warning
+- **GIVEN** a pane is `Ready`, `Done` or `Background`
 - **WHEN** the user presses the pane's close button
 - **THEN** the Close Dialog is shown without the line "Session is still running."
 
@@ -213,8 +199,8 @@ When the user chooses × on a pane header, the system SHALL show the Close Dialo
 
 Traces: SRS-FR-100 ← BR-05 ← BO-01
 
-#### Scenario: Idle pane asks
-- **GIVEN** the pane of "Fix login bug" is `Idle` and its Pane Shell, if any, waits at its prompt
+#### Scenario: Finished pane asks
+- **GIVEN** the pane of "Fix login bug" is `Done` and its Pane Shell, if any, waits at its prompt
 - **WHEN** the user presses the pane's close button
 - **THEN** the dialog `Close "Fix login bug"?` is shown with the buttons Cancel, Close and Close and move to Trash
 - **AND** the pane is still open
@@ -224,13 +210,13 @@ Traces: SRS-FR-100 ← BR-05 ← BO-01
 - **WHEN** the user chooses Cancel or presses Escape
 - **THEN** the dialog closes and the pane and its session keep running
 
-#### Scenario: Ended pane asks
-- **GIVEN** a pane shows "Session ended"
+#### Scenario: Stopped pane asks
+- **GIVEN** a pane shows a Stopped Card
 - **WHEN** the user presses the pane's close button
 - **THEN** the Close Dialog is shown
 
 #### Scenario: Session without history cannot be trashed
-- **GIVEN** a new session in a pane has no prompt yet and is shown as "(untitled)"
+- **GIVEN** a new session in a pane has no prompt yet
 - **WHEN** the user presses the pane's close button
 - **THEN** the Close Dialog shows Cancel and Close but not Close and move to Trash
 
@@ -238,3 +224,31 @@ Traces: SRS-FR-100 ← BR-05 ← BO-01
 - **WHEN** the user types `/exit` in a pane
 - **THEN** the pane closes with no Close Dialog (SRS-FR-083)
 - **AND** the session is still listed in the Session Chooser of its workspace
+
+### Requirement: Stopped Card (SRS-FR-028)
+When the session in a pane exits abnormally, the system SHALL show in that pane a Stopped Card with the session name, the reason and the actions Mở lại and Bỏ.
+
+Traces: SRS-FR-028 ← BR-05 ← BO-01
+
+The card takes the place of the conversation and the Composer in Chat. A pane on Term switches to Chat; a pane on Shell stays on Shell. The card's header reads "Bị ngắt · HH:mm", with the date when it was not today. Term keeps the last output of the session while the application runs.
+
+#### Scenario: Claude Code is killed
+- **GIVEN** the session "Sửa login" runs in a pane that shows Term
+- **WHEN** its Claude Code process exits with a non-zero code or from a signal at 09:12
+- **THEN** the pane shows Chat with the Stopped Card "Bị ngắt · 09:12", "Phiên này bị ngắt", the name "Sửa login", the reason and the buttons "Bỏ" and "Mở lại"
+- **AND** choosing Term shows the earlier output, which can still be scrolled and read
+
+#### Scenario: User exits Claude Code
+- **WHEN** the user types `/exit` in a pane
+- **THEN** the pane closes (SRS-FR-083) and no Stopped Card is shown
+
+#### Scenario: Typing when the session stops
+- **GIVEN** the user is typing in the Composer of a pane
+- **WHEN** its Claude Code process is killed and the user presses Enter
+- **THEN** that Enter neither reopens nor drops the session
+- **AND** the text in the Composer is still there after Mở lại
+
+#### Scenario: Low pane
+- **GIVEN** a pane too low to show the whole Stopped Card
+- **THEN** the card can be scrolled and both buttons can be reached
+

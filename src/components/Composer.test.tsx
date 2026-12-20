@@ -7,7 +7,6 @@ import css from "../index.css?raw";
 import { labels } from "../labels";
 import { fakeAdapter, fakeSessions } from "../test/fakes";
 import { Composer } from "./Composer";
-import * as claude from "./fixtures/claude-screens";
 import { useComposer } from "./useComposer";
 import type { Readiness } from "./inputReady";
 import type { SuggestSource } from "./useSuggestionMenu";
@@ -22,6 +21,7 @@ type Over = {
   onHistory?: (dir: "up" | "down") => string | null;
   suggest?: SuggestSource;
   textSize?: number;
+  notice?: string | null;
 };
 
 const NO_SUGGESTIONS: SuggestSource = {
@@ -33,7 +33,7 @@ const NO_SUGGESTIONS: SuggestSource = {
  * A Composer whose value is held like useComposer holds it; `onHistory` answers the recalled text, and the
  * Composer browses while a recalled prompt is shown unedited.
  */
-function renderComposer({ value = "", readiness = READY, running = false, onHistory, suggest = NO_SUGGESTIONS, textSize = 1 }: Over = {}) {
+function renderComposer({ value = "", readiness = READY, running = false, onHistory, suggest = NO_SUGGESTIONS, textSize = 1, notice = null }: Over = {}) {
   const on = { send: vi.fn(), stop: vi.fn(), change: vi.fn(), history: vi.fn() };
   function Harness({ textSize }: { textSize: number }) {
     const [text, setText] = useState(value);
@@ -55,6 +55,7 @@ function renderComposer({ value = "", readiness = READY, running = false, onHist
           setText(t);
         }}
         readiness={readiness}
+        notice={notice}
         running={running}
         onSend={on.send}
         onStop={on.stop}
@@ -121,6 +122,13 @@ describe("Composer (SRS-FR-154, SRS-FR-155, SRS-FR-157)", () => {
     expect(reason).toHaveClass("text-[11px]", "truncate");
     expect(screen.getByRole("button", { name: labels.send })).toHaveAttribute("title", labels.composerLockApproval);
     expect(box()).toHaveAccessibleDescription(labels.composerLockApproval);
+  });
+
+  it("shows why the backend refused the last send above the field (SRS-FR-204)", () => {
+    renderComposer({ value: "chạy lại test", notice: labels.composerTooLong });
+    expect(screen.getByText(labels.composerTooLong)).not.toHaveClass("sr-only");
+    expect(box()).toHaveAccessibleDescription(labels.composerTooLong);
+    expect(box()).toHaveAttribute("placeholder", labels.composerPlaceholder);
   });
 
   it("keeps the reason to the placeholder while the field is empty", () => {
@@ -548,13 +556,12 @@ describe("suggestion menus (SRS-FR-159, SRS-FR-160)", () => {
   });
 });
 
-/** A Composer driven by the real useComposer, over a session showing Claude Code's empty prompt box. */
+/** A Composer driven by the real useComposer, over a session the backend reads as Input Ready. */
 function renderAttaching(client: SessionsClient = fakeSessions()) {
   const adapter = fakeAdapter();
-  vi.mocked(adapter.screen).mockReturnValue(claude.idle);
   function Harness() {
     const inputRef = useRef<HTMLTextAreaElement>(null);
-    const state = useComposer({ paneId: "p1", adapter, state: "Idle", client, sentPrompts: [], onSent: () => {}, inputRef });
+    const state = useComposer({ paneId: "p1", adapter, state: "Ready", input: READY, client, sentPrompts: [], onSent: () => {}, inputRef });
     return <Composer paneId="p1" inputRef={inputRef} textSize={1} {...state} />;
   }
   render(<Harness />);
@@ -669,7 +676,7 @@ describe("pasting files into the Composer (SRS-FR-161, SRS-FR-162)", () => {
     expect(chipTexts()).toHaveLength(1);
     await user.type(box(), "{Enter}");
     await settleSaves();
-    expect(client.write).toHaveBeenCalled();
+    expect(client.sendPrompt).toHaveBeenCalled();
     expect(box()).toHaveValue("");
     expect(chipList()).toBeNull();
   });

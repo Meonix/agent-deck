@@ -5,6 +5,7 @@ import type { ShellActivity } from "./api/sessions";
 import type { WorkspacesClient } from "./api/workspaces";
 import App from "./App";
 import type { TerminalSize } from "./components/TerminalPane";
+import { startSession } from "./test/chooser";
 import { fakeAdapter, fakeSessions, type FakeAdapter, type FakeSessions } from "./test/fakes";
 import { labels } from "./labels";
 
@@ -38,12 +39,11 @@ function plusButton(): HTMLElement {
   if (other?.getAttribute("aria-expanded") === "false") fireEvent.click(other);
   return sidebar.getByRole("button", { name: labels.openChooser("agent-deck") });
 }
-const newSessionButton = () =>
-  within(screen.getByRole("dialog", { name: "agent-deck" })).getByRole("button", { name: labels.newSession });
-/** + on "agent-deck", then "Phiên mới". */
+const startNew = () => startSession(screen.getByRole("dialog", { name: "agent-deck" }));
+/** + on "agent-deck", a name, then "Mở". */
 async function newSessionIn(user: User) {
   await user.click(await vi.waitFor(plusButton));
-  await user.click(newSessionButton());
+  startNew();
 }
 const paneAt = (i = 0) => within(screen.getByTestId("pane-grid")).getAllByRole("region")[i];
 
@@ -57,6 +57,11 @@ async function openPane(sessions = fakeSessions(), sizes: TerminalSize[] = []) {
 /** An item of the pane's View Switch; the Shell item may carry " · <command>". */
 const viewItem = (name: string, i = 0) =>
   within(within(paneAt(i)).getByRole("group", { name: labels.viewSwitch })).getByRole("button", { name: new RegExp(`^${name}`) });
+const pressed = (i = 0) =>
+  within(within(paneAt(i)).getByRole("group", { name: labels.viewSwitch }))
+    .getAllByRole("button")
+    .filter((b) => b.getAttribute("aria-pressed") === "true")
+    .map((b) => b.textContent);
 const shellView = (i = 0) => paneAt(i).querySelector<HTMLElement>("[data-view=shell]");
 const termView = (i = 0) => paneAt(i).querySelector<HTMLElement>("[data-view=term]");
 
@@ -105,7 +110,7 @@ describe("Pane Shell input and activity (3.1)", () => {
     const settle = () => act(async () => vi.advanceTimersByTimeAsync(0));
     await settle();
     fireEvent.click(plusButton());
-    fireEvent.click(newSessionButton());
+    startNew();
     await settle();
     fireEvent.click(viewItem(labels.views.shell));
     await settle();
@@ -178,7 +183,7 @@ describe("Pane Shell exit, life after the session, start failure (3.3)", () => {
     const { sessions, session, shellTerminal } = await paneWithShell();
     act(() => session.exit(1));
 
-    expect(within(termView()!).getByText(labels.sessionEnded)).toBeInTheDocument();
+    expect(pressed()).toEqual([labels.views.shell]);
     expect(shellView()).not.toBeNull();
     expect(shellTerminal.dispose).not.toHaveBeenCalled();
     shellTerminal.type("ls\r");
@@ -251,7 +256,7 @@ describe("Closing a pane with a shell (3.4)", () => {
   it("warns in the Close Dialog that the shell runs a command; Cancel keeps both (SRS-FR-063)", async () => {
     const sessions = fakeSessions({ shellActivity: busy("npm run dev") });
     const { user, session, shell, shellTerminal } = await paneWithShell(sessions);
-    act(() => session.status({ state: "Idle" }));
+    act(() => session.status({ state: "Done" }));
     await user.click(viewItem(labels.views.term));
 
     await user.click(closeButton());
@@ -297,7 +302,7 @@ describe("Closing a pane with a shell (3.4)", () => {
 
   it("shows no shell warning when the shell waits at its prompt (SRS-FR-063)", async () => {
     const { user, sessions, session } = await paneWithShell();
-    act(() => session.status({ state: "Idle" }));
+    act(() => session.status({ state: "Done" }));
     await user.click(closeButton());
     const dialog = await screen.findByRole("dialog");
     expect(sessions.shellActivity).toHaveBeenCalledWith("p1");
@@ -350,7 +355,7 @@ describe("Closing a pane with a shell (3.4)", () => {
     const { user, session } = await paneWithShell(sessions);
     await user.click(closeButton());
     await screen.findByRole("dialog");
-    act(() => session.status({ state: "Idle" }));
+    act(() => session.status({ state: "Done" }));
     expect(screen.getByRole("dialog")).toHaveTextContent(SHELL_WARNING);
   });
 
@@ -362,7 +367,7 @@ describe("Closing a pane with a shell (3.4)", () => {
     const settle = () => act(async () => vi.advanceTimersByTimeAsync(0));
     await settle();
     fireEvent.click(plusButton());
-    fireEvent.click(newSessionButton());
+    startNew();
     await settle();
     fireEvent.click(viewItem(labels.views.shell));
     await settle();
@@ -373,11 +378,6 @@ describe("Closing a pane with a shell (3.4)", () => {
 });
 
 describe("Shell view (CR-016)", () => {
-  const pressed = (i = 0) =>
-    within(within(paneAt(i)).getByRole("group", { name: labels.viewSwitch }))
-      .getAllByRole("button")
-      .filter((b) => b.getAttribute("aria-pressed") === "true")
-      .map((b) => b.textContent);
   const shellItemText = (i = 0) => viewItem(labels.views.shell, i).textContent;
   const hidden = (layer: HTMLElement | null) => layer !== null && layer.classList.contains("invisible") && layer.hasAttribute("inert");
 
@@ -585,12 +585,13 @@ describe("Shell view (CR-016)", () => {
     expect(within(paneAt()).queryByText(labels.shellFailed)).not.toBeInTheDocument();
   });
 
-  it("shows Session ended in Term after a crash and keeps the hidden shell taking input (SRS-FR-064)", async () => {
+  it("shows the Stopped Card after a crash in Term and keeps the hidden shell taking input (SRS-FR-064)", async () => {
     const { user, sessions, session, shellTerminal } = await paneWithShell();
     await user.click(viewItem(labels.views.term));
     act(() => session.exit(1));
 
-    expect(within(termView()!).getByText(labels.sessionEnded)).toBeInTheDocument();
+    expect(pressed()).toEqual([labels.views.chat]);
+    expect(within(paneAt()).getByText(labels.stoppedTitle)).toBeInTheDocument();
     await user.click(viewItem(labels.views.shell));
     expect(hidden(shellView())).toBe(false);
     shellTerminal.type("ls\r");

@@ -41,7 +41,12 @@ describe("panelText", () => {
     expect(text.endsWith("show week · Esc to\nclose")).toBe(true);
   });
 
-  it.each(["idle", "running", "afterEsc", "permission", "question", "trust", "typed", "afterEscRestored", "plan", "askQuestion"] as const)("finds no panel on %s", (name) => {
+  it("reads the panels of 2.1.349, whose hint is in lower case", () => {
+    expect(panelText(screens.btw349)).toBe("/btw what is this\n  All done.\nc to copy · f to fork · esc to close");
+    expect(panelText(screens.usage349)).toMatch(/^Settings  Status   Config   Usage   Stats\nSession\n/);
+  });
+
+  it.each(["idle", "running", "afterEsc", "permission", "question", "trust", "typed", "afterEscRestored", "plan", "askQuestion", "permission349", "question349", "plan349"] as const)("finds no panel on %s", (name) => {
     expect(panelText(screens[name])).toBeNull();
   });
 });

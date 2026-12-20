@@ -243,7 +243,7 @@ function viewOf(dialog: Dialog, status: PaneStatus, ended: boolean, items: ChatE
     // The hook's reason and the transcript's arg keep only a command's first line; the screen shows all of it.
     // The transcript can lag the screen, and in Code Mode it holds the script, not the tool asking, so the
     // dialog's own title names the tool then.
-    const asking = pending && !isCodeModeTool(pending) ? pending.name : null;
+    const asking = pending && !isCodeModeTool(pending) && !dialog.fromAgent ? pending.name : null;
     return { ...NOTHING, dialog, strip: { tool: asking ?? TOOL_OF_TITLE[dialog.title] ?? null, detail: dialog.subject } };
   }
   if (dialog.kind === "trust") {

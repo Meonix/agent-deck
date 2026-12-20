@@ -3,9 +3,7 @@
 ## Purpose
 
 The Approval Strip, the Question Card and plan approval of a pane: Claude Code's permission requests, multiple-choice questions and plan-mode exits answered with buttons, while Term keeps working for the same dialogs.
-
 ## Requirements
-
 ### Requirement: Approval Strip (SRS-FR-163)
 While a session is `Needs Approval` for a tool permission, the system SHALL show in the Approval Strip of its pane the tool name, its command or file, and the buttons Cho phép and Từ chối.
 
@@ -24,7 +22,7 @@ The strip sits above the Composer in Chat and follows `design.html` › `strip()
 - **THEN** the Approval Strip reads "Edit · src/main.rs"
 
 #### Scenario: No strip without a request
-- **GIVEN** a session that is `Idle` or `Running` with no dialog on its screen
+- **GIVEN** a session that is `Done` or `Running` with no dialog on its screen
 - **WHEN** the pane shows Chat
 - **THEN** no Approval Strip is shown
 
@@ -127,3 +125,4 @@ Traces: SRS-FR-168 ← BR-13 ← BO-05
 - **GIVEN** a Question Card is shown
 - **WHEN** the user answers the question in Term
 - **THEN** the Question Card disappears
+

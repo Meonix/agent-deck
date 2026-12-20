@@ -10,11 +10,14 @@ describe("markLook (CR-020)", () => {
   it("gives each live state its glyph in a 28px slot", () => {
     expect(markLook({ kind: "state", state: "Running" })).toEqual({ round: "state-icon state-icon-busy", Glyph: Running });
     expect(markLook({ kind: "state", state: "Needs Approval" })).toEqual({ round: "state-icon state-icon-app", Glyph: Approval });
-    expect(markLook({ kind: "state", state: "Idle" })).toEqual({ round: "state-icon state-icon-ready", Glyph: Check });
+    expect(markLook({ kind: "state", state: "Background" })).toEqual({ round: "state-icon state-icon-busy", Glyph: Running });
+    expect(markLook({ kind: "state", state: "Done" })).toEqual({ round: "state-icon state-icon-ready", Glyph: Check });
+    expect(markLook({ kind: "state", state: "Ready" })).toEqual({ round: "state-icon state-icon-ready", Glyph: Check });
     expect(markLook({ kind: "state", state: "Error" })).toEqual({ round: "state-icon state-icon-err", Glyph: Alert });
   });
 
-  it("draws Ended and an unavailable status as a muted glyph", () => {
+  it("draws Interrupted, Ended and an unavailable status as a muted glyph", () => {
+    expect(markLook({ kind: "state", state: "Interrupted" })).toEqual({ round: "state-icon state-icon-muted", Glyph: Ended });
     expect(markLook({ kind: "state", state: "Ended" })).toEqual({ round: "state-icon state-icon-muted", Glyph: Ended });
     expect(markLook({ kind: "unavailable" })).toEqual({ round: "state-icon state-icon-muted", Glyph: Unknown });
   });

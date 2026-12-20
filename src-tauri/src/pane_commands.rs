@@ -16,15 +16,19 @@ use crate::commands::AppState;
 use crate::hooks::{HookServer, HookSink, hook_settings_value};
 use crate::launcher::{find_claude, login_shell_path_with, session_env};
 use crate::pane_chat::{PaneChat, reported_session, send_unreadable};
-use crate::pane_status::{StatusOut, StatusTracker, exit_json, now_ms};
-use crate::panes::{OpenError, PaneId, SessionId, Spawner, Start, close_in_parallel, resume_id};
+use crate::pane_input::{PaneInput, SystemClock};
+use crate::prompt_gate::Refusal;
+use crate::pane_status::{Keys, StatusOut, StatusTracker, exit_json, now_ms};
+use crate::panes::{OpenError, PaneId, SessionId, Spawner, Start, close_in_parallel, new_id, resume_id};
 use crate::settings::{Settings, SettingsStore};
 use crate::pty::{OutputSink, PaneProcess, ProcessKiller, PtySession, SpawnSpec};
-use crate::session_title::{UNTITLED, session_title};
-use crate::shell::{Activity, ShellError, ShellProcess, ShellSpawner, spawn_shell};
+use crate::session_book::{
+    BookError, BookRun, Entry, Imported, NameError, conversation_exists, name_of_title, session_name,
+};
+use crate::shell::{Activity, ShellError, ShellProcess, ShellRegistry, ShellSpawner, spawn_shell};
 use crate::status_line::user_status_line;
 use crate::suggest::{self, CommandItem, FileList};
-use crate::workspace::{DiskProbe, WorkspaceId};
+use crate::workspace::{DiskProbe, WorkspaceId, WorkspaceList, WorkspaceView};
 
 /// Upper bound on waiting for panes to close when the app quits.
 const EXIT_CLOSE_LIMIT: Duration = Duration::from_secs(5);
@@ -35,25 +39,82 @@ pub struct OpenedPane {
     pub pane_id: PaneId,
     pub session_id: SessionId,
     pub started: bool,
+    pub name: String,
+    /// Why the session was put in the book without being started.
+    pub refused: Option<String>,
 }
 
 #[tauri::command]
 pub async fn open_pane(
     workspace_id: String,
+    name: String,
     cols: u16,
     rows: u16,
     resume_session_id: Option<String>,
     output: Channel<InvokeResponseBody>,
     app: AppHandle,
 ) -> Result<OpenedPane, String> {
-    let start = match resume_session_id {
-        Some(raw) => Start::Resume(resume_id(&raw).map_err(|_| "invalid_session".to_string())?),
-        None => Start::New,
+    let resume = match resume_session_id {
+        Some(raw) => Some(resume_id(&raw).map_err(|_| "invalid_session".to_string())?),
+        None => None,
     };
     // Blocking work (waiting for the login-shell lookup, spawning) stays off
     // the main thread and the async workers.
     tauri::async_runtime::spawn_blocking(move || {
-        open_blocking(&app, WorkspaceId(workspace_id), start, cols, rows, output)
+        let state = app.state::<AppState>();
+        let wire = PaneWiring::new(&app, &state, cols, rows, output);
+        open_session(&state, &WorkspaceId(workspace_id), &name, resume, &wire)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// The sessions to show at launch, without those there is nothing to resume of (SRS-FR-084).
+#[tauri::command]
+pub async fn session_book(app: AppHandle) -> Result<Vec<Entry>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let book = &app.state::<AppState>().book;
+        if let Ok(projects) = crate::session_commands::projects_dir(&app) {
+            book.forget_unprompted(|conversation| conversation_exists(&projects, conversation));
+        }
+        book.entries()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Takes over the panes an earlier version remembered; the id each has in the book, in order.
+#[tauri::command]
+pub fn import_sessions(panes: Vec<Imported>, state: State<'_, AppState>) -> Vec<Option<String>> {
+    state.book.import(panes)
+}
+
+/// Gives a remembered session its pane without starting it, and says what keeps it from
+/// being resumed, if anything.
+#[tauri::command]
+pub async fn hold_pane(pane_id: String, app: AppHandle) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let projects = crate::session_commands::projects_dir(&app).ok();
+        hold_session(&app.state::<AppState>(), &pane_id, projects.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Continues the session of a pane that has no running process, in that pane (SRS-FR-194).
+#[tauri::command]
+pub async fn reopen_pane(
+    pane_id: String,
+    cols: u16,
+    rows: u16,
+    output: Channel<InvokeResponseBody>,
+    app: AppHandle,
+) -> Result<OpenedPane, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let projects = crate::session_commands::projects_dir(&app).ok();
+        let wire = PaneWiring::new(&app, &state, cols, rows, output);
+        reopen_session(&state, &pane_id, projects.as_deref(), &wire)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -70,10 +131,34 @@ pub fn pane_write(pane_id: String, data: String, state: State<'_, AppState>) -> 
         .map_err(io_error)
 }
 
+/// Sends a prompt as the Composer does; rejects with a refusal code (SRS-FR-203, SRS-FR-204).
 #[tauri::command]
-pub fn pane_turn_stopped(pane_id: String, state: State<'_, AppState>) -> Result<(), String> {
+pub async fn pane_send_prompt(pane_id: String, text: String, state: State<'_, AppState>) -> Result<(), String> {
+    let input = pane_input(&state, pane_id)?;
+    run_blocking(move || input.send_prompt(&text)).await
+}
+
+/// Interrupts a running turn; resolves with the text Claude Code put back, or null (SRS-FR-157, SRS-FR-205).
+#[tauri::command]
+pub async fn pane_interrupt(pane_id: String, state: State<'_, AppState>) -> Result<Option<String>, String> {
+    let input = pane_input(&state, pane_id)?;
+    run_blocking(move || input.interrupt()).await
+}
+
+fn pane_input(state: &AppState, pane_id: String) -> Result<Arc<PaneInput>, String> {
     let mut panes = state.panes.lock().unwrap();
-    panes.turn_stopped(&PaneId(pane_id)).map_err(io_error)
+    panes.input(&PaneId(pane_id)).ok_or_else(|| refusal_code(Refusal::Ended))
+}
+
+async fn run_blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T, Refusal> + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(refusal_code)
+}
+
+fn refusal_code(refusal: Refusal) -> String {
+    serde_json::to_value(refusal).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
 }
 
 #[tauri::command]
@@ -88,44 +173,28 @@ pub fn pane_resize(
 }
 
 #[tauri::command]
-pub async fn pane_title(pane_id: String, app: AppHandle) -> String {
-    // Copy the id out and release the lock before touching the disk.
-    let session = app
-        .state::<AppState>()
-        .panes
-        .lock()
-        .unwrap()
-        .session_of(&PaneId(pane_id));
-    let (Some(session), Ok(home)) = (session, app.path().home_dir()) else {
-        return UNTITLED.to_string();
-    };
-    tauri::async_runtime::spawn_blocking(move || {
-        session_title(&home.join(".claude").join("projects"), &session.0)
-    })
-    .await
-    .unwrap_or_else(|_| UNTITLED.to_string())
-}
-
-#[tauri::command]
 pub fn close_pane(pane_id: String, state: State<'_, AppState>) {
-    let pane = PaneId(pane_id.clone());
-    let (process, shell) = {
-        // Taken under `panes`, so an `open_shell` for this pane has either registered its
-        // shell already or will not find the pane.
-        let mut panes = state.panes.lock().unwrap();
-        let process = panes.take(&pane);
-        (process, state.shells.lock().unwrap().take(&pane))
-    };
-    let processes: Vec<Box<dyn PaneProcess>> = process
-        .into_iter()
-        .chain(shell.map(|s| s as Box<dyn PaneProcess>))
-        .collect();
+    let processes = take_pane(&state, &PaneId(pane_id.clone()));
     for pid in processes.iter().filter_map(|p| p.pid()) {
         crate::diag_commands::check_survivor(pane_id.clone(), pid);
     }
     if !processes.is_empty() {
         std::thread::spawn(move || close_in_parallel(processes));
     }
+}
+
+/// The pane's processes, with the pane out of the registries and its session out of the book.
+fn take_pane(state: &AppState, pane: &PaneId) -> Vec<Box<dyn PaneProcess>> {
+    state.book.remove(&pane.0);
+    // Taken under `panes`, so an `open_shell` for this pane has either registered its
+    // shell already or will not find the pane.
+    let mut panes = state.panes.lock().unwrap();
+    let process = panes.take(pane);
+    let shell = state.shells.lock().unwrap().take(pane);
+    process
+        .into_iter()
+        .chain(shell.map(|s| s as Box<dyn PaneProcess>))
+        .collect()
 }
 
 /// A reloaded page has lost the channels and ids of its panes, so their
@@ -160,9 +229,12 @@ pub fn close_all_on_exit(app: &AppHandle) {
     let _ = done_rx.recv_timeout(EXIT_CLOSE_LIMIT);
 }
 
-/// Every session and shell process, taken out of the registries under `panes`, like `close_pane`.
+/// Every session and shell process, taken out of the registries under `panes`, like `take_pane`.
+/// The sessions stay in the book, to be resumed at the next launch.
 fn take_all_processes(state: &AppState) -> Vec<Box<dyn PaneProcess>> {
     let mut panes = state.panes.lock().unwrap();
+    // Under `panes`, so a session being started has its run ended too.
+    state.book.end_runs();
     let mut processes = panes.take_all();
     let shells = state.shells.lock().unwrap().take_all();
     drop(panes);
@@ -180,6 +252,20 @@ pub async fn open_shell(
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         open_shell_blocking(&app, PaneId(pane_id), cols, rows, output)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn open_home_shell(
+    cols: u16,
+    rows: u16,
+    output: Channel<InvokeResponseBody>,
+    app: AppHandle,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        open_home_shell_blocking(&app, cols, rows, output)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -255,11 +341,7 @@ fn open_shell_blocking(
     output: Channel<InvokeResponseBody>,
 ) -> Result<(), String> {
     let state = app.state::<AppState>();
-    let spawner = PtyShellSpawner {
-        env: session_env(&inherited_env(), &state.launch.get().path, None),
-        cols,
-        rows,
-    };
+    let spawner = shell_spawner(&state, cols, rows);
     let replaced = {
         // Holding `panes` keeps the pane from closing until its shell is registered.
         let list = state.list.lock().unwrap();
@@ -282,6 +364,48 @@ fn open_shell_blocking(
     Ok(())
 }
 
+fn open_home_shell_blocking(
+    app: &AppHandle,
+    cols: u16,
+    rows: u16,
+    output: Channel<InvokeResponseBody>,
+) -> Result<(), String> {
+    let home = app.path().home_dir().map_err(|_| "not_found")?;
+    let state = app.state::<AppState>();
+    let spawner = shell_spawner(&state, cols, rows);
+    open_home_shell_in(
+        &state.shells,
+        &home,
+        &spawner,
+        Box::new(ShellChannelSink(output)),
+    )
+}
+
+fn shell_spawner(state: &AppState, cols: u16, rows: u16) -> PtyShellSpawner {
+    PtyShellSpawner {
+        env: session_env(&inherited_env(), &state.launch.get().path, None),
+        cols,
+        rows,
+    }
+}
+
+fn open_home_shell_in(
+    shells: &Mutex<ShellRegistry>,
+    home: &Path,
+    spawner: &dyn ShellSpawner,
+    sink: Box<dyn OutputSink>,
+) -> Result<(), String> {
+    let replaced = shells
+        .lock()
+        .unwrap()
+        .open(PaneId::home(), home, spawner, sink)
+        .map_err(shell_error)?;
+    if let Some(mut exited) = replaced {
+        exited.close();
+    }
+    Ok(())
+}
+
 fn shell_error(e: ShellError) -> String {
     match e {
         ShellError::AlreadyOpen => "already_open",
@@ -290,57 +414,249 @@ fn shell_error(e: ShellError) -> String {
     .to_string()
 }
 
-fn open_blocking(
-    app: &AppHandle,
-    id: WorkspaceId,
-    start: Start,
+/// How a session's process is started and where its output goes.
+trait Wiring {
+    fn connect(&self, workspace: &WorkspaceView, run: &BookRun) -> (Box<dyn Spawner + '_>, Box<dyn OutputSink>);
+}
+
+fn open_session(
+    state: &AppState,
+    workspace: &WorkspaceId,
+    name: &str,
+    resume: Option<SessionId>,
+    wiring: &dyn Wiring,
+) -> Result<OpenedPane, String> {
+    let name = match &resume {
+        Some(_) => name_of_title(name),
+        None => session_name(name).map_err(name_error)?,
+    };
+    // Holding `list` keeps the workspace from being removed until the pane is registered.
+    let list = state.list.lock().unwrap();
+    let workspace = find_workspace(&list, workspace)
+        .ok_or(OpenError::WorkspaceNotFound)
+        .map_err(open_error)?;
+    let pane = PaneId(new_id());
+    let prompted = resume.is_some();
+    let (session, start) = match resume {
+        Some(id) => (id.clone(), Start::Resume(id)),
+        None => {
+            let id = SessionId(new_id());
+            (id.clone(), Start::New(id))
+        }
+    };
+    let mut panes = state.panes.lock().unwrap();
+    // In the book before the process starts, so nothing the process reports is missed.
+    let entry = Entry {
+        id: pane.0.clone(),
+        name: name.clone(),
+        workspace: workspace.id.0.clone(),
+        conversation: session.0.clone(),
+        prompted,
+        exited_at: None,
+    };
+    state.book.add(entry).map_err(book_error)?;
+    let run = BookRun::start(&state.book, &pane.0);
+    let (spawner, inner) = wiring.connect(&workspace, &run);
+    let sink = BookSink { run: run.clone(), inner };
+    let result = panes.open(pane.clone(), &workspace, start, spawner.as_ref(), Box::new(sink));
+    let (started, refused) = match result {
+        Ok(opened) => {
+            if !opened.started {
+                state.book.remove(&pane.0);
+            }
+            (opened.started, None)
+        }
+        Err(OpenError::CodeModeOff) => {
+            run.abandon();
+            panes.hold(pane.clone(), workspace.id, session.clone());
+            (false, Some(open_error(OpenError::CodeModeOff)))
+        }
+        Err(e) => {
+            state.book.remove(&pane.0);
+            return Err(open_error(e));
+        }
+    };
+    Ok(OpenedPane {
+        pane_id: pane,
+        session_id: session,
+        started,
+        name,
+        refused,
+    })
+}
+
+fn hold_session(state: &AppState, pane: &str, projects: Option<&Path>) -> Result<Option<String>, String> {
+    let entry = state.book.get(pane).ok_or("not_found")?;
+    let list = state.list.lock().unwrap();
+    let id = WorkspaceId(entry.workspace);
+    let workspace = find_workspace(&list, &id);
+    state.panes.lock().unwrap().hold(
+        PaneId(pane.to_string()),
+        id,
+        SessionId(entry.conversation.clone()),
+    );
+    let conversation = SessionId(entry.conversation);
+    let obstacle = restartable(workspace, projects, conversation, entry.prompted).err();
+    Ok(obstacle.map(str::to_string))
+}
+
+fn reopen_session(
+    state: &AppState,
+    pane: &str,
+    projects: Option<&Path>,
+    wiring: &dyn Wiring,
+) -> Result<OpenedPane, String> {
+    let entry = state.book.get(pane).ok_or("not_found")?;
+    let list = state.list.lock().unwrap();
+    let workspace = find_workspace(&list, &WorkspaceId(entry.workspace));
+    let pane_id = PaneId(pane.to_string());
+    let session_id = SessionId(entry.conversation);
+    let (workspace, start) = restartable(workspace, projects, session_id.clone(), entry.prompted)?;
+    let result = {
+        let mut panes = state.panes.lock().unwrap();
+        // A second request while the session runs must not take over the run of the first.
+        if panes.is_running(&pane_id) {
+            return Err(open_error(OpenError::AlreadyOpen(pane_id)));
+        }
+        let run = BookRun::start(&state.book, pane);
+        let (spawner, inner) = wiring.connect(&workspace, &run);
+        let sink = BookSink { run: run.clone(), inner };
+        let result = panes.reopen(&pane_id, &workspace, start, spawner.as_ref(), Box::new(sink));
+        if !matches!(result, Ok((true, _))) {
+            run.abandon();
+        }
+        result
+    };
+    drop(list);
+    let (started, replaced) = result.map_err(open_error)?;
+    if let Some(mut ended) = replaced {
+        ended.close();
+    }
+    if !started {
+        return Err("start_failed".into());
+    }
+    Ok(OpenedPane {
+        pane_id,
+        session_id,
+        started,
+        name: entry.name,
+        refused: None,
+    })
+}
+
+fn find_workspace(list: &WorkspaceList, id: &WorkspaceId) -> Option<WorkspaceView> {
+    list.entries(&DiskProbe).into_iter().find(|w| w.id == *id)
+}
+
+/// Where and how to start a stopped session again, or what is missing (SRS-FR-196).
+/// One that never had a prompt has no history to miss, so it starts as new.
+fn restartable(
+    workspace: Option<WorkspaceView>,
+    projects: Option<&Path>,
+    conversation: SessionId,
+    prompted: bool,
+) -> Result<(WorkspaceView, Start), &'static str> {
+    let workspace = workspace.filter(|w| !w.missing).ok_or("folder_missing")?;
+    if projects.is_none_or(|p| conversation_exists(p, &conversation.0)) {
+        Ok((workspace, Start::Resume(conversation)))
+    } else if prompted {
+        Err("conversation_missing")
+    } else {
+        Ok((workspace, Start::New(conversation)))
+    }
+}
+
+/// Writes an exit into the book before the UI hears of it.
+struct BookSink {
+    run: BookRun,
+    inner: Box<dyn OutputSink>,
+}
+
+impl OutputSink for BookSink {
+    fn output(&self, chunk: Vec<u8>) {
+        self.inner.output(chunk);
+    }
+
+    fn exited(&self, code: Option<i32>) {
+        self.run.exited(code, now_ms());
+        self.inner.exited(code);
+    }
+}
+
+/// Claude Code in a PTY, talking to the pane over its channel.
+struct PaneWiring<'a> {
+    app: &'a AppHandle,
+    state: &'a AppState,
+    launch: &'a Launch,
     cols: u16,
     rows: u16,
     output: Channel<InvokeResponseBody>,
-) -> Result<OpenedPane, String> {
-    let state = app.state::<AppState>();
-    let launch = state.launch.get();
-    let env = inherited_env();
-    let opened = {
-        // Holding `list` keeps the workspace from being removed until the pane is registered.
-        let list = state.list.lock().unwrap();
-        let workspace = list
-            .entries(&DiskProbe)
-            .into_iter()
-            .find(|w| w.id == id)
-            .ok_or(OpenError::WorkspaceNotFound)
-            .map_err(open_error)?;
+}
+
+impl<'a> PaneWiring<'a> {
+    /// Blocks until the lookup of `claude` has finished.
+    fn new(
+        app: &'a AppHandle,
+        state: &'a AppState,
+        cols: u16,
+        rows: u16,
+        output: Channel<InvokeResponseBody>,
+    ) -> Self {
+        PaneWiring {
+            app,
+            state,
+            launch: state.launch.get(),
+            cols,
+            rows,
+            output,
+        }
+    }
+}
+
+impl Wiring for PaneWiring<'_> {
+    fn connect(&self, workspace: &WorkspaceView, run: &BookRun) -> (Box<dyn Spawner + '_>, Box<dyn OutputSink>) {
         let tracker = Arc::new(StatusTracker::new(
             workspace.path.clone(),
-            Box::new(ChannelStatus(output.clone())),
+            Box::new(ChannelStatus(self.output.clone())),
+            (self.cols, self.rows),
             now_ms(),
         ));
         let spawner = PtySpawner {
-            launch,
-            settings: state.settings.clone(),
-            env,
-            cols,
-            rows,
+            launch: self.launch,
+            settings: self.state.settings.clone(),
+            env: inherited_env(),
+            cols: self.cols,
+            rows: self.rows,
             tracker: tracker.clone(),
-            hooks: state.hooks.clone(),
-            session_out: Arc::new(ChannelStatus(output.clone())),
-            projects_dir: crate::session_commands::projects_dir(app).ok(),
-            home: app.path().home_dir().ok(),
+            hooks: self.state.hooks.clone(),
+            session_out: Arc::new(ChannelStatus(self.output.clone())),
+            projects_dir: crate::session_commands::projects_dir(self.app).ok(),
+            home: self.app.path().home_dir().ok(),
+            book: run.clone(),
         };
         let sink = ChannelSink {
-            channel: output,
+            channel: self.output.clone(),
             tracker,
         };
-        let mut panes = state.panes.lock().unwrap();
-        panes
-            .open(&workspace, start, &spawner, Box::new(sink))
-            .map_err(open_error)?
-    };
-    Ok(OpenedPane {
-        pane_id: opened.pane_id,
-        session_id: opened.session_id,
-        started: opened.started,
-    })
+        (Box::new(spawner), Box::new(sink))
+    }
+}
+
+fn name_error(e: NameError) -> String {
+    match e {
+        NameError::Required => "name_required",
+        NameError::TooLong => "name_too_long",
+        NameError::Invalid => "name_invalid",
+    }
+    .to_string()
+}
+
+fn book_error(e: BookError) -> String {
+    match e {
+        BookError::Full => "session_limit",
+        BookError::AlreadyThere => "already_open",
+    }
+    .to_string()
 }
 
 fn open_error(e: OpenError) -> String {
@@ -349,6 +665,7 @@ fn open_error(e: OpenError) -> String {
         OpenError::WorkspaceNotFound => "not_found",
         OpenError::AlreadyOpen(_) => "already_open",
         OpenError::CodeModeOff => "code_mode_off",
+        OpenError::PaneNotFound => "not_found",
     }
     .to_string()
 }
@@ -498,6 +815,7 @@ struct PtySpawner<'a> {
     projects_dir: Option<PathBuf>,
     /// Where the user's own status line is looked up last; None skips that file.
     home: Option<PathBuf>,
+    book: BookRun,
 }
 
 impl Spawner for PtySpawner<'_> {
@@ -543,6 +861,8 @@ impl Spawner for PtySpawner<'_> {
                 follower: follower.clone(),
                 chat: chat.clone(),
                 activity: activity.clone(),
+                book: self.book.clone(),
+                counting: Mutex::new(()),
             };
             server.register(&token, Arc::new(sink));
             let status_token = uuid::Uuid::new_v4().to_string();
@@ -575,13 +895,13 @@ impl Spawner for PtySpawner<'_> {
                     Some(chat) => chat.start(),
                     None => send_unreadable(self.session_out.as_ref()),
                 }
-                Some(Box::new(TrackedProcess {
-                    inner: QueuedProcess::new(Box::new(session), Some(killer)),
-                    tracker: self.tracker.clone(),
+                Some(Box::new(TrackedProcess::new(
+                    QueuedProcess::new(Box::new(session), Some(killer)),
+                    self.tracker.clone(),
                     follower,
                     hook,
                     chat,
-                }))
+                )))
             }
             Err(e) => {
                 crate::diag::error("pane", &format!("claude could not be started: {e}"));
@@ -638,9 +958,9 @@ impl OutputSink for ShellChannelSink {
     }
 }
 
-/// Output as raw bytes; the exit goes through the tracker, which sends the final
-/// status and then `{"exited": code}` as the last message on the same channel,
-/// so it can neither be missed nor overtake output.
+/// Output as raw bytes, which the tracker also reads for dialogs; the exit goes through the
+/// tracker, which sends the final status and then `{"exited": code}` as the last message on
+/// the same channel, so it can neither be missed nor overtake output.
 struct ChannelSink {
     channel: Channel<InvokeResponseBody>,
     tracker: Arc<StatusTracker>,
@@ -648,7 +968,18 @@ struct ChannelSink {
 
 impl OutputSink for ChannelSink {
     fn output(&self, chunk: Vec<u8>) {
+        let look_again = self.tracker.output(&chunk, now_ms());
         let _ = self.channel.send(InvokeResponseBody::Raw(chunk));
+        if let Some(ms) = look_again {
+            let tracker = self.tracker.clone();
+            // Without the thread the next output ends the wait.
+            let _ = std::thread::Builder::new()
+                .name("look-again".into())
+                .spawn(move || {
+                    std::thread::sleep(Duration::from_millis(ms + 20));
+                    tracker.look_again(now_ms());
+                });
+        }
     }
 
     fn exited(&self, code: Option<i32>) {
@@ -665,22 +996,31 @@ impl StatusOut for ChannelStatus {
     }
 }
 
-/// The pane's hook sink: the tracker sees the event first, so status timing is as before.
+/// The pane's hook sink. The activity sees the event first: it counts the background tasks
+/// that a finished turn's state depends on.
 struct PaneHooks {
     tracker: Arc<StatusTracker>,
     follower: Arc<SessionFollower>,
     chat: Option<Arc<PaneChat>>,
     activity: Arc<PaneActivity>,
+    book: BookRun,
+    /// Held over both readers: a subagent's hooks come on another connection, and an older
+    /// count must not reach the tracker last.
+    counting: Mutex<()>,
 }
 
 impl HookSink for PaneHooks {
     fn hook(&self, event: serde_json::Value) {
-        self.tracker.hook(event.clone());
+        {
+            let _counting = self.counting.lock().unwrap();
+            let background = self.activity.hook(&event);
+            self.tracker.hook(&event, background, now_ms());
+        }
         self.follower.follow(&event);
+        self.book.hook(&event);
         if let Some(chat) = &self.chat {
             chat.follow(&event);
         }
-        self.activity.hook(&event);
     }
 }
 
@@ -742,7 +1082,7 @@ impl SessionFollower {
     }
 }
 
-/// A pane process that tells its tracker about input and a close by the user, and
+/// A pane process that tells its tracker about its size and a close by the user, and
 /// drops its hook and status line tokens and stops its Chat feed when it closes.
 struct TrackedProcess {
     inner: QueuedProcess,
@@ -752,9 +1092,21 @@ struct TrackedProcess {
     /// None when the pane was spawned without a listener.
     hook: Option<(Arc<HookServer>, [String; 2])>,
     chat: Option<Arc<PaneChat>>,
+    input: Arc<PaneInput>,
 }
 
 impl TrackedProcess {
+    fn new(
+        inner: QueuedProcess,
+        tracker: Arc<StatusTracker>,
+        follower: Arc<SessionFollower>,
+        hook: Option<(Arc<HookServer>, [String; 2])>,
+        chat: Option<Arc<PaneChat>>,
+    ) -> Self {
+        let input = Arc::new(PaneInput::new(tracker.clone(), Box::new(inner.keys()), Box::new(SystemClock)));
+        TrackedProcess { inner, tracker, follower, hook, chat, input }
+    }
+
     fn release(&self) {
         if let Some((server, tokens)) = &self.hook {
             tokens.iter().for_each(|t| server.unregister(t));
@@ -767,11 +1119,14 @@ impl TrackedProcess {
 
 impl PaneProcess for TrackedProcess {
     fn write(&mut self, data: &[u8]) -> io::Result<()> {
-        self.tracker.user_input(data, now_ms());
+        if data == b"\x1b" {
+            self.tracker.esc_typed(now_ms());
+        }
         self.inner.write(data)
     }
 
     fn resize(&mut self, cols: u16, rows: u16) -> io::Result<()> {
+        self.tracker.resize(cols, rows);
         self.inner.resize(cols, rows)
     }
 
@@ -789,8 +1144,8 @@ impl PaneProcess for TrackedProcess {
         Some(self.follower.current())
     }
 
-    fn turn_stopped(&self) {
-        self.tracker.turn_interrupted(now_ms());
+    fn input(&self) -> Option<Arc<PaneInput>> {
+        Some(self.input.clone())
     }
 }
 
@@ -808,7 +1163,8 @@ enum Op {
 /// Runs a process's writes and resizes on its own thread, in order, so a child
 /// that stops reading input blocks only that thread and never the caller.
 pub struct QueuedProcess {
-    ops: Option<Sender<Op>>,
+    /// Shared with the keys of the pane's input; taking it out on close ends the worker.
+    ops: Arc<Mutex<Option<Sender<Op>>>>,
     worker: Option<JoinHandle<()>>,
     /// Ends the processes even while the worker is stuck in a write.
     killer: Option<ProcessKiller>,
@@ -840,18 +1196,36 @@ impl QueuedProcess {
             process.close();
         });
         QueuedProcess {
-            ops: Some(ops),
+            ops: Arc::new(Mutex::new(Some(ops))),
             worker: Some(worker),
             killer,
             closing,
         }
     }
 
+    /// The process's queue for keys written from other threads.
+    fn keys(&self) -> QueuedKeys {
+        QueuedKeys(self.ops.clone())
+    }
+
     fn send(&self, op: Op) -> io::Result<()> {
-        self.ops
-            .as_ref()
-            .and_then(|ops| ops.send(op).ok())
-            .ok_or_else(|| io::Error::new(io::ErrorKind::BrokenPipe, "pane is closed"))
+        send_op(&self.ops, op)
+    }
+}
+
+fn send_op(ops: &Mutex<Option<Sender<Op>>>, op: Op) -> io::Result<()> {
+    ops.lock()
+        .unwrap()
+        .as_ref()
+        .and_then(|ops| ops.send(op).ok())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::BrokenPipe, "pane is closed"))
+}
+
+struct QueuedKeys(Arc<Mutex<Option<Sender<Op>>>>);
+
+impl Keys for QueuedKeys {
+    fn write(&self, bytes: &[u8]) -> io::Result<()> {
+        send_op(&self.0, Op::Write(bytes.to_vec()))
     }
 }
 
@@ -870,7 +1244,7 @@ impl PaneProcess for QueuedProcess {
         if let Some(killer) = &self.killer {
             killer.end();
         }
-        self.ops = None;
+        self.ops.lock().unwrap().take();
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
@@ -1120,13 +1494,432 @@ mod tests {
         assert_eq!(spawner.preflight(&SessionId("sid-2".into()), true), Ok(()));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn the_home_shell_starts_in_the_home_folder_and_takes_input() {
+        let home = tempfile::tempdir().unwrap();
+        let want = dunce::canonicalize(home.path()).unwrap();
+        let out = Arc::new(Mutex::new(Vec::new()));
+        let (tx, _rx) = mpsc::channel();
+        let shells = Mutex::new(ShellRegistry::new());
+        let spawner = PtyShellSpawner {
+            env: vec![
+                ("TERM".into(), "xterm-256color".into()),
+                ("PATH".into(), "/usr/bin:/bin".into()),
+            ],
+            cols: 80,
+            rows: 24,
+        };
+
+        open_home_shell_in(
+            &shells,
+            home.path(),
+            &spawner,
+            Box::new(ExitSink(out.clone(), Mutex::new(tx))),
+        )
+        .unwrap();
+        shells.lock().unwrap().write(&PaneId::home(), b"pwd\n").unwrap();
+
+        let want = want.to_str().unwrap();
+        let end = Instant::now() + Duration::from_secs(5);
+        loop {
+            let text = String::from_utf8_lossy(&out.lock().unwrap()).into_owned();
+            if text.lines().any(|l| l.trim_end_matches('\r') == want) {
+                break;
+            }
+            assert!(Instant::now() < end, "no {want} in {text:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let (tx, _rx) = mpsc::channel();
+        let second = Box::new(ExitSink(Arc::default(), Mutex::new(tx)));
+        assert_eq!(
+            open_home_shell_in(&shells, home.path(), &spawner, second),
+            Err("already_open".to_string())
+        );
+        for mut shell in shells.lock().unwrap().take_all() {
+            shell.close();
+        }
+    }
+
     #[test]
     fn code_mode_off_reaches_the_frontend_as_code_mode_off() {
         assert_eq!(open_error(OpenError::CodeModeOff), "code_mode_off");
     }
 
+    /// A run of no entry: what it is told changes nothing.
+    fn book_run() -> BookRun {
+        let dir = tempfile::tempdir().unwrap();
+        BookRun::start(&Arc::new(crate::session_book::SessionBook::load(dir.path().to_path_buf()).0), "none")
+    }
+
+    /// Sessions kept in the book, through the same functions the commands run.
+    mod book {
+        use super::*;
+        use crate::panes::PaneRegistry;
+        use crate::session_book::SessionBook;
+        use crate::shell::ShellRegistry;
+        use crate::workspace::WorkspaceStore;
+
+        const SID: &str = "0b6f9a52-6c4e-4a39-9d6e-3f1f4f2a7c10";
+
+        struct App {
+            state: AppState,
+            workspace: tempfile::TempDir,
+            projects: tempfile::TempDir,
+            data: tempfile::TempDir,
+        }
+
+        fn app() -> App {
+            let data = tempfile::tempdir().unwrap();
+            let workspace = tempfile::tempdir().unwrap();
+            let dir = data.path().to_path_buf();
+            let folder = dunce::canonicalize(workspace.path()).unwrap();
+            let state = AppState {
+                list: Mutex::new(WorkspaceList::from_paths(vec![folder])),
+                store: WorkspaceStore::new(dir.clone()),
+                settings: Arc::new(SettingsStore::load(dir.clone()).unwrap()),
+                panes: Mutex::new(PaneRegistry::new()),
+                book: Arc::new(SessionBook::load(dir).0),
+                shells: Mutex::new(ShellRegistry::new()),
+                launch: Arc::new(LaunchLookup {
+                    resolved: OnceLock::new(),
+                    pending: Mutex::new(None),
+                }),
+                hooks: None,
+                watchdog: Mutex::new(crate::watchdog::Watchdog::new()),
+                prompt_owners: Mutex::new(Default::default()),
+            };
+            App { state, workspace, projects: tempfile::tempdir().unwrap(), data }
+        }
+
+        impl App {
+            fn workspace_id(&self) -> WorkspaceId {
+                self.state.list.lock().unwrap().entries(&DiskProbe)[0].id.clone()
+            }
+
+            fn start(&self, name: &str, wiring: &Fake) -> Result<OpenedPane, String> {
+                open_session(&self.state, &self.workspace_id(), name, None, wiring)
+            }
+
+            fn resume(&self, title: &str, wiring: &Fake) -> Result<OpenedPane, String> {
+                let id = Some(SessionId(SID.into()));
+                open_session(&self.state, &self.workspace_id(), title, id, wiring)
+            }
+
+            fn reopen(&self, pane: &PaneId, wiring: &Fake) -> Result<OpenedPane, String> {
+                reopen_session(&self.state, &pane.0, Some(self.projects.path()), wiring)
+            }
+
+            fn hold(&self, pane: &PaneId) -> Result<Option<String>, String> {
+                hold_session(&self.state, &pane.0, Some(self.projects.path()))
+            }
+
+            /// Claude Code's own file of the conversation.
+            fn write_history(&self, conversation: &str) {
+                let folder = self.projects.path().join("-w");
+                std::fs::create_dir_all(&folder).unwrap();
+                std::fs::write(folder.join(format!("{conversation}.jsonl")), "").unwrap();
+            }
+
+            /// The next launch: the book read again from its file, and no panes.
+            fn relaunch(&mut self) {
+                let (book, warning) = SessionBook::load(self.data.path().to_path_buf());
+                assert_eq!(warning, None);
+                self.state.book = Arc::new(book);
+                self.state.panes = Mutex::new(PaneRegistry::new());
+            }
+        }
+
+        type Runs = Mutex<Vec<(SessionId, bool, Box<dyn OutputSink>)>>;
+
+        /// Starts fake processes, unless it has no `claude` or Code Mode keeps it from resuming.
+        #[derive(Default)]
+        struct Fake {
+            missing: bool,
+            code_mode_off: bool,
+            runs: Arc<Runs>,
+            books: Mutex<Vec<BookRun>>,
+        }
+
+        impl Fake {
+            fn exit(&self, run: usize, code: Option<i32>) {
+                self.runs.lock().unwrap()[run].2.exited(code);
+            }
+
+            fn started(&self) -> Vec<(String, bool)> {
+                let runs = self.runs.lock().unwrap();
+                runs.iter().map(|(session, resume, _)| (session.0.clone(), *resume)).collect()
+            }
+        }
+
+        struct FakeSpawner(bool, bool, Arc<Runs>);
+
+        impl Spawner for FakeSpawner {
+            fn preflight(&self, _: &SessionId, resume: bool) -> Result<(), OpenError> {
+                if self.1 && resume { Err(OpenError::CodeModeOff) } else { Ok(()) }
+            }
+
+            fn spawn(
+                &self,
+                _: &Path,
+                session: &SessionId,
+                resume: bool,
+                sink: Box<dyn OutputSink>,
+            ) -> Option<Box<dyn PaneProcess>> {
+                if self.0 {
+                    return None;
+                }
+                self.2.lock().unwrap().push((session.clone(), resume, sink));
+                Some(Box::new(Recorder(Arc::default())))
+            }
+        }
+
+        struct NullSink;
+        impl OutputSink for NullSink {
+            fn output(&self, _: Vec<u8>) {}
+            fn exited(&self, _: Option<i32>) {}
+        }
+
+        impl Wiring for Fake {
+            fn connect(&self, _: &WorkspaceView, run: &BookRun) -> (Box<dyn Spawner + '_>, Box<dyn OutputSink>) {
+                self.books.lock().unwrap().push(run.clone());
+                let spawner = FakeSpawner(self.missing, self.code_mode_off, self.runs.clone());
+                (Box::new(spawner), Box::new(NullSink))
+            }
+        }
+
+        #[test]
+        fn a_new_session_is_in_the_book_under_its_name_and_pane() {
+            let app = app();
+            let claude = Fake::default();
+
+            let opened = app.start("  Sửa login ", &claude).unwrap();
+
+            assert_eq!((opened.started, opened.name.as_str()), (true, "Sửa login"));
+            let expected = Entry {
+                id: opened.pane_id.0.clone(),
+                name: "Sửa login".into(),
+                workspace: app.workspace_id().0,
+                conversation: opened.session_id.0.clone(),
+                prompted: false,
+                exited_at: None,
+            };
+            assert_eq!(app.state.book.entries(), [expected]);
+            assert_eq!(claude.started(), [(opened.session_id.0, false)]);
+        }
+
+        #[test]
+        fn a_bad_name_starts_nothing() {
+            let app = app();
+            let claude = Fake::default();
+            assert_eq!(app.start(" ", &claude).unwrap_err(), "name_required");
+            assert_eq!(app.start(&"a".repeat(61), &claude).unwrap_err(), "name_too_long");
+            assert_eq!(app.start("a\u{1b}", &claude).unwrap_err(), "name_invalid");
+            assert!(claude.started().is_empty() && app.state.book.entries().is_empty());
+        }
+
+        #[test]
+        fn the_eleventh_session_starts_nothing_until_a_pane_closes() {
+            let app = app();
+            let claude = Fake::default();
+            let first = app.start("1", &claude).unwrap().pane_id;
+            for n in 2..=10 {
+                app.start(&n.to_string(), &claude).unwrap();
+            }
+
+            assert_eq!(app.start("11", &claude).unwrap_err(), "session_limit");
+            assert_eq!(app.resume("11", &claude).unwrap_err(), "session_limit");
+            assert_eq!(claude.started().len(), 10);
+
+            assert_eq!(take_pane(&app.state, &first).len(), 1);
+            assert!(app.start("11", &claude).is_ok());
+        }
+
+        #[test]
+        fn a_resumed_session_is_named_by_its_title_cut_to_60() {
+            let app = app();
+            let opened = app.resume(&"t".repeat(75), &Fake::default()).unwrap();
+            assert_eq!(opened.name, "t".repeat(60));
+            let entry = app.state.book.get(&opened.pane_id.0).unwrap();
+            assert_eq!((entry.name, entry.prompted), ("t".repeat(60), true));
+        }
+
+        #[test]
+        fn a_session_already_in_the_book_is_not_resumed_twice() {
+            let app = app();
+            let claude = Fake::default();
+            app.resume("a", &claude).unwrap();
+            claude.exit(0, Some(1));
+            assert_eq!(app.resume("a", &claude).unwrap_err(), "already_open");
+            assert_eq!(claude.started().len(), 1);
+        }
+
+        #[test]
+        fn without_claude_the_pane_stays_and_the_book_does_not_learn_of_it() {
+            let app = app();
+            let opened = app.start("a", &Fake { missing: true, ..Fake::default() }).unwrap();
+            assert!(!opened.started && opened.refused.is_none());
+            assert!(app.state.book.entries().is_empty());
+            let panes = app.state.panes.lock().unwrap();
+            assert_eq!(panes.workspace_of(&opened.pane_id), Some(app.workspace_id()));
+        }
+
+        #[test]
+        fn a_session_code_mode_refuses_keeps_a_pane_and_resumes_there_later() {
+            let app = app();
+            app.write_history(SID);
+            let off = Fake { code_mode_off: true, ..Fake::default() };
+
+            let opened = app.resume("a", &off).unwrap();
+
+            assert!(!opened.started);
+            assert_eq!(opened.refused.as_deref(), Some("code_mode_off"));
+            assert_eq!(app.state.book.entries().len(), 1);
+            assert_eq!(app.reopen(&opened.pane_id, &off).unwrap_err(), "code_mode_off");
+            assert!(app.reopen(&opened.pane_id, &Fake::default()).unwrap().started);
+        }
+
+        #[test]
+        fn only_an_abnormal_exit_is_written_down() {
+            let app = app();
+            let claude = Fake::default();
+            let a = app.start("a", &claude).unwrap().pane_id;
+            let b = app.start("b", &claude).unwrap().pane_id;
+
+            claude.exit(0, Some(0));
+            claude.exit(1, None);
+
+            assert_eq!(app.state.book.get(&a.0).unwrap().exited_at, None);
+            assert!(app.state.book.get(&b.0).unwrap().exited_at.is_some());
+        }
+
+        #[test]
+        fn quitting_keeps_the_sessions_and_marks_none_as_stopped() {
+            let mut app = app();
+            let claude = Fake::default();
+            let pane = app.start("a", &claude).unwrap().pane_id;
+
+            assert_eq!(take_all_processes(&app.state).len(), 1);
+            claude.exit(0, None);
+            app.relaunch();
+
+            assert_eq!(app.state.book.get(&pane.0).unwrap().exited_at, None);
+        }
+
+        #[test]
+        fn closing_a_pane_takes_its_session_out_of_the_book() {
+            let mut app = app();
+            let claude = Fake::default();
+            let pane = app.start("a", &claude).unwrap().pane_id;
+
+            take_pane(&app.state, &pane);
+            claude.exit(0, None);
+            app.relaunch();
+
+            assert!(app.state.book.entries().is_empty());
+        }
+
+        #[test]
+        fn a_stopped_session_resumes_in_its_pane_after_a_relaunch() {
+            let mut app = app();
+            let claude = Fake::default();
+            let pane = app.resume("Sửa login", &claude).unwrap().pane_id;
+            app.write_history(SID);
+            claude.exit(0, Some(1));
+            app.relaunch();
+
+            assert_eq!(app.hold(&pane), Ok(None));
+            assert!(app.state.book.get(&pane.0).unwrap().exited_at.is_some());
+            let again = app.reopen(&pane, &claude).unwrap();
+
+            assert_eq!((&again.pane_id, again.name.as_str()), (&pane, "Sửa login"));
+            assert_eq!(claude.started()[1], (SID.to_string(), true));
+            assert_eq!(app.state.book.get(&pane.0).unwrap().exited_at, None);
+            assert_eq!(app.reopen(&pane, &claude).unwrap_err(), "already_open");
+            claude.exit(1, Some(1));
+            assert!(app.state.book.get(&pane.0).unwrap().exited_at.is_some(), "the refused request took no run");
+        }
+
+        #[test]
+        fn a_session_that_stopped_before_its_first_prompt_starts_anew_in_its_pane() {
+            let app = app();
+            let claude = Fake::default();
+            let opened = app.start("Sửa login", &claude).unwrap();
+            claude.exit(0, Some(1));
+
+            assert_eq!(app.hold(&opened.pane_id), Ok(None));
+            let again = app.reopen(&opened.pane_id, &claude).unwrap();
+
+            assert_eq!((&again.pane_id, again.name.as_str()), (&opened.pane_id, "Sửa login"));
+            assert_eq!(claude.started(), [(opened.session_id.0.clone(), false), (opened.session_id.0.clone(), false)]);
+
+            app.write_history(&opened.session_id.0);
+            claude.exit(1, Some(1));
+            app.reopen(&opened.pane_id, &claude).unwrap();
+            assert_eq!(claude.started()[2], (opened.session_id.0, true), "it has a history now");
+        }
+
+        #[test]
+        fn a_reopen_that_fails_leaves_the_session_stopped() {
+            let app = app();
+            let claude = Fake::default();
+            let pane = app.resume("a", &claude).unwrap().pane_id;
+            app.write_history(SID);
+            claude.exit(0, Some(1));
+            let stopped = app.state.book.entries();
+
+            let missing = Fake { missing: true, ..Fake::default() };
+            assert_eq!(app.reopen(&pane, &missing).unwrap_err(), "start_failed");
+
+            assert_eq!(app.state.book.entries(), stopped);
+        }
+
+        #[test]
+        fn a_missing_conversation_or_folder_is_named_and_starts_nothing() {
+            let App { state, workspace, projects, data } = app();
+            let app = App { state, workspace: tempfile::tempdir().unwrap(), projects, data };
+            let claude = Fake::default();
+            let pane = app.resume("a", &claude).unwrap().pane_id;
+            claude.exit(0, Some(1));
+
+            assert_eq!(app.hold(&pane), Ok(Some("conversation_missing".into())));
+            assert_eq!(app.reopen(&pane, &claude).unwrap_err(), "conversation_missing");
+
+            app.write_history(SID);
+            workspace.close().unwrap();
+            assert_eq!(app.hold(&pane), Ok(Some("folder_missing".into())));
+            assert_eq!(app.reopen(&pane, &claude).unwrap_err(), "folder_missing");
+            assert_eq!(claude.started().len(), 1);
+            assert_eq!(app.hold(&PaneId("nope".into())), Err("not_found".into()));
+        }
+
+        #[test]
+        fn pane_hooks_tell_the_book() {
+            let app = app();
+            let claude = Fake::default();
+            let opened = app.start("a", &claude).unwrap();
+            let run = claude.books.lock().unwrap()[0].clone();
+            let out = Outbox::default();
+            let hooks = PaneHooks {
+                tracker: tracker(&out),
+                follower: Arc::new(SessionFollower::new(opened.session_id.0.clone(), Arc::new(out.clone()))),
+                chat: None,
+                activity: Arc::new(PaneActivity::new(Path::new("/w"), Arc::new(out))),
+                book: run,
+                counting: Mutex::new(()),
+            };
+
+            hooks.hook(json!({"hook_event_name": "UserPromptSubmit", "session_id": opened.session_id.0}));
+            assert!(app.state.book.entries()[0].prompted);
+
+            hooks.hook(json!({"hook_event_name": "SessionStart", "session_id": SID, "source": "clear"}));
+            let entry = app.state.book.entries().remove(0);
+            assert_eq!((entry.conversation.as_str(), entry.prompted), (SID, false));
+        }
+    }
+
     fn tracker(out: &Outbox) -> Arc<StatusTracker> {
-        Arc::new(StatusTracker::new("/w".into(), Box::new(out.clone()), 1))
+        Arc::new(StatusTracker::new("/w".into(), Box::new(out.clone()), (80, 24), 1))
     }
 
     fn spawner<'a>(
@@ -1147,6 +1940,7 @@ mod tests {
             session_out: Arc::new(Outbox::default()),
             projects_dir: None,
             home: None,
+            book: book_run(),
         }
     }
 
@@ -1327,7 +2121,7 @@ mod tests {
         }
         assert_eq!(
             *statuses.0.lock().unwrap(),
-            [r#"{"status":{"state":"Idle","since":1,"reason":null,"tracked":true}}"#]
+            [r#"{"status":{"state":"Ready","since":1,"reason":null,"tracked":true}}"#]
         );
 
         process.write(b"\n").unwrap();
@@ -1580,56 +2374,186 @@ mod tests {
         }
     }
 
-    /// F-I3: input goes through the tracker before it reaches the session.
+    fn states(out: &Outbox) -> Vec<String> {
+        let sent = std::mem::take(&mut *out.0.lock().unwrap());
+        sent.iter()
+            .map(|s| serde_json::from_str::<serde_json::Value>(s).unwrap())
+            .filter_map(|m| m["status"]["state"].as_str().map(str::to_string))
+            .collect()
+    }
+
+    fn hook(tracker: &StatusTracker, name: &str) {
+        let event = serde_json::json!({"hook_event_name": name, "tool_name": "Bash"});
+        tracker.hook(&event, false, now_ms());
+    }
+
+    fn silent_channel() -> Channel<InvokeResponseBody> {
+        Channel::new(|_| Ok(()))
+    }
+
     #[test]
-    fn tracked_process_answers_a_wait_with_an_answer_key_and_still_writes_it() {
+    fn a_dialog_in_the_output_is_seen_and_its_end_without_more_output() {
+        let out = Outbox::default();
+        let tracker = tracker(&out);
+        let sink = ChannelSink {
+            channel: silent_channel(),
+            tracker: tracker.clone(),
+        };
+        hook(&tracker, "UserPromptSubmit");
+        hook(&tracker, "PermissionRequest");
+        sink.output(b" 1. Yes\r\n esc to cancel".to_vec());
+        assert_eq!(states(&out), ["Running", "Needs Approval"]);
+
+        sink.output(b"\x1b[2J\x1b[Hdone".to_vec());
+        assert!(states(&out).is_empty(), "one redraw can arrive in pieces");
+        let end = Instant::now() + Duration::from_secs(3);
+        while out.0.lock().unwrap().is_empty() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(states(&out), ["Running"]);
+    }
+
+    /// A key only moves the dialog's cursor or types an answer, so it ends no wait.
+    #[test]
+    fn a_key_is_written_and_leaves_the_wait_alone() {
         let calls = Arc::new(Mutex::new(Vec::new()));
         let out = Outbox::default();
         let tracker = tracker(&out);
-        tracker.hook(serde_json::json!({"hook_event_name": "UserPromptSubmit"}));
-        tracker
-            .hook(serde_json::json!({"hook_event_name": "PermissionRequest", "tool_name": "Bash"}));
-        out.0.lock().unwrap().clear();
-        let mut process = TrackedProcess {
-            inner: QueuedProcess::new(Box::new(Recorder(calls.clone())), None),
-            tracker,
-            follower: Arc::new(SessionFollower::new("s".into(), Arc::new(Outbox::default()))),
-            hook: None,
-            chat: None,
-        };
+        hook(&tracker, "UserPromptSubmit");
+        hook(&tracker, "PermissionRequest");
+        tracker.output(b" esc to cancel", now_ms());
+        states(&out);
+        let mut process = tracked(calls.clone(), tracker);
 
-        process.write(b"\x1b[I").unwrap();
-        assert!(out.0.lock().unwrap().is_empty());
         process.write(b"1").unwrap();
-        wait_for(&calls, 2);
+        wait_for(&calls, 1);
 
-        let sent = out.0.lock().unwrap().clone();
-        assert_eq!(sent.len(), 1, "{sent:?}");
-        assert!(sent[0].contains(r#""state":"Running""#), "{sent:?}");
-        assert_eq!(
-            *calls.lock().unwrap(),
-            [Call::Write(b"\x1b[I".to_vec()), Call::Write(b"1".to_vec())]
-        );
+        assert!(states(&out).is_empty());
+        assert_eq!(*calls.lock().unwrap(), [Call::Write(b"1".to_vec())]);
         process.close();
     }
 
     #[test]
-    fn tracked_process_ends_a_running_turn_the_screen_shows_stopped() {
+    fn a_resize_reaches_the_screen_the_status_is_read_from() {
+        let calls = Arc::new(Mutex::new(Vec::new()));
         let out = Outbox::default();
         let tracker = tracker(&out);
-        tracker.hook(serde_json::json!({"hook_event_name": "UserPromptSubmit"}));
-        out.0.lock().unwrap().clear();
-        let mut process = TrackedProcess {
-            inner: QueuedProcess::new(Box::new(Recorder(Arc::new(Mutex::new(Vec::new())))), None),
+        let mut process = tracked(calls.clone(), tracker.clone());
+        hook(&tracker, "UserPromptSubmit");
+        hook(&tracker, "PermissionRequest");
+        states(&out);
+
+        process.resize(80, 60).unwrap();
+        wait_for(&calls, 1);
+        // More rows than the 24 it started with.
+        let dialog = format!(" esc to cancel{}", "\r\n".repeat(50));
+        tracker.output(dialog.as_bytes(), now_ms());
+
+        assert_eq!(states(&out), ["Needs Approval"]);
+        assert_eq!(*calls.lock().unwrap(), [Call::Resize(80, 60)]);
+        process.close();
+    }
+
+    #[test]
+    fn a_turn_that_leaves_a_background_shell_ends_in_background() {
+        let out = Outbox::default();
+        let tracker = tracker(&out);
+        let hooks = PaneHooks {
             tracker,
             follower: Arc::new(SessionFollower::new("s".into(), Arc::new(Outbox::default()))),
-            hook: None,
             chat: None,
+            activity: Arc::new(PaneActivity::new(Path::new("/w"), Arc::new(Outbox::default()))),
+            book: book_run(),
+            counting: Mutex::new(()),
         };
-        process.turn_stopped();
-        let sent = out.0.lock().unwrap().clone();
-        assert_eq!(sent.len(), 1, "{sent:?}");
-        assert!(sent[0].contains(r#""state":"Idle""#), "{sent:?}");
+        let stop = |tasks: serde_json::Value| serde_json::json!({"hook_event_name": "Stop", "background_tasks": tasks});
+
+        hooks.hook(serde_json::json!({"hook_event_name": "UserPromptSubmit"}));
+        hooks.hook(stop(serde_json::json!([{"id": "b1", "type": "shell", "status": "running"}])));
+        hooks.hook(serde_json::json!({"hook_event_name": "UserPromptSubmit"}));
+        hooks.hook(stop(serde_json::json!([])));
+
+        assert_eq!(states(&out), ["Running", "Background", "Running", "Done"]);
+    }
+
+    /// Each subagent's hooks come on a connection of their own.
+    #[test]
+    fn two_subagents_that_end_at_once_leave_no_background() {
+        for round in 0..2_000 {
+            let out = Outbox::default();
+            let hooks = Arc::new(PaneHooks {
+                tracker: tracker(&out),
+                follower: Arc::new(SessionFollower::new("s".into(), Arc::new(Outbox::default()))),
+                chat: None,
+                activity: Arc::new(PaneActivity::new(Path::new("/w"), Arc::new(Outbox::default()))),
+                book: book_run(),
+                counting: Mutex::new(()),
+            });
+            let event = |name: &str, agent: &str| serde_json::json!({"hook_event_name": name, "agent_id": agent});
+            hooks.hook(event("SubagentStart", "a"));
+            hooks.hook(event("SubagentStart", "b"));
+            let ready = Arc::new(std::sync::Barrier::new(2));
+            let ends = ["a", "b"].map(|agent| {
+                let (hooks, ready, event) = (hooks.clone(), ready.clone(), event("SubagentStop", agent));
+                std::thread::spawn(move || {
+                    ready.wait();
+                    hooks.hook(event);
+                })
+            });
+            for end in ends {
+                end.join().unwrap();
+            }
+            assert_eq!(states(&out).last().unwrap(), "Ready", "round {round}");
+        }
+    }
+
+    fn tracked(calls: Arc<Mutex<Vec<Call>>>, tracker: Arc<StatusTracker>) -> TrackedProcess {
+        TrackedProcess::new(
+            QueuedProcess::new(Box::new(Recorder(calls)), None),
+            tracker,
+            Arc::new(SessionFollower::new("s".into(), Arc::new(Outbox::default()))),
+            None,
+            None,
+        )
+    }
+
+    #[test]
+    fn a_prompt_reaches_the_process_as_a_paste_then_enter() {
+        let out = Outbox::default();
+        let tracker = tracker(&out);
+        let rule = "─".repeat(120);
+        tracker.output(format!("\x1b[?2004h{rule}\r\n\u{276f} \r\n{rule}\r\n  manual mode on").as_bytes(), now_ms());
+        let calls: Arc<Mutex<Vec<Call>>> = Arc::default();
+        let mut process = tracked(calls.clone(), tracker.clone());
+        let input = process.input().unwrap();
+        let drawn = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            let rule = "─".repeat(120);
+            tracker.output(format!("\x1b[2J\x1b[H{rule}\r\n\u{276f} hi\r\n{rule}\r\n  manual mode on").as_bytes(), now_ms());
+        });
+        assert_eq!(input.send_prompt("hi"), Ok(()));
+        drawn.join().unwrap();
+        wait_for(&calls, 2);
+        let writes: Vec<Vec<u8>> = calls.lock().unwrap().iter().filter_map(|c| match c { Call::Write(w) => Some(w.clone()), _ => None }).collect();
+        assert_eq!(writes, [b"\x1b[200~hi\x1b[201~".to_vec(), b"\r".to_vec()]);
+        process.close();
+    }
+
+    #[test]
+    fn an_esc_written_to_a_running_pane_ends_the_turn_once_the_box_is_back() {
+        let out = Outbox::default();
+        let tracker = tracker(&out);
+        hook(&tracker, "UserPromptSubmit");
+        states(&out);
+        let mut process = tracked(Arc::default(), tracker.clone());
+        process.write(b"\x1b").unwrap();
+        let rule = "─".repeat(120);
+        let back = format!("\x1b[2J\x1b[H{rule}\r\n\u{276f} go\r\n{rule}\r\n  manual mode on");
+        let look_again = tracker.output(back.as_bytes(), now_ms());
+        assert!(look_again.is_some());
+        std::thread::sleep(Duration::from_millis(look_again.unwrap()));
+        tracker.look_again(now_ms());
+        assert_eq!(states(&out), ["Done"]);
         process.close();
     }
 
@@ -1643,7 +2567,7 @@ mod tests {
         }
     }
 
-    /// F-M3: closing a busy pane sends `{"exited"}` without an `Error · killed` status,
+    /// F-M3: closing a busy pane sends `{"exited"}` without an `Interrupted` status,
     /// with and without a listener.
     #[cfg(unix)]
     #[test]
@@ -1666,7 +2590,7 @@ mod tests {
                     Box::new(TrackerSink(tracker.clone(), Mutex::new(tx))),
                 )
                 .expect("spawned");
-            tracker.hook(serde_json::json!({"hook_event_name": "UserPromptSubmit"}));
+            hook(&tracker, "UserPromptSubmit");
             out.0.lock().unwrap().clear();
             process.close();
 
@@ -1690,6 +2614,7 @@ mod tests {
         let tracker = Arc::new(StatusTracker::new(
             "/w".into(),
             Box::new(ChannelStatus(channel.clone())),
+            (80, 24),
             1,
         ));
         let sink = ChannelSink { channel, tracker };
@@ -1843,6 +2768,8 @@ mod tests {
                 follower: Arc::new(SessionFollower::new(session.into(), Arc::new(out.clone()))),
                 chat: Some(chat.clone()),
                 activity: Arc::new(PaneActivity::new(cwd, Arc::new(out.clone()))),
+                book: book_run(),
+                counting: Mutex::new(()),
             };
             chat.start();
             Pane { out, hooks, chat }
@@ -1972,7 +2899,7 @@ mod tests {
         }
 
         #[test]
-        fn an_interrupt_in_the_transcript_makes_a_running_pane_idle() {
+        fn an_interrupt_in_the_transcript_ends_a_running_turn() {
             let projects = tempfile::tempdir().unwrap();
             let cwd = Path::new("/work/app");
             let pane = pane(projects.path(), cwd, "s1");
@@ -1993,7 +2920,7 @@ mod tests {
                 assert!(Instant::now() < end, "still {:?}", states(&pane.out));
                 std::thread::sleep(Duration::from_millis(5));
             }
-            assert_eq!(states(&pane.out), ["Running", "Idle"]);
+            assert_eq!(states(&pane.out), ["Running", "Done"]);
             pane.chat.stop();
         }
 

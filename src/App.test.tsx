@@ -4,12 +4,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Workspace, WorkspacesClient } from "./api/workspaces";
 import type { ZoomClient } from "./api/zoom";
 import App from "./App";
-import type { PaneStatus, SessionsClient } from "./api/sessions";
+import type { PaneStatus } from "./api/sessions";
 import type { ChatItem, ToolDetail } from "./components/chatState";
 import type { ScreenLine, TerminalSize } from "./components/TerminalPane";
-import { readSnapshot, writeSnapshot, type Snapshot } from "./components/paneSnapshot";
 import * as claude from "./components/fixtures/claude-screens";
 import type { CountTone } from "./components/statusHighlight";
+import { nameField, openButton, startSession as startNamed } from "./test/chooser";
 import { fakeAdapter, fakeSessions, type FakeAdapter, type FakeSessions } from "./test/fakes";
 import { labels } from "./labels";
 import indexCss from "./index.css?raw";
@@ -25,12 +25,17 @@ function workspacesClient(items: Workspace[]): WorkspacesClient {
   };
 }
 
+/** The client of the app on screen; it knows what the next new session is called. */
+let onScreen: FakeSessions | null = null;
+const startSession = (dialog: HTMLElement) => startNamed(dialog, onScreen?.nextName());
+
 function setup(
   items: Workspace[],
   sessions: FakeSessions = fakeSessions(),
   size?: TerminalSize,
   more: { zoom?: ZoomClient; mac?: boolean } = {},
 ) {
+  onScreen = sessions;
   const adapters: FakeAdapter[] = [];
   const createTerminal = vi.fn(() => {
     const a = fakeAdapter(size);
@@ -39,6 +44,16 @@ function setup(
   });
   render(<App workspaces={workspacesClient(items)} sessions={sessions} createTerminal={createTerminal} {...more} />);
   return { user: userEvent.setup(), sessions, adapters, createTerminal };
+}
+
+/** Quits and starts the app again, every session having had a prompt. */
+function relaunch(): FakeSessions {
+  const last = onScreen!;
+  for (const { stream } of last.opened) act(() => stream.status({ state: "Running" }));
+  cleanup();
+  const sessions = fakeSessions({ book: last.book });
+  setup([ws("a", "agent-deck")], sessions);
+  return sessions;
 }
 
 const sidebar = () => screen.getByRole("complementary", { name: labels.sidebar });
@@ -77,8 +92,6 @@ const viewItem = (pane: HTMLElement, name: string) =>
 /** The Composer of a pane, which has the keyboard while the pane shows Chat (SRS-FR-147). */
 const composerOf = (pane: HTMLElement) => within(pane).getByRole("textbox", { name: labels.composerLabel });
 const GRID = new DOMRect(0, 0, 1200, 800);
-/** The Term layer of the only pane, which holds the Session ended note. */
-const termLayer = () => document.querySelector<HTMLElement>("[data-view=term]")!;
 type DropSide = "left" | "right" | "top" | "bottom";
 
 /** Pixel box of a pane in a 1200 x 800 grid, from the percentages the grid places it with. */
@@ -116,10 +129,18 @@ async function closeChooser(user: ReturnType<typeof userEvent.setup>, name = "ag
   await user.click(within(chooser(name)).getByRole("button", { name: labels.close }));
 }
 
-/** + on the workspace row, then "Phiên mới". */
+/** + on the workspace row, a name, then "Mở". */
 async function newSessionIn(user: ReturnType<typeof userEvent.setup>, name = "agent-deck") {
   const dialog = await openChooser(user, name);
-  await user.click(within(dialog).getByRole("button", { name: labels.newSession }));
+  startSession(dialog);
+  // The chooser answers its next opening once this session has its pane.
+  await act(async () => {});
+}
+
+/** A session has a history once its first prompt was sent. */
+function promptOnce(stream: FakeSessions["opened"][number]["stream"]) {
+  act(() => stream.status({ state: "Running" }));
+  act(() => stream.status({ state: "Done" }));
 }
 
 /** × on the pane (the only one, or `pane`), then `choice` in its Close Dialog. */
@@ -146,22 +167,18 @@ describe("New Session (5.4)", () => {
     expect(adapters[0].dispose).toHaveBeenCalled();
   });
 
-  it("opens a pane titled after the folder, focuses it, then shows the session title", async () => {
-    let resolveTitle: (t: string) => void = () => {};
-    const sessions = fakeSessions({ title: vi.fn(() => new Promise<string>((r) => (resolveTitle = r))) });
+  it("opens a pane named after the folder and the session, and focuses it", async () => {
+    const sessions = fakeSessions();
     const { user } = setup([ws("a", "agent-deck")], sessions);
     await newSessionIn(user, "agent-deck");
-    expect(await screen.findByRole("region", { name: `agent-deck · ${labels.title("(untitled)")}` })).toBeInTheDocument();
-    await act(async () => resolveTitle("Fix login"));
-    expect(screen.getByRole("region", { name: "agent-deck · Fix login" })).toBeInTheDocument();
-    expect(sessions.open).toHaveBeenCalledWith("a", 80, 24, undefined);
+    expect(await screen.findByRole("region", { name: "agent-deck · Fix login" })).toBeInTheDocument();
+    expect(sessions.open).toHaveBeenCalledWith("a", "Fix login", 80, 24, undefined);
     expect(composerOf(panes()[0])).toHaveFocus();
     expect(screen.queryByText(labels.noPanes)).not.toBeInTheDocument();
   });
 
   it("puts each new pane right of the focused one and focuses it", async () => {
-    const sessions = fakeSessions();
-    sessions.title = vi.fn(async (id: string) => id);
+    const sessions = fakeSessions({ names: (n) => `p${n}` });
     const { user } = setup([ws("a", "agent-deck")], sessions);
     const lefts = () => panes().map((p) => [p.getAttribute("aria-label"), parseFloat(p.parentElement!.style.left)]);
     await newSessionIn(user, "agent-deck");
@@ -195,11 +212,11 @@ describe("New Session (5.4)", () => {
 
   it("opens the session at the size its pane will have (M1)", async () => {
     const { user, sessions, adapters } = setup([ws("a", "agent-deck")], fakeSessions(), { cols: 132, rows: 40 });
-    vi.spyOn(screen.getByRole("main"), "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 1000, 600));
+    vi.spyOn(screen.getByRole("main").firstElementChild!, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 1000, 600));
     await newSessionIn(user, "agent-deck");
     await screen.findByTestId("pane-grid");
 
-    expect(sessions.open).toHaveBeenCalledWith("a", 132, 40, undefined);
+    expect(sessions.open).toHaveBeenCalledWith("a", "Fix login", 132, 40, undefined);
     const [first] = adapters;
     const probe = vi.mocked(first.open).mock.calls[0][0];
     expect([probe.style.width, probe.style.height]).toEqual(["974px", "545px"]);
@@ -216,19 +233,6 @@ describe("New Session (5.4)", () => {
     await newSessionIn(user);
     await vi.waitFor(() => expect(adapters).toHaveLength(2));
     expect(vi.mocked(adapters[1].open).mock.calls[0][0].style.width).toBe("478px");
-  });
-
-  it("keeps earlier output and shows Session ended when the session exits", async () => {
-    const { user, sessions, adapters } = setup([ws("a", "agent-deck")]);
-    await newSessionIn(user, "agent-deck");
-    await screen.findByTestId("pane-grid");
-    act(() => sessions.opened[0].stream.emit("Done."));
-    act(() => sessions.opened[0].stream.exit(1));
-    expect(within(termLayer()).getByText(labels.sessionEnded)).toBeInTheDocument();
-    expect(adapters[0].written).toEqual(["Done."]);
-    expect(adapters[0].dispose).not.toHaveBeenCalled();
-    adapters[0].type("x");
-    expect(sessions.write).not.toHaveBeenCalled();
   });
 
   it("closes the pane through the client after Close and removes it (SRS-FR-029)", async () => {
@@ -252,8 +256,7 @@ describe("Close pane on normal exit (1.2)", () => {
   };
 
   async function startPanes(count: number) {
-    const sessions = fakeSessions();
-    sessions.title = vi.fn(async (id: string) => id);
+    const sessions = fakeSessions({ names: (n) => `p${n}` });
     const ctx = setup([ws("a", "agent-deck")], sessions);
     await newSessionIn(ctx.user, "agent-deck");
     await screen.findByRole("region", { name: "agent-deck · p1" });
@@ -273,7 +276,7 @@ describe("Close pane on normal exit (1.2)", () => {
     expect(sessions.close).toHaveBeenCalledWith("p2");
     await vi.waitFor(() => expect(paneNamed("p2")).toBeNull());
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.queryByText(labels.sessionEnded)).not.toBeInTheDocument();
+    expect(screen.queryByText(labels.stoppedTitle)).not.toBeInTheDocument();
     expect(rectOf("p1")).toEqual([0, 0, 50, 100]);
     expect(rectOf("p3")).toEqual([50, 0, 50, 100]);
     expect(sessions.opened[1].stream.dispose).toHaveBeenCalled();
@@ -309,26 +312,12 @@ describe("Close pane on normal exit (1.2)", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
-  it("keeps the pane with Session ended when closing it after a normal exit fails", async () => {
-    const { sessions } = await startPanes(1);
-    vi.mocked(sessions.close).mockRejectedValueOnce("io");
-    act(() => sessions.opened[0].stream.exit(0));
-    expect(await within(termLayer()).findByText(labels.sessionEnded)).toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveTextContent(labels.closeFailed);
-  });
-
-  it("keeps the pane with Session ended when the process dies from a signal (SRS-FR-028)", async () => {
-    const { sessions } = await startPanes(1);
-    act(() => sessions.opened[0].stream.exit(null));
-    expect(within(termLayer()).getByText(labels.sessionEnded)).toBeInTheDocument();
-    expect(sessions.close).not.toHaveBeenCalled();
-  });
 });
 
 describe("Pane state (4.2 to 4.4)", () => {
   afterEach(() => vi.useRealTimers());
 
-  async function openPane(sessions = fakeSessions({ titles: ["Scaffold Tauri app"] })) {
+  async function openPane(sessions = fakeSessions({ names: ["Scaffold Tauri app"] })) {
     const ctx = setup([ws("a", "agent-deck")], sessions);
     await newSessionIn(ctx.user, "agent-deck");
     await screen.findByTestId("pane-grid");
@@ -341,7 +330,7 @@ describe("Pane state (4.2 to 4.4)", () => {
     const settle = () => act(async () => vi.advanceTimersByTimeAsync(0));
     await settle();
     fireEvent.click(plusOf("agent-deck"));
-    fireEvent.click(within(chooser()).getByRole("button", { name: labels.newSession }));
+    startSession(chooser());
     await settle();
     return { stream: sessions.opened[0].stream };
   }
@@ -351,7 +340,7 @@ describe("Pane state (4.2 to 4.4)", () => {
     const sessions = fakeSessions();
     const { stream } = await openWithFakeClock(sessions);
     const pane = () => within(screen.getByTestId("pane-grid"));
-    expect(pane().getByText(labels.state["Idle"])).toBeInTheDocument();
+    expect(pane().getByText(labels.state["Ready"])).toBeInTheDocument();
     await act(async () => vi.advanceTimersByTimeAsync(4_999));
     expect(pane().queryByText(labels.statusUnavailable)).not.toBeInTheDocument();
     await act(async () => vi.advanceTimersByTimeAsync(1));
@@ -359,30 +348,6 @@ describe("Pane state (4.2 to 4.4)", () => {
     act(() => stream.status({ state: "Running" }));
     expect(pane().queryByText(labels.statusUnavailable)).not.toBeInTheDocument();
     expect(pane().getByText(labels.state["Running"])).toBeInTheDocument();
-  });
-
-  it("refreshes the title every 10 s and stops once the session has ended", async () => {
-    vi.useFakeTimers();
-    const sessions = fakeSessions({ titles: ["Fix login", "Fix login redirect"] });
-    const { stream } = await openWithFakeClock(sessions);
-    expect(sessions.title).toHaveBeenCalledTimes(1);
-    await act(async () => vi.advanceTimersByTimeAsync(9_999));
-    expect(sessions.title).toHaveBeenCalledTimes(1);
-    await act(async () => vi.advanceTimersByTimeAsync(1));
-    expect(sessions.title).toHaveBeenCalledTimes(2);
-    expect(screen.getByRole("region", { name: "agent-deck · Fix login redirect" })).toBeInTheDocument();
-    act(() => stream.exit(1));
-    await act(async () => vi.advanceTimersByTimeAsync(30_000));
-    expect(sessions.title).toHaveBeenCalledTimes(2);
-    expect(screen.getByRole("region", { name: "agent-deck · Fix login redirect" })).toBeInTheDocument();
-  });
-
-  it("never asks for the title of a pane that did not start", async () => {
-    const sessions = fakeSessions({ started: false });
-    setup([ws("a", "agent-deck")], sessions);
-    await newSessionIn(userEvent.setup(), "agent-deck");
-    await screen.findAllByText(labels.startFailed);
-    expect(sessions.title).not.toHaveBeenCalled();
   });
 
   it("leaves no timer behind once its pane is closed", async () => {
@@ -400,27 +365,14 @@ describe("Pane state (4.2 to 4.4)", () => {
     expect(vi.getTimerCount()).toBe(1);
   });
 
-  it("does not refetch the first pane's title when a second pane opens", async () => {
-    const sessions = fakeSessions({ titles: ["Fix login"] });
-    const { user } = await openPane(sessions);
-    await screen.findByRole("region", { name: "agent-deck · Fix login" });
-    expect(sessions.title).toHaveBeenCalledTimes(1);
-    await newSessionIn(user);
-    await vi.waitFor(() => expect(panes()).toHaveLength(2));
-    await act(async () => {});
-    expect(sessions.title).toHaveBeenCalledTimes(2);
-    expect(sessions.title).toHaveBeenNthCalledWith(1, "p1");
-    expect(sessions.title).toHaveBeenNthCalledWith(2, "p2");
-  });
-
   describe("Close Dialog (SRS-FR-100, SRS-FR-027)", () => {
     const dialog = () => screen.getByRole("dialog");
     const titled = () => screen.findByRole("region", { name: "agent-deck · Scaffold Tauri app" });
 
-    it("asks before closing an Idle pane, with three buttons and no warning", async () => {
+    it("asks before closing a Done pane, with three buttons and no warning", async () => {
       const { user, sessions, stream } = await openPane();
       await titled();
-      act(() => stream.status({ state: "Idle" }));
+      promptOnce(stream);
       await user.click(screen.getByRole("button", { name: labels.closePane }));
       expect(dialog()).toHaveAttribute("aria-modal", "true");
       expect(dialog()).toHaveAccessibleName(labels.closeTitle("Scaffold Tauri app"));
@@ -459,7 +411,7 @@ describe("Pane state (4.2 to 4.4)", () => {
     });
 
     it("offers no Trash for a session that has no prompt yet", async () => {
-      const { user } = await openPane(fakeSessions({ title: vi.fn(() => new Promise<string>(() => {})) }));
+      const { user } = await openPane(fakeSessions());
       await user.click(screen.getByRole("button", { name: labels.closePane }));
       expect(within(dialog()).getAllByRole("button").map((b) => b.textContent)).toEqual([labels.cancel, labels.close]);
     });
@@ -485,7 +437,7 @@ describe("Pane state (4.2 to 4.4)", () => {
       const { user, sessions, stream } = await openPane();
       act(() => stream.status({ state: "Running" }));
       await user.click(screen.getByRole("button", { name: labels.closePane }));
-      act(() => stream.status({ state: "Idle" }));
+      act(() => stream.status({ state: "Done" }));
       expect(dialog()).not.toHaveTextContent(labels.sessionBusy);
       expect(sessions.close).not.toHaveBeenCalled();
     });
@@ -525,8 +477,9 @@ describe("Pane state (4.2 to 4.4)", () => {
     });
 
     it("keeps Tab and Shift+Tab inside the dialog across its three buttons (M4)", async () => {
-      const { user } = await openPane();
+      const { user, stream } = await openPane();
       await titled();
+      promptOnce(stream);
       await user.click(screen.getByRole("button", { name: labels.closePane }));
       const [cancel, close, trash] = within(dialog()).getAllByRole("button");
       expect(cancel).toHaveFocus();
@@ -572,7 +525,7 @@ describe("Folder Tree (CR-016)", () => {
   const count = (name: string, n: number, countTone: CountTone) =>
     within(workspaceRow(name)).getByRole("img", { name: labels.folderCount(n, countTone) });
 
-  async function openPane(sessions = fakeSessions({ titles: ["Scaffold Tauri app"] })) {
+  async function openPane(sessions = fakeSessions({ names: ["Scaffold Tauri app"] })) {
     const ctx = setup([ws("a", "agent-deck")], sessions);
     await newSessionIn(ctx.user, "agent-deck");
     await screen.findByRole("region", { name: "agent-deck · Scaffold Tauri app" });
@@ -581,8 +534,8 @@ describe("Folder Tree (CR-016)", () => {
   }
 
   /** `agent-deck` then `mokairo` in the Workspace List, with `perFolder` panes opened in each. */
-  async function twoFolders(perFolder: [number, number], titles: string[]) {
-    const ctx = setup([ws("a", "agent-deck"), ws("m", "mokairo")], fakeSessions({ titles }));
+  async function twoFolders(perFolder: [number, number], names: string[]) {
+    const ctx = setup([ws("a", "agent-deck"), ws("m", "mokairo")], fakeSessions({ names }));
     for (const [i, name] of (["agent-deck", "mokairo"] as const).entries()) {
       for (let k = 0; k < perFolder[i]; k++) await newSessionIn(ctx.user, name);
     }
@@ -615,7 +568,10 @@ describe("Folder Tree (CR-016)", () => {
     const looks = [
       ["Running", "state-icon-busy", ""],
       ["Needs Approval", "state-icon-app", "row-app"],
-      ["Idle", "state-icon-ready", ""],
+      ["Background", "state-icon-busy", ""],
+      ["Done", "state-icon-ready", ""],
+      ["Ready", "state-icon-ready", ""],
+      ["Interrupted", "state-icon-muted", ""],
       ["Error", "state-icon-err", "row-err"],
       ["Ended", "state-icon-muted", ""],
     ] as const;
@@ -628,7 +584,7 @@ describe("Folder Tree (CR-016)", () => {
         if (other === tint) expect(row()).toHaveClass(other);
         else expect(row()).not.toHaveClass(other);
       }
-      // Running is blue and untinted; green belongs to Idle (SRS-FR-032, CR-016).
+      // Running is blue and untinted; green belongs to Done and Ready (SRS-FR-032).
       expect(row()).not.toHaveClass("bg-running-bg");
     }
   });
@@ -661,21 +617,23 @@ describe("Folder Tree (CR-016)", () => {
     expect(button).toHaveAccessibleDescription("14:02 · Edit src/main.rs");
   });
 
-  it("moves mokairo above agent-deck when one of its sessions fails (SRS-FR-052)", async () => {
+  it("moves mokairo above agent-deck when one of its sessions needs approval, not when it fails (SRS-FR-052)", async () => {
     const { streams } = await twoFolders([1, 1], ["Scaffold Tauri app", "Fix login bug"]);
     act(() => streams[0].status({ state: "Running", since }));
     act(() => streams[1].status({ state: "Running", since }));
     expect(order()).toEqual(["agent-deck", "mokairo"]);
 
     act(() => streams[1].status({ state: "Error", since, reason: "overloaded" }));
+    expect(order()).toEqual(["agent-deck", "mokairo"]);
 
+    act(() => streams[1].status({ state: "Needs Approval", since }));
     expect(order()).toEqual(["mokairo", "agent-deck"]);
   });
 
   it("counts what needs the user in red, else the open sessions in grey, on an untinted workspace row (SRS-FR-040)", async () => {
     const { streams } = await twoFolders([2, 3], ["a1", "a2", "m1", "m2", "m3"]);
-    act(() => streams[0].status({ state: "Idle" }));
-    act(() => streams[1].status({ state: "Idle" }));
+    act(() => streams[0].status({ state: "Done" }));
+    act(() => streams[1].status({ state: "Done" }));
     act(() => streams[2].status({ state: "Error", reason: "overloaded" }));
     act(() => streams[3].status({ state: "Needs Approval" }));
     act(() => streams[4].status({ state: "Running" }));
@@ -693,7 +651,7 @@ describe("Folder Tree (CR-016)", () => {
   it("drops the row of an Error pane the user closes (RULE-08)", async () => {
     const listed = { sessions: [{ id: "s1", title: "Scaffold Tauri app", lastActivity: since }], unreadable: 0 };
     const { user, sessions, stream } = await openPane(
-      fakeSessions({ titles: ["Scaffold Tauri app"], list: vi.fn(async () => listed) }),
+      fakeSessions({ names: ["Scaffold Tauri app"], list: vi.fn(async () => listed) }),
     );
     act(() => stream.status({ state: "Error", since, reason: "overloaded" }));
     expect(sessionRow("Scaffold Tauri app")).toHaveClass("row-err");
@@ -702,14 +660,22 @@ describe("Folder Tree (CR-016)", () => {
     await vi.waitFor(() => expect(within(sidebar()).queryByText("Scaffold Tauri app")).not.toBeInTheDocument());
   });
 
-  it("keeps the Error tint after an abnormal exit", async () => {
-    const listed = { sessions: [{ id: "s1", title: "Scaffold Tauri app", lastActivity: since }], unreadable: 0 };
-    const { stream } = await openPane(fakeSessions({ titles: ["Scaffold Tauri app"], list: vi.fn(async () => listed) }));
-    act(() => stream.status({ state: "Running", since }));
-    act(() => stream.status({ state: "Error", since, reason: "exit code 1" }));
+  it("counts a folded workspace's session in the pills under the title (SRS-FR-202)", async () => {
+    const { user, stream } = await openPane();
+    expect(within(sidebar()).queryByRole("list", { name: labels.statusPills })).not.toBeInTheDocument();
+    act(() => stream.status({ state: "Needs Approval", since }));
+    await user.click(within(workspaceRow("agent-deck")).getByRole("button", { name: labels.collapse("agent-deck") }));
+    expect(within(within(sidebar()).getByRole("list", { name: labels.statusPills })).getByText("1 cần duyệt")).toBeInTheDocument();
+  });
+
+  it("shows Bị ngắt without a tint, and a grey count, after an abnormal exit (SRS-FR-200)", async () => {
+    const { stream } = await openPane();
+    act(() => stream.status({ state: "Error", since, reason: "overloaded" }));
+    act(() => stream.status({ state: "Interrupted", since }));
     act(() => stream.exit(1));
-    await vi.waitFor(() => expect(within(sessionRow("Scaffold Tauri app")).getByText("14:02 · mã thoát 1")).toBeInTheDocument());
-    expect(sessionRow("Scaffold Tauri app")).toHaveClass("row-err");
+    await vi.waitFor(() => expect(within(sessionRow("Scaffold Tauri app")).getByText("Bị ngắt")).toBeInTheDocument());
+    expect(sessionRow("Scaffold Tauri app")).not.toHaveClass("row-err");
+    expect(count("agent-deck", 1, "grey")).toHaveTextContent("1");
   });
 
   it("tints neither a session that ended normally nor an untracked pane", async () => {
@@ -724,7 +690,7 @@ describe("Folder Tree (CR-016)", () => {
 
   it("keeps the Status Highlight off the Session Chooser row, which stays Live (SRS-FR-012)", async () => {
     const listed = { sessions: [{ id: "s1", title: "Scaffold Tauri app", lastActivity: since }], unreadable: 0 };
-    const { user, stream } = await openPane(fakeSessions({ titles: ["Scaffold Tauri app"], list: vi.fn(async () => listed) }));
+    const { user, stream } = await openPane(fakeSessions({ names: ["Scaffold Tauri app"], list: vi.fn(async () => listed) }));
     act(() => stream.status({ state: "Needs Approval", since, reason: "Edit src/main.rs" }));
     await openChooser(user);
     await vi.waitFor(() => expect(within(chooserRow("Scaffold Tauri app")).getByText(labels.live)).toBeInTheDocument());
@@ -847,7 +813,7 @@ describe("Session list (2.1, 2.2)", () => {
   it("puts a new session on top as Live and drops the label when its pane closes", async () => {
     vi.spyOn(Date, "now").mockReturnValue(now);
     const list = listing([{ id: "old", title: "Init repo", lastActivity: now - 3_600_000 }]);
-    const sessions = fakeSessions({ list, titles: ["Fix login"] });
+    const sessions = fakeSessions({ list, names: ["Fix login"] });
     const { user } = setup([ws("a", "agent-deck")], sessions);
     await newSessionIn(user, "agent-deck");
     await openChooser(user);
@@ -904,7 +870,7 @@ describe("Session Chooser (CR-016)", () => {
   const grid = () => screen.getByRole("main").parentElement!;
 
   describe("open (3.2 to 3.5)", () => {
-    it("opens from + with the folder name, ×, Phiên mới, Mở lại phiên cũ and the rows newest first (SRS-FR-007 to SRS-FR-009)", async () => {
+    it("opens from + with the folder name, ×, Tên phiên, Mở, Mở lại phiên cũ and the rows newest first (SRS-FR-007 to SRS-FR-009)", async () => {
       vi.spyOn(Date, "now").mockReturnValue(now);
       const list = listOf({ a: three });
       const { user } = setup([ws("a", "agent-deck")], fakeSessions({ list }));
@@ -917,7 +883,8 @@ describe("Session Chooser (CR-016)", () => {
       expect(dialog).toHaveClass("dlg", "w-[440px]");
       expect(dialog.parentElement).toHaveClass("scrim", "items-center", "justify-center");
       expect(within(dialog).getByRole("button", { name: labels.close })).toBeInTheDocument();
-      expect(within(dialog).getByRole("button", { name: labels.newSession })).toHaveClass("send", "rounded-pill", "w-full");
+      expect(nameField(dialog)).toBeInTheDocument();
+      expect(openButton(dialog)).toHaveClass("send", "rounded-pill!");
       expect(within(dialog).getByRole("list", { name: labels.oldSessions })).toHaveClass("bg-canvas", "rounded-group");
       expect(within(dialog).getByText(labels.oldSessions)).toHaveClass("side-label");
       await within(dialog).findByText("Scaffold Tauri app");
@@ -934,7 +901,7 @@ describe("Session Chooser (CR-016)", () => {
     });
 
     it("opens from + on a workspace inside Folder khác (SRS-FR-007)", async () => {
-      const { user } = setup([ws("a", "agent-deck"), ws("m", "mokairo")], fakeSessions({ titles: ["Work"] }));
+      const { user } = setup([ws("a", "agent-deck"), ws("m", "mokairo")], fakeSessions({ names: ["Work"] }));
       await newSessionIn(user, "agent-deck");
       await within(sidebar()).findByRole("button", { name: labels.otherFolders(1) });
       expect(await openChooser(user, "mokairo")).toBeInTheDocument();
@@ -978,15 +945,16 @@ describe("Session Chooser (CR-016)", () => {
       expect(within(skeleton).getAllByRole("listitem")).toHaveLength(4);
       expect(skeleton.querySelector(".skel")).not.toBeNull();
       expect(chooser()).not.toHaveTextContent(/Đang tải/);
-      expect(within(chooser()).getByRole("button", { name: labels.newSession })).toBeInTheDocument();
+      expect(nameField(chooser())).toBeInTheDocument();
     });
 
-    it("says Chưa có phiên nào under Mở lại phiên cũ and still offers Phiên mới (SRS-FR-010)", async () => {
+    it("says Chưa có phiên nào under Mở lại phiên cũ and still offers a new session (SRS-FR-010)", async () => {
       const { user } = setup([ws("a", "agent-deck")], fakeSessions({ list: listOf({}) }));
       await openChooser(user);
       const empty = await within(chooser()).findByText(labels.noSessions);
       expect(within(chooser()).getByText(labels.oldSessions).compareDocumentPosition(empty) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      expect(within(chooser()).getByRole("button", { name: labels.newSession })).toBeInTheDocument();
+      expect(nameField(chooser())).toBeInTheDocument();
+      expect(openButton(chooser())).toBeInTheDocument();
     });
 
     it("lists 8 sessions and says 2 phiên không đọc được (SRS-FR-011)", async () => {
@@ -1000,7 +968,7 @@ describe("Session Chooser (CR-016)", () => {
     it("shows Đang mở in place of the time on an open session's row (SRS-FR-012)", async () => {
       vi.spyOn(Date, "now").mockReturnValue(now);
       const listed = [{ id: "s1", title: "Fix login", lastActivity: now - 2 * 60_000 }];
-      const { user } = setup([ws("a", "agent-deck")], fakeSessions({ titles: ["Fix login"], list: listOf({ a: listed }) }));
+      const { user } = setup([ws("a", "agent-deck")], fakeSessions({ names: ["Fix login"], list: listOf({ a: listed }) }));
       await newSessionIn(user);
       await screen.findByRole("region", { name: "agent-deck · Fix login" });
       await openChooser(user);
@@ -1020,12 +988,10 @@ describe("Session Chooser (CR-016)", () => {
   });
 
   describe("close, focus and open a pane (4.1 to 4.4)", () => {
-    const newSessionOf = () => within(chooser()).getByRole("button", { name: labels.newSession });
-
-    it("puts focus on Phiên mới when it opens and back on + after × (SRS-FR-018, SRS-FR-054)", async () => {
+    it("puts focus on Tên phiên when it opens and back on + after × (SRS-FR-018, SRS-FR-054)", async () => {
       const { user } = setup([ws("a", "agent-deck")], fakeSessions({ list: listOf({ a: three }) }));
       await openChooser(user);
-      expect(newSessionOf()).toHaveFocus();
+      expect(nameField(chooser())).toHaveFocus();
 
       await closeChooser(user);
 
@@ -1077,7 +1043,7 @@ describe("Session Chooser (CR-016)", () => {
       await user.tab({ shift: true });
       expect(close).toHaveFocus();
       await user.tab();
-      expect(newSessionOf()).toHaveFocus();
+      expect(nameField(chooser())).toHaveFocus();
       for (let i = 0; i < 12; i++) {
         await user.tab();
         expect(chooser()).toContainElement(document.activeElement as HTMLElement);
@@ -1092,18 +1058,18 @@ describe("Session Chooser (CR-016)", () => {
       const { user } = setup([ws("a", "agent-deck")]);
       await openChooser(user);
       act(() => within(sidebar()).getByRole("button", { name: labels.addFolder }).focus());
-      expect(newSessionOf()).toHaveFocus();
+      expect(nameField(chooser())).toHaveFocus();
     });
 
-    it("closes and opens a focused pane in that folder on Phiên mới (SRS-FR-018, SRS-FR-014)", async () => {
+    it("closes and opens a focused pane in that folder on Mở (SRS-FR-018, SRS-FR-014)", async () => {
       const { user, sessions } = setup([ws("a", "agent-deck"), ws("m", "mokairo")]);
       await openChooser(user, "mokairo");
 
-      await user.click(within(chooser("mokairo")).getByRole("button", { name: labels.newSession }));
+      startSession(chooser("mokairo"));
 
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
       await screen.findByTestId("pane-grid");
-      expect(sessions.open).toHaveBeenCalledWith("m", 80, 24, undefined);
+      expect(sessions.open).toHaveBeenCalledWith("m", "Fix login", 80, 24, undefined);
       expect(composerOf(panes()[0])).toHaveFocus();
     });
 
@@ -1111,7 +1077,7 @@ describe("Session Chooser (CR-016)", () => {
       const { user, sessions } = setup([ws("a", "agent-deck")]);
       await openChooser(user);
 
-      await user.keyboard("{Enter}");
+      await user.keyboard("Sửa login{Enter}");
 
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
       await screen.findByTestId("pane-grid");
@@ -1122,7 +1088,7 @@ describe("Session Chooser (CR-016)", () => {
       const { user, sessions } = setup([ws("g", "gone", true)]);
       await openChooser(user, "gone");
 
-      await user.click(within(chooser("gone")).getByRole("button", { name: labels.newSession }));
+      startSession(chooser("gone"));
 
       expect(await screen.findByText(labels.folderNotFound)).toBeInTheDocument();
       expect(sessions.open).not.toHaveBeenCalled();
@@ -1131,14 +1097,14 @@ describe("Session Chooser (CR-016)", () => {
     });
 
     it("closes and resumes the clicked row in a focused pane (SRS-FR-013)", async () => {
-      const { user, sessions } = setup([ws("a", "agent-deck")], fakeSessions({ list: listOf({ a: three }), titles: ["Scaffold Tauri app"] }));
+      const { user, sessions } = setup([ws("a", "agent-deck")], fakeSessions({ list: listOf({ a: three }), names: ["Scaffold Tauri app"] }));
       await openChooser(user);
 
       await user.click(await within(chooser()).findByRole("button", { name: /^Scaffold Tauri app/ }));
 
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
       expect(await screen.findByRole("region", { name: "agent-deck · Scaffold Tauri app" })).toBeInTheDocument();
-      expect(sessions.open).toHaveBeenCalledWith("a", 80, 24, "s-a");
+      expect(sessions.open).toHaveBeenCalledWith("a", "Scaffold Tauri app", 80, 24, "s-a");
       expect(composerOf(panes()[0])).toHaveFocus();
     });
 
@@ -1151,13 +1117,13 @@ describe("Session Chooser (CR-016)", () => {
 
       expect(notPrevented).toBe(false);
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-      await vi.waitFor(() => expect(sessions.open).toHaveBeenCalledWith("a", 80, 24, "s-b"));
+      await vi.waitFor(() => expect(sessions.open).toHaveBeenCalledWith("a", "Fix login bug", 80, 24, "s-b"));
       expect(sessions.open).toHaveBeenCalledTimes(1);
     });
 
     it("focuses the pane of an Đang mở row without a second pane (SRS-FR-015, SRS-FR-037)", async () => {
       const listed = [{ id: "s1", title: "Refactor API client", lastActivity: now }];
-      const sessions = fakeSessions({ list: listOf({ a: listed }), titles: ["Refactor API client", "Other"] });
+      const sessions = fakeSessions({ list: listOf({ a: listed }), names: ["Refactor API client", "Other"] });
       const { user } = setup([ws("a", "agent-deck")], sessions);
       await newSessionIn(user);
       await screen.findByRole("region", { name: "agent-deck · Refactor API client" });
@@ -1237,7 +1203,7 @@ describe("Session Chooser (CR-016)", () => {
       expect(sessions.deleteSession).not.toHaveBeenCalled();
     });
 
-    it("moves focus to the next row, else the previous one, else Phiên mới once the deleted row goes (SRS-FR-048)", async () => {
+    it("moves focus to the next row, else the previous one, else Tên phiên once the deleted row goes (SRS-FR-048)", async () => {
       let rows = [...three];
       const { user } = await chooserWith(three, {
         list: vi.fn(async () => ({ sessions: [...rows], unreadable: 0 })),
@@ -1257,7 +1223,7 @@ describe("Session Chooser (CR-016)", () => {
       expect(resumeButton("Scaffold Tauri app")).toHaveFocus();
 
       await deleteAndWait("Scaffold Tauri app");
-      expect(within(chooser()).getByRole("button", { name: labels.newSession })).toHaveFocus();
+      expect(nameField(chooser())).toHaveFocus();
     });
 
     it("shows Không xoá được phiên above the scrim when the move fails (SRS-FR-050)", async () => {
@@ -1318,7 +1284,10 @@ describe("Session Chooser (CR-016)", () => {
         () => closeChooser(user),
         () => user.keyboard("{Escape}"),
         async () => void fireEvent.mouseDown(chooser().parentElement!),
-        () => user.click(within(chooser()).getByRole("button", { name: labels.newSession })),
+        async () => {
+          startSession(chooser());
+          await act(async () => {});
+        },
         () => user.click(within(chooser()).getByRole("button", { name: /^Scaffold Tauri app/ })),
       ];
       for (const close of closers) {
@@ -1351,11 +1320,10 @@ describe("Resume (2.1, 2.2)", () => {
   }
 
   it("opens the session with its id in a focused pane titled after the row", async () => {
-    const title = vi.fn(() => new Promise<string>(() => {}));
-    const { user, sessions } = setup([ws("a", "agent-deck")], fakeSessions({ list: list(), title }));
+    const { user, sessions } = setup([ws("a", "agent-deck")], fakeSessions({ list: list() }));
     await resumeRow(user, "agent-deck", "Scaffold");
     expect(await screen.findByRole("region", { name: "agent-deck · Scaffold Tauri app" })).toBeInTheDocument();
-    expect(sessions.open).toHaveBeenCalledWith("a", 80, 24, SCAFFOLD);
+    expect(sessions.open).toHaveBeenCalledWith("a", "Scaffold Tauri app", 80, 24, SCAFFOLD);
     expect(composerOf(panes()[0])).toHaveFocus();
     expect(panes()).toHaveLength(1);
     await openChooser(user);
@@ -1364,7 +1332,7 @@ describe("Resume (2.1, 2.2)", () => {
   });
 
   it("focuses the pane that already holds the session instead of opening another", async () => {
-    const sessions = fakeSessions({ list: list(), title: vi.fn(async (id: string) => (id === "p1" ? "Scaffold Tauri app" : "Other")) });
+    const sessions = fakeSessions({ list: list(), names: ["Other"] });
     const { user } = setup([ws("a", "agent-deck")], sessions);
     await resumeRow(user, "agent-deck", "Scaffold");
     await screen.findByRole("region", { name: "agent-deck · Scaffold Tauri app" });
@@ -1381,9 +1349,7 @@ describe("Resume (2.1, 2.2)", () => {
   });
 
   it("moves keyboard focus to the pane even when it is already the focused one", async () => {
-    // A title that never answers keeps the row named after the listed session.
-    const title = vi.fn(() => new Promise<string>(() => {}));
-    const { user } = setup([ws("a", "agent-deck")], fakeSessions({ list: list(), title }));
+    const { user } = setup([ws("a", "agent-deck")], fakeSessions({ list: list() }));
     await resumeRow(user, "agent-deck", "Scaffold");
     await screen.findByRole("region", { name: /agent-deck/ });
     await resumeRow(user, "agent-deck", "Scaffold");
@@ -1408,34 +1374,35 @@ describe("Resume (2.1, 2.2)", () => {
   });
 
   it("opens a pane with the Code Mode blocked message and starts nothing when the backend says code_mode_off (SRS-FR-182)", async () => {
-    const sessions = fakeSessions({ list: list(), open: vi.fn(async () => Promise.reject("code_mode_off")) });
+    const sessions = fakeSessions({ list: list(), codeMode: false });
     const { user } = setup([ws("a", "agent-deck")], sessions);
     await resumeRow(user, "agent-deck", "Scaffold");
     expect(await screen.findAllByText(labels.codeModeBlocked)).toHaveLength(2);
     expect(screen.queryByText(labels.openFailed)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: labels.reopen })).not.toBeInTheDocument();
     await closeVia(user);
     await vi.waitFor(() => expect(screen.queryByTestId("pane-grid")).not.toBeInTheDocument());
-    expect(sessions.close).not.toHaveBeenCalled();
+    expect(sessions.book).toEqual([]);
   });
 
   it("keeps one blocked pane when the same session is resumed again with Code Mode still off", async () => {
-    const sessions = fakeSessions({ list: list(), open: vi.fn(async () => Promise.reject("code_mode_off")) });
+    const sessions = fakeSessions({ list: list(), codeMode: false });
     const { user } = setup([ws("a", "agent-deck")], sessions);
     await resumeRow(user, "agent-deck", "Scaffold");
     expect(await screen.findAllByText(labels.codeModeBlocked)).toHaveLength(2);
     await resumeRow(user, "agent-deck", "Scaffold");
-    await vi.waitFor(() => expect(sessions.open).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(sessions.reopenPane).toHaveBeenCalledTimes(1));
+    expect(sessions.open).toHaveBeenCalledTimes(1);
     expect(screen.getAllByRole("region")).toHaveLength(1);
-    expect(screen.getAllByText(labels.codeModeBlocked)).toHaveLength(2);
+    expect(await screen.findAllByText(labels.codeModeBlocked)).toHaveLength(2);
   });
 
-  it("replaces the blocked pane with the real one once the resume succeeds", async () => {
-    const base = fakeSessions({ list: list() });
-    const open = vi.fn<SessionsClient["open"]>(base.open).mockRejectedValueOnce("code_mode_off");
-    const sessions = { ...base, open } as FakeSessions;
+  it("resumes in the blocked pane once Code Mode is on", async () => {
+    const sessions = fakeSessions({ list: list(), codeMode: false });
     const { user } = setup([ws("a", "agent-deck")], sessions);
     await resumeRow(user, "agent-deck", "Scaffold");
     expect(await screen.findAllByText(labels.codeModeBlocked)).toHaveLength(2);
+    sessions.codeMode = true;
     await resumeRow(user, "agent-deck", "Scaffold");
     await vi.waitFor(() => expect(screen.queryByText(labels.codeModeBlocked)).not.toBeInTheDocument());
     expect(screen.getAllByRole("region")).toHaveLength(1);
@@ -1452,7 +1419,7 @@ describe("Resume (2.1, 2.2)", () => {
   it("resumes in the workspace the row belongs to", async () => {
     const { user, sessions } = setup([ws("a", "alpha"), ws("b", "beta")], fakeSessions({ list: list() }));
     await resumeRow(user, "beta", "Scaffold");
-    await vi.waitFor(() => expect(sessions.open).toHaveBeenCalledWith("b", 80, 24, SCAFFOLD));
+    await vi.waitFor(() => expect(sessions.open).toHaveBeenCalledWith("b", "Scaffold Tauri app", 80, 24, SCAFFOLD));
   });
 });
 
@@ -1469,8 +1436,7 @@ describe("Split layout (2.1 to 2.3)", () => {
   };
 
   async function startOne() {
-    const sessions = fakeSessions();
-    sessions.title = vi.fn(async (id: string) => id);
+    const sessions = fakeSessions({ names: (n) => `p${n}` });
     const ctx = setup([ws("a", "agent-deck")], sessions);
     await newSessionIn(ctx.user, "agent-deck");
     await screen.findByRole("region", { name: "agent-deck · p1" });
@@ -1480,7 +1446,7 @@ describe("Split layout (2.1 to 2.3)", () => {
   it("puts the new session to the right of the focused pane and focuses it (SRS-FR-021)", async () => {
     const { user, sessions } = await startOne();
     await newSession(user, "p2");
-    expect(sessions.open).toHaveBeenLastCalledWith("a", 80, 24, undefined);
+    expect(sessions.open).toHaveBeenLastCalledWith("a", "p2", 80, 24, undefined);
     expect(rectOf(paneNamed("p1"))).toEqual([0, 0, 50, 100]);
     expect(rectOf(paneNamed("p2"))).toEqual([50, 0, 50, 100]);
     expect(composerOf(paneNamed("p2"))).toHaveFocus();
@@ -1629,8 +1595,7 @@ describe("Drag a pane (3.1 to 3.3)", () => {
   const header = (title: string) => paneNamed(title).querySelector("header")!;
 
   async function start(count: number) {
-    const sessions = fakeSessions();
-    sessions.title = vi.fn(async (id: string) => id);
+    const sessions = fakeSessions({ names: (n) => `p${n}` });
     const ctx = setup([ws("a", "agent-deck")], sessions);
     await newSessionIn(ctx.user, "agent-deck");
     await screen.findByRole("region", { name: "agent-deck · p1" });
@@ -1741,165 +1706,6 @@ describe("Drag a pane (3.1 to 3.3)", () => {
   });
 });
 
-describe("Reopen panes at launch (2.2 to 2.4)", () => {
-  const paneNamed = (title: string) => screen.getByRole("region", { name: `agent-deck · ${title}` });
-  const wrapper = (title: string) => paneNamed(title).parentElement!;
-  const rectOf = (title: string) => {
-    const { left, top, width, height } = wrapper(title).style;
-    return [left, top, width, height].map((v) => Math.round(parseFloat(v)));
-  };
-  const titledSessions = () => {
-    const sessions = fakeSessions();
-    sessions.title = vi.fn(async (id: string) => id);
-    return sessions;
-  };
-  const remembered = () => Object.values(readSnapshot()?.panes ?? {}).map((p) => p.sessionId);
-
-  async function firstLaunch(count: number, sessions = titledSessions()) {
-    const ctx = setup([ws("a", "agent-deck")], sessions);
-    await newSessionIn(ctx.user, "agent-deck");
-    await screen.findByRole("region", { name: "agent-deck · p1" });
-    for (let n = 2; n <= count; n++) {
-      await newSessionIn(ctx.user);
-      await screen.findByRole("region", { name: `agent-deck · p${n}` });
-    }
-    return ctx;
-  }
-
-  function relaunch(items = [ws("a", "agent-deck")], sessions = titledSessions()) {
-    cleanup();
-    return setup(items, sessions);
-  }
-
-  function saved(panes: Record<string, string>, layout: Snapshot["layout"]) {
-    writeSnapshot({
-      version: 1,
-      layout,
-      panes: Object.fromEntries(
-        Object.entries(panes).map(([id, workspaceId]) => [id, { workspaceId, sessionId: `old-${id}`, title: `Saved ${id}` }]),
-      ),
-    });
-  }
-  const row = (a: string, b: string, c?: string): Snapshot["layout"] => {
-    const tail: Snapshot["layout"] = c ? { split: "right", ratio: 0.5, first: { pane: b }, second: { pane: c } } : { pane: b };
-    return { split: "right", ratio: 0.5, first: { pane: a }, second: tail };
-  };
-
-  it("remembers the panes as they open, resize and close (SRS-FR-084)", async () => {
-    const { user } = await firstLaunch(2);
-    await vi.waitFor(() => expect(remembered()).toEqual(["s1", "s2"]));
-
-    vi.spyOn(screen.getByTestId("pane-grid"), "getBoundingClientRect").mockReturnValue(GRID);
-    const divider = screen.getByRole("separator");
-    fireEvent.pointerDown(divider, { clientX: 600, pointerId: 1 });
-    fireEvent.pointerMove(divider, { clientX: 360, pointerId: 1 });
-    fireEvent.pointerUp(divider, { clientX: 360, pointerId: 1 });
-    expect(readSnapshot()!.layout).toMatchObject({ split: "right", ratio: 0.3 });
-
-    await closeVia(user, labels.close, paneNamed("p2"));
-    await vi.waitFor(() => expect(remembered()).toEqual(["s1"]));
-  });
-
-  it("remembers the session Claude Code moved to after /clear (SRS-FR-084)", async () => {
-    const sessions = titledSessions();
-    await firstLaunch(1, sessions);
-    await vi.waitFor(() => expect(remembered()).toEqual(["s1"]));
-    act(() => sessions.opened[0].stream.session("after-clear"));
-    expect(remembered()).toEqual(["after-clear"]);
-  });
-
-  it("does not remember a new session that never got a prompt, nor an ended one (SRS-FR-084)", async () => {
-    const sessions = fakeSessions({ titles: ["(untitled)"] });
-    const { user } = setup([ws("a", "agent-deck")], sessions);
-    await newSessionIn(user, "agent-deck");
-    await vi.waitFor(() => expect(sessions.title).toHaveBeenCalled());
-    expect(readSnapshot()).toBeNull();
-
-    act(() => sessions.opened[0].stream.status({ state: "Running" }));
-    expect(remembered()).toEqual(["s1"]);
-    act(() => sessions.opened[0].stream.exit(1));
-    expect(readSnapshot()).toBeNull();
-  });
-
-  it("keeps the saved panes while the folder list has not loaded", async () => {
-    saved({ x1: "a" }, { pane: "x1" });
-    const before = localStorage.getItem("adOpenPanes");
-    const client = workspacesClient([]);
-    client.list = vi.fn(() => new Promise<Workspace[]>(() => {}));
-    render(<App workspaces={client} sessions={fakeSessions()} createTerminal={() => fakeAdapter()} />);
-    await act(async () => {});
-    expect(localStorage.getItem("adOpenPanes")).toBe(before);
-  });
-
-  it("resumes the remembered sessions in their places, unmaximized and without a shell (SRS-FR-085)", async () => {
-    const first = await firstLaunch(2);
-    vi.spyOn(screen.getByTestId("pane-grid"), "getBoundingClientRect").mockReturnValue(GRID);
-    const divider = screen.getByRole("separator");
-    fireEvent.pointerDown(divider, { clientX: 600, pointerId: 1 });
-    fireEvent.pointerMove(divider, { clientX: 360, pointerId: 1 });
-    fireEvent.pointerUp(divider, { clientX: 360, pointerId: 1 });
-    await first.user.click(viewItem(paneNamed("p1"), labels.views.shell));
-    await first.user.click(within(paneNamed("p2")).getByRole("button", { name: labels.maximizePane }));
-
-    const { sessions } = relaunch();
-
-    await screen.findByRole("region", { name: "agent-deck · p2" });
-    expect(vi.mocked(sessions.open).mock.calls.map((c) => c[3])).toEqual(["s1", "s2"]);
-    expect(rectOf("p1")).toEqual([0, 0, 30, 100]);
-    expect(rectOf("p2")).toEqual([30, 0, 70, 100]);
-    expect(wrapper("p2")).not.toHaveClass("fixed");
-    expect(sessions.openShell).not.toHaveBeenCalled();
-    expect(paneNamed("p2")).toHaveClass("pane-focus");
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  });
-
-  it("keeps a session the backend refuses for Code Mode as a blocked pane at launch (SRS-FR-182)", async () => {
-    saved({ x1: "a" }, { pane: "x1" });
-    const sessions = titledSessions();
-    sessions.open = vi.fn(async () => Promise.reject("code_mode_off")) as typeof sessions.open;
-    relaunch([ws("a", "agent-deck")], sessions);
-
-    expect(await screen.findAllByText(labels.codeModeBlocked)).toHaveLength(2);
-    expect(screen.getAllByRole("region")).toHaveLength(1);
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    await vi.waitFor(() => expect(Object.values(readSnapshot()!.panes)).toEqual([
-      { workspaceId: "a", sessionId: "old-x1", title: "Saved x1" },
-    ]));
-  });
-
-  it("leaves out the pane of a missing folder and reports it (SRS-FR-086)", async () => {
-    saved({ x1: "a", x2: "b", x3: "a" }, row("x1", "x2", "x3"));
-    const { sessions } = relaunch([ws("a", "agent-deck"), ws("b", "mokairo", true)]);
-
-    expect(await screen.findByRole("alert")).toHaveTextContent(labels.reopenFailed(1));
-    expect(vi.mocked(sessions.open).mock.calls.map((c) => c[3])).toEqual(["old-x1", "old-x3"]);
-    await screen.findByRole("region", { name: "agent-deck · p2" });
-    expect(rectOf("p1")).toEqual([0, 0, 50, 100]);
-    expect(rectOf("p2")).toEqual([50, 0, 50, 100]);
-  });
-
-  it("counts a folder no longer in the list and a session that cannot be resumed (SRS-FR-086)", async () => {
-    saved({ x1: "a", x2: "gone", x3: "a" }, row("x1", "x2", "x3"));
-    const sessions = titledSessions();
-    vi.mocked(sessions.open).mockRejectedValueOnce("invalid_session");
-    relaunch([ws("a", "agent-deck")], sessions);
-
-    expect(await screen.findByRole("alert")).toHaveTextContent(labels.reopenFailed(2));
-    await screen.findByRole("region", { name: "agent-deck · p1" });
-    expect(rectOf("p1")).toEqual([0, 0, 100, 100]);
-  });
-
-  it("counts a session whose Claude Code does not start and closes its pane (SRS-FR-086)", async () => {
-    saved({ x1: "a", x2: "a" }, row("x1", "x2"));
-    const sessions = fakeSessions({ started: false });
-    relaunch([ws("a", "agent-deck")], sessions);
-
-    expect(await screen.findByRole("alert")).toHaveTextContent(labels.reopenFailed(2));
-    expect(sessions.close).toHaveBeenCalledTimes(2);
-    expect(screen.queryByTestId("pane-grid")).not.toBeInTheDocument();
-  });
-});
-
 describe("Maximize pane (2.1 to 2.4)", () => {
   const paneNamed = (title: string) => screen.getByRole("region", { name: `agent-deck · ${title}` });
   const wrapper = (title: string) => paneNamed(title).parentElement!;
@@ -1907,8 +1713,7 @@ describe("Maximize pane (2.1 to 2.4)", () => {
   const styleOf = (title: string) => wrapper(title).getAttribute("style");
 
   async function threePanes() {
-    const sessions = fakeSessions();
-    sessions.title = vi.fn(async (id: string) => id);
+    const sessions = fakeSessions({ names: (n) => `p${n}` });
     const ctx = setup([ws("a", "agent-deck")], sessions);
     await newSessionIn(ctx.user, "agent-deck");
     await screen.findByRole("region", { name: "agent-deck · p1" });
@@ -1959,8 +1764,7 @@ describe("Maximize pane (2.1 to 2.4)", () => {
   });
 
   it("keeps an error toast above the maximized pane", async () => {
-    const sessions = fakeSessions();
-    sessions.title = vi.fn(async (id: string) => id);
+    const sessions = fakeSessions({ names: (n) => `p${n}` });
     const ctx = setup([ws("a", "agent-deck")], sessions);
     await newSessionIn(ctx.user, "agent-deck");
     await screen.findByRole("region", { name: "agent-deck · p1" });
@@ -1969,7 +1773,7 @@ describe("Maximize pane (2.1 to 2.4)", () => {
 
     // The Sidebar is inert under the maximized pane; jsdom ignores inert, so the + is clicked directly.
     fireEvent.click(plusOf("agent-deck"));
-    await ctx.user.click(within(chooser()).getByRole("button", { name: labels.newSession }));
+    startSession(chooser());
 
     const toast = await screen.findByRole("alert");
     expect(wrapper("p1")).toHaveClass("z-10");
@@ -2011,7 +1815,7 @@ describe("Maximize pane (2.1 to 2.4)", () => {
 
     // Clicked directly, as jsdom ignores inert: the guard must hold whatever starts the session.
     fireEvent.click(plusOf("agent-deck"));
-    await user.click(within(chooser()).getByRole("button", { name: labels.newSession }));
+    startSession(chooser());
 
     await screen.findByRole("region", { name: "agent-deck · p4" });
     expect(wrapper("p1")).not.toHaveClass("fixed");
@@ -2366,7 +2170,7 @@ describe("Jump from the Folder Tree (2.3)", () => {
 
   async function twoPanesSecondAsking() {
     const listed = { sessions: [{ id: "old", title: "Old work", lastActivity: 1 }], unreadable: 0 };
-    const sessions = fakeSessions({ titles: ["First", "Second"], list: vi.fn(async () => listed) });
+    const sessions = fakeSessions({ names: ["First", "Second"], list: vi.fn(async () => listed) });
     const ctx = setup([ws("a", "agent-deck")], sessions);
     await newSessionIn(ctx.user, "agent-deck");
     await newSessionIn(ctx.user);
@@ -2411,7 +2215,7 @@ describe("Jump from the Folder Tree (2.3)", () => {
     expect(rowButton("Second")).toHaveClass("focus-visible:ring-2");
   });
 
-  it("jumps from an Idle row too (SRS-FR-037)", async () => {
+  it("jumps from a Done row too (SRS-FR-037)", async () => {
     const { user, adapters } = await twoPanesSecondAsking();
     fireEvent.focus(panes()[1]);
     const calls = vi.mocked(adapters[0].focus).mock.calls.length;
@@ -2427,7 +2231,7 @@ describe("Row Focus Mark (2.3)", () => {
   const marked = () => [...sidebar().querySelectorAll(".side-on")];
 
   async function twoIdlePanes() {
-    const sessions = fakeSessions({ titles: ["First", "Second"] });
+    const sessions = fakeSessions({ names: ["First", "Second"] });
     const ctx = setup([ws("a", "agent-deck")], sessions);
     await newSessionIn(ctx.user, "agent-deck");
     await newSessionIn(ctx.user);
@@ -2447,7 +2251,7 @@ describe("Row Focus Mark (2.3)", () => {
     expect(sessionRow("First")).not.toHaveAttribute("aria-current");
   });
 
-  it("keeps the yellow tint of a Needs Approval row under the iris bar (SRS-FR-099)", async () => {
+  it("keeps the yellow tint of a Needs Approval row under the accent bar (SRS-FR-099)", async () => {
     const { sessions } = await twoIdlePanes();
     act(() => sessions.opened[0].stream.status({ state: "Needs Approval" }));
 
@@ -2467,7 +2271,7 @@ describe("Row Focus Mark (2.3)", () => {
     expect(marked()).toEqual([sessionRow("First")]);
   });
 
-  it("draws the mark as a 3px iris bar on the left edge with no fill of its own (SRS-FR-099, CR-020)", () => {
+  it("draws the mark as a 3px accent bar on the left edge with no fill of its own (SRS-FR-099, CR-020)", () => {
     const rule = indexCss.match(/\.side-on\s*\{([^}]*)\}/)?.[1] ?? "";
     expect(rule).toMatch(/box-shadow:\s*inset 3px 0 0 var\(--row-focus\)/);
     expect(rule).not.toMatch(/background/);
@@ -2496,7 +2300,7 @@ describe("Delete a session (2.2 to 2.4)", () => {
       { id: "keep", title: "Init repo", lastActivity: 1 },
     ];
     const sessions = fakeSessions({
-      titles: ["Live work"],
+      names: ["Live work"],
       list: vi.fn(async () => ({ sessions: [...rows], unreadable: 0 })),
       deleteSession: vi.fn(async (_ws: string, id: string) => {
         rows = rows.filter((r) => r.id !== id);
@@ -2509,10 +2313,11 @@ describe("Delete a session (2.2 to 2.4)", () => {
     return { ...ctx, drop: (id: string) => (rows = rows.filter((r) => r.id !== id)) };
   }
 
-  /** "Phiên mới" in the open chooser; with `reopen`, the chooser again once the pane runs "Live work". */
+  /** A new session from the open chooser; with `reopen`, the chooser again once the pane runs "Live work". */
   async function startLiveWork(user: ReturnType<typeof userEvent.setup>, reopen = true) {
-    await user.click(within(chooser()).getByRole("button", { name: labels.newSession }));
+    startSession(chooser());
     await screen.findByRole("region", { name: "agent-deck · Live work" });
+    promptOnce(onScreen!.opened[0].stream);
     if (!reopen) return;
     await openChooser(user);
     await within(chooser()).findByText("Live work");
@@ -2715,7 +2520,7 @@ describe("Delete selected sessions (1.1, 1.2)", () => {
       { id: "s-c", title: "Init repo", lastActivity: 1 },
     ];
     const sessions = fakeSessions({
-      titles: ["Live work"],
+      names: ["Live work"],
       list: vi.fn(async (workspaceId: string) => ({ sessions: workspaceId === "a" ? [...rows] : [], unreadable: 0 })),
       deleteSession: vi.fn(async (_ws: string, id: string) => {
         rows = rows.filter((r) => r.id !== id);
@@ -2774,7 +2579,7 @@ describe("Delete selected sessions (1.1, 1.2)", () => {
 
   it("closes the open one and deletes each selected session in turn (SRS-FR-077, SRS-FR-078)", async () => {
     const { user, sessions } = await folderWithSessions();
-    await user.click(within(chooser()).getByRole("button", { name: labels.newSession }));
+    startSession(chooser());
     await screen.findByRole("region", { name: "agent-deck · Live work" });
     await openChooser(user);
     await within(chooser()).findByText("Live work");
@@ -2885,7 +2690,7 @@ describe("Delete selected sessions (1.1, 1.2)", () => {
 describe("Diagnostics report (2.1)", () => {
   afterEach(() => vi.useRealTimers());
 
-  it("reports terminals, title timers and live panes to the diagnostic log every minute", async () => {
+  it("reports its terminals to the diagnostic log every minute", async () => {
     vi.useFakeTimers();
     const diag = { log: vi.fn(async () => {}), report: vi.fn(async () => {}) };
     const sessions = fakeSessions();
@@ -2893,16 +2698,16 @@ describe("Diagnostics report (2.1)", () => {
     const settle = () => act(async () => vi.advanceTimersByTimeAsync(0));
     await settle();
     fireEvent.click(plusOf("agent-deck"));
-    fireEvent.click(within(chooser()).getByRole("button", { name: labels.newSession }));
+    startSession(chooser());
     await settle();
 
     expect(diag.report).not.toHaveBeenCalled();
     await act(async () => vi.advanceTimersByTimeAsync(60_000));
-    expect(diag.report).toHaveBeenLastCalledWith({ terminals: 1, expectedTerminals: 1, titleTimers: 1, livePanes: 1 });
+    expect(diag.report).toHaveBeenLastCalledWith({ terminals: 1, expectedTerminals: 1 });
 
     act(() => sessions.opened[0].stream.exit(1));
     await act(async () => vi.advanceTimersByTimeAsync(60_000));
-    expect(diag.report).toHaveBeenLastCalledWith({ terminals: 1, expectedTerminals: 1, titleTimers: 0, livePanes: 0 });
+    expect(diag.report).toHaveBeenLastCalledWith({ terminals: 1, expectedTerminals: 1 });
   });
 });
 
@@ -2979,10 +2784,11 @@ describe("Stashed Sessions (CR-011)", () => {
     expect(within(sidebar()).getByText(labels.stashedCount(2))).toBeInTheDocument();
   });
 
-  async function openPane(sessions = fakeSessions({ titles: ["Fix login bug"] }), title = "Fix login bug") {
+  async function openPane(sessions = fakeSessions({ names: ["Fix login bug"] }), prompted = true) {
     const ctx = setup([ws("a", "agent-deck")], sessions);
     await newSessionIn(ctx.user, "agent-deck");
-    await screen.findByRole("region", { name: `agent-deck · ${labels.title(title)}` });
+    await screen.findByRole("region", { name: "agent-deck · Fix login bug" });
+    if (prompted) promptOnce(sessions.opened[0].stream);
     return { ...ctx, stream: sessions.opened[0].stream };
   }
   const stashButton = () => screen.getByRole("button", { name: labels.stashSession });
@@ -2999,7 +2805,7 @@ describe("Stashed Sessions (CR-011)", () => {
   });
 
   it("disables Stash while the session has no history yet (SRS-FR-103)", async () => {
-    const { user, sessions } = await openPane(fakeSessions({ title: vi.fn(() => new Promise<string>(() => {})) }), "(untitled)");
+    const { user, sessions } = await openPane(undefined, false);
     expect(stashButton()).toBeDisabled();
     await user.click(stashButton());
     expect(sessions.close).not.toHaveBeenCalled();
@@ -3008,7 +2814,7 @@ describe("Stashed Sessions (CR-011)", () => {
 
   it("closes an idle pane without the Close Dialog and stashes its session (SRS-FR-104)", async () => {
     const { user, sessions, stream } = await openPane();
-    act(() => stream.status({ state: "Idle" }));
+    act(() => stream.status({ state: "Done" }));
     await user.click(stashButton());
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     await vi.waitFor(() => expect(screen.queryByRole("region", { name: "agent-deck · Fix login bug" })).not.toBeInTheDocument());
@@ -3019,7 +2825,7 @@ describe("Stashed Sessions (CR-011)", () => {
   });
 
   it("does not stash a pane whose close failed", async () => {
-    const { user } = await openPane(fakeSessions({ titles: ["Fix login bug"], close: vi.fn(async () => Promise.reject("io")) }));
+    const { user } = await openPane(fakeSessions({ names: ["Fix login bug"], close: vi.fn(async () => Promise.reject("io")) }));
     await user.click(stashButton());
     await screen.findByText(new RegExp(labels.closeFailed));
     expect(screen.getByRole("region", { name: "agent-deck · Fix login bug" })).toBeInTheDocument();
@@ -3044,7 +2850,7 @@ describe("Stashed Sessions (CR-011)", () => {
 
   it("asks before stashing a pane whose shell runs a command (SRS-FR-105)", async () => {
     const { user } = await openPane(
-      fakeSessions({ titles: ["Fix login bug"], shellActivity: vi.fn(async () => ({ busy: true, command: "npm run dev" })) }),
+      fakeSessions({ names: ["Fix login bug"], shellActivity: vi.fn(async () => ({ busy: true, command: "npm run dev" })) }),
     );
     await user.click(viewItem(panes()[0], labels.views.shell));
     await user.click(stashButton());
@@ -3054,10 +2860,10 @@ describe("Stashed Sessions (CR-011)", () => {
 
   it("resumes a stashed session in a new pane and drops its row (SRS-FR-108, SRS-FR-109)", async () => {
     seed(stashed("old-1", "Fix login bug"));
-    const { user, sessions } = setup([ws("a", "agent-deck")], fakeSessions({ titles: ["Fix login bug"], list: onDisk("old-1") }));
+    const { user, sessions } = setup([ws("a", "agent-deck")], fakeSessions({ names: ["Fix login bug"], list: onDisk("old-1") }));
     await user.click(await within(stashList()).findByRole("button", { name: /^Fix login bug/ }));
     expect(await screen.findByRole("region", { name: "agent-deck · Fix login bug" })).toBeInTheDocument();
-    expect(sessions.open).toHaveBeenCalledWith("a", expect.any(Number), expect.any(Number), "old-1");
+    expect(sessions.open).toHaveBeenCalledWith("a", "Fix login bug", expect.any(Number), expect.any(Number), "old-1");
     expectNoStashGroup();
     // useStash writes storage in an effect, which React may run after this render.
     await vi.waitFor(() => expect(stored()).toEqual([]));
@@ -3093,7 +2899,7 @@ describe("Stashed Sessions (CR-011)", () => {
   it("drops the row when the session is resumed from the Session Chooser (SRS-FR-109)", async () => {
     seed(stashed("old-1", "Fix login bug"));
     const list = vi.fn(async () => ({ sessions: [{ id: "old-1", title: "Fix login bug", lastActivity: 1 }], unreadable: 0 }));
-    const { user } = setup([ws("a", "agent-deck")], fakeSessions({ list, titles: ["Fix login bug"] }));
+    const { user } = setup([ws("a", "agent-deck")], fakeSessions({ list, names: ["Fix login bug"] }));
     await openChooser(user);
     await user.click(await within(chooser()).findByRole("button", { name: /^Fix login bug/ }));
     await screen.findByRole("region", { name: "agent-deck · Fix login bug" });
@@ -3168,7 +2974,7 @@ describe("No Status Summary (CR-014)", () => {
   const since = new Date(2026, 9, 16, 14, 2).getTime();
 
   async function openPanes(count: number) {
-    const sessions = fakeSessions({ titles: ["First", "Second", "Third"] });
+    const sessions = fakeSessions({ names: ["First", "Second", "Third"] });
     const ctx = setup([ws("a", "agent-deck")], sessions);
     await newSessionIn(ctx.user, "agent-deck");
     for (let n = 2; n <= count; n++) {
@@ -3222,7 +3028,7 @@ describe("No Status Summary (CR-014)", () => {
 
 describe("Confirm dialog focus", () => {
   it("returns focus to the pane on Cancel", async () => {
-    const sessions = fakeSessions({ titles: ["First"] });
+    const sessions = fakeSessions({ names: ["First"] });
     const { user } = setup([ws("a", "agent-deck")], sessions);
     await newSessionIn(user, "agent-deck");
     await within(sidebar()).findByText("First");
@@ -3241,7 +3047,7 @@ describe("Vietnamese labels (SRS-NFR-008)", () => {
   // The English originals of SRS section 7 › Bảng nhãn, plus the other words the app used to show.
   const ENGLISH = [
     "Add Folder", "Remove", "New Session", "Resume", "Delete", "Stash", "Maximize", "Restore", "Cancel", "Close",
-    "Missing", "Live", "Running", "Needs Approval", "Idle", "Error", "Ended", "Status unavailable", "untitled",
+    "Missing", "Live", "Running", "Needs Approval", "Idle", "Background", "Done", "Ready", "Interrupted", "Error", "Ended", "Status unavailable", "untitled",
     "No sessions yet", "could not be read", "Folder not found", "could not be started", "still running", "Session ended",
     "Trash", "Select all", "Delete selected", "could not be reopened", "Folders", "Active Sessions", "Stashed Sessions",
     "No folders yet", "No open sessions", "Session history", "Workspaces", "sidebar", "Not started", "need you",
@@ -3268,7 +3074,6 @@ describe("Vietnamese labels (SRS-NFR-008)", () => {
 
   it("shows no English label with the Session Chooser, an open pane and the Close Dialog", async () => {
     const sessions = fakeSessions({
-      titles: ["(untitled)"],
       list: vi.fn(async () => ({ sessions: [{ id: "old", title: "Viết BRD", lastActivity: Date.now() - 120_000 }], unreadable: 1 })),
     });
     const { user } = setup([ws("a", "agent-deck"), ws("b", "cũ", true)], sessions);
@@ -3276,7 +3081,7 @@ describe("Vietnamese labels (SRS-NFR-008)", () => {
     await within(chooser()).findByText("Viết BRD");
     expectNoEnglish();
 
-    await user.click(within(chooser()).getByRole("button", { name: labels.newSession }));
+    startSession(chooser());
     await screen.findByTestId("pane-grid");
     act(() => sessions.opened[0].stream.status({ state: "Running" }));
     expectNoEnglish();
@@ -3292,8 +3097,7 @@ describe("Floating cards on a canvas (app-theme, SC-1)", () => {
   const rule = (selector: string) => indexCss.match(new RegExp(`${selector.replace(/[.:]/g, "\\$&")}\\s*\\{([^}]*)\\}`))?.[1] ?? "";
 
   async function twoPanes() {
-    const sessions = fakeSessions();
-    sessions.title = vi.fn(async (id: string) => id);
+    const sessions = fakeSessions({ names: (n) => `p${n}` });
     const ctx = setup([ws("a", "agent-deck")], sessions);
     await newSessionIn(ctx.user);
     await screen.findByRole("region", { name: "agent-deck · p1" });
@@ -3374,7 +3178,7 @@ describe("View Switch (CR-016)", () => {
 
   /** `count` panes, each switched from Chat, where it opens, to Term unless `inTerm` is false. */
   async function start(count: number, sessions = fakeSessions(), inTerm = true) {
-    sessions.title = vi.fn(async (id: string) => id);
+    sessions.nextName = () => `p${sessions.opened.length + 1}`;
     const ctx = setup([ws("a", "agent-deck")], sessions);
     for (let n = 1; n <= count; n++) {
       await newSessionIn(ctx.user);
@@ -3415,14 +3219,10 @@ describe("View Switch (CR-016)", () => {
 
   it("reopens panes in Chat without a shell after a relaunch (SRS-FR-085, SRS-FR-147)", async () => {
     const { user } = await start(1);
-    await vi.waitFor(() => expect(readSnapshot()).not.toBeNull());
     await user.click(viewItem(paneNamed("p1"), labels.views.shell));
     await vi.waitFor(() => expect(pressed("p1")).toEqual([labels.views.shell]));
 
-    cleanup();
-    const sessions = fakeSessions();
-    sessions.title = vi.fn(async (id: string) => id);
-    setup([ws("a", "agent-deck")], sessions);
+    const sessions = relaunch();
 
     await screen.findByRole("region", { name: "agent-deck · p1" });
     expect(pressed("p1")).toEqual([labels.views.chat]);
@@ -3535,8 +3335,7 @@ describe("Chat view (CR-016)", () => {
 
   /** Panes switched to Term, so each test chooses Chat itself. */
   async function start(count = 1) {
-    const sessions = fakeSessions();
-    sessions.title = vi.fn(async (id: string) => id);
+    const sessions = fakeSessions({ names: (n) => `p${n}` });
     const ctx = setup([ws("a", "agent-deck")], sessions);
     for (let n = 1; n <= count; n++) {
       await newSessionIn(ctx.user);
@@ -3625,7 +3424,7 @@ describe("Chat view (CR-016)", () => {
     expect(sessions.write).toHaveBeenCalledWith("p1", "y");
   });
 
-  it("shows the Activity Bar while Running and keeps it on Idle only while background work runs (SRS-FR-152, SRS-FR-189)", async () => {
+  it("shows the Activity Bar while Running and keeps it in Background, not in Done (SRS-FR-152, SRS-FR-189)", async () => {
     const { user, stream } = await start();
     await user.click(viewItem(paneNamed("p1"), labels.views.chat));
     const bar = () => within(layerOf(chatLog("p1")) as HTMLElement).queryByRole("status");
@@ -3635,9 +3434,9 @@ describe("Chat view (CR-016)", () => {
     act(() => stream.status({ state: "Running" }));
     act(() => stream.activity({ tool: "Bash", arg: "npm test", context: 42, shells: 1, subagents: 2, monitors: 0, workflows: 0 }));
     expect(bar()).toHaveTextContent("Bash npm test · 42% context · 1 shell · 2 subagent");
-    act(() => stream.status({ state: "Idle" }));
+    act(() => stream.status({ state: "Background" }));
     expect(bar()).toHaveTextContent(/^42% context · 1 shell · 2 subagent$/);
-    act(() => stream.activity(idle));
+    act(() => stream.status({ state: "Done" }));
     expect(bar()).toBeNull();
   });
 
@@ -3688,10 +3487,11 @@ describe("Composer (CR-016)", () => {
   const sendOf = (title = "p1") => within(paneNamed(title)).getByRole("button", { name: labels.send });
   const stopOf = (title = "p1") => within(paneNamed(title)).queryByRole("button", { name: labels.stop });
   const reads = (text: string, title = "p1") => vi.waitFor(() => expect(composer(title)).toHaveAttribute("placeholder", text));
-  const SENT = "\x1b[200~chạy lại test\x1b[201~\r";
+  const running = (sideCommands = true) => ({ ready: false, reason: "running", sideCommands }) as const;
+  const locked = (reason: "approval" | "unrecognized" | "ended") => ({ ready: false, reason }) as const;
 
   async function start(count = 1, sessions = fakeSessions()) {
-    sessions.title = vi.fn(async (id: string) => id);
+    sessions.nextName = () => `p${sessions.opened.length + 1}`;
     const ctx = setup([ws("a", "agent-deck")], sessions);
     for (let n = 1; n <= count; n++) {
       await newSessionIn(ctx.user);
@@ -3700,85 +3500,93 @@ describe("Composer (CR-016)", () => {
     return { ...ctx, stream: sessions.opened[0].stream };
   }
 
-  /** Panes whose session terminals show Claude Code's empty input box. */
+  /** Panes the backend reads as Input Ready. */
   async function ready(count = 1, sessions = fakeSessions()) {
     const ctx = await start(count, sessions);
-    for (let n = 0; n < count; n++) act(() => ctx.adapters[n].showScreen(claude.idle));
+    for (let n = 0; n < count; n++) act(() => sessions.opened[n].stream.input({ ready: true }));
     for (let n = 1; n <= count; n++) await reads(labels.composerPlaceholder, `p${n}`);
     return ctx;
   }
 
-  it("sends exactly the typed prompt as one pasted, submitted write and empties (SC-1, SRS-FR-154)", async () => {
+  it("sends exactly the typed prompt through the backend and empties (SC-1, SRS-FR-154)", async () => {
     const { user, sessions, stream } = await ready();
     await user.type(composer(), "chạy lại test{Enter}");
-    expect(sessions.write).toHaveBeenCalledTimes(1);
-    expect(sessions.write).toHaveBeenCalledWith("p1", SENT);
+    expect(sessions.sendPrompt).toHaveBeenCalledTimes(1);
+    expect(sessions.sendPrompt).toHaveBeenCalledWith("p1", "chạy lại test");
+    expect(sessions.write).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(composer()).toHaveValue(""));
     act(() => stream.status({ state: "Running" }));
     expect(stopOf()).not.toBeNull();
   });
 
+  it("reads unrecognized until the backend tells the readiness (SRS-FR-155)", async () => {
+    const { user, sessions } = await start();
+    expect(composer()).toHaveAttribute("placeholder", labels.composerLockUnrecognized);
+    await user.type(composer(), "chạy lại test{Enter}");
+    expect(sessions.sendPrompt).not.toHaveBeenCalled();
+  });
+
+  it("does not read Claude Code's screen itself (SRS-FR-203)", async () => {
+    const { adapters } = await ready();
+    act(() => adapters[0].showScreen(claude.permission));
+    await act(async () => {});
+    expect(composer()).toHaveAttribute("placeholder", labels.composerPlaceholder);
+  });
+
   it("sends /btw while a turn runs and keeps a normal prompt (SC-1, SC-3, SRS-FR-188)", async () => {
-    const { user, sessions, stream, adapters } = await ready();
-    act(() => adapters[0].showScreen(claude.running));
+    const { user, sessions, stream } = await ready();
+    act(() => stream.input(running()));
     act(() => stream.status({ state: "Running" }));
     await vi.waitFor(() => expect(stopOf()).not.toBeNull());
     await user.type(composer(), "chạy lại test{Enter}");
-    expect(sessions.write).not.toHaveBeenCalled();
+    expect(sessions.sendPrompt).not.toHaveBeenCalled();
     await user.clear(composer());
     await user.type(composer(), "/btw 2+2 bằng mấy{Enter}");
-    expect(sessions.write).toHaveBeenCalledTimes(1);
-    expect(sessions.write).toHaveBeenCalledWith("p1", "\x1b[200~/btw 2+2 bằng mấy\x1b[201~\r");
+    expect(sessions.sendPrompt).toHaveBeenCalledTimes(1);
+    expect(sessions.sendPrompt).toHaveBeenCalledWith("p1", "/btw 2+2 bằng mấy");
     await vi.waitFor(() => expect(composer()).toHaveValue(""));
   });
 
   it("sends /usage chosen from the menu while a turn runs (SC-2, SRS-FR-188)", async () => {
-    const { user, sessions, stream, adapters } = await ready();
-    act(() => adapters[0].showScreen(claude.running));
+    const { user, sessions, stream } = await ready();
+    act(() => stream.input(running()));
     act(() => stream.status({ state: "Running" }));
     await vi.waitFor(() => expect(stopOf()).not.toBeNull());
     await user.type(composer(), "/usage{Enter}");
     await vi.waitFor(() => expect(composer()).toHaveValue("/usage "));
     await user.type(composer(), "{Enter}");
-    expect(sessions.write).toHaveBeenCalledWith("p1", "\x1b[200~/usage \x1b[201~\r");
+    expect(sessions.sendPrompt).toHaveBeenCalledWith("p1", "/usage ");
   });
 
-  it("keeps /usage while a turn runs under a permission dialog (SC-4, SRS-FR-188)", async () => {
-    const { user, sessions, stream, adapters } = await ready();
+  it("keeps /usage while a turn runs under a dialog (SC-4, SRS-FR-188)", async () => {
+    const { user, sessions, stream } = await ready();
     act(() => stream.status({ state: "Running" }));
-    act(() => adapters[0].showScreen(claude.permission));
+    act(() => stream.input(locked("approval")));
     await reads(labels.composerLockApproval);
     await user.type(composer(), "/usage{Enter}{Enter}");
-    expect(sessions.write).not.toHaveBeenCalled();
+    expect(sessions.sendPrompt).not.toHaveBeenCalled();
     expect(composer()).toHaveValue("/usage ");
-  });
-
-  it("sends a single line without paste markers when bracketed paste is off", async () => {
-    const { user, sessions, adapters } = await ready();
-    vi.mocked(adapters[0].bracketedPaste).mockReturnValue(false);
-    await user.type(composer(), "xin chào{Enter}");
-    expect(sessions.write).toHaveBeenCalledWith("p1", "xin chào\r");
   });
 
   it("sends nothing for a prompt of spaces only", async () => {
     const { user, sessions } = await ready();
     await user.type(composer(), "   {Enter}");
-    expect(sessions.write).not.toHaveBeenCalled();
+    expect(sessions.sendPrompt).not.toHaveBeenCalled();
     expect(composer()).toHaveValue("   ");
   });
 
-  it("locks with Claude Code đang chờ duyệt on a permission dialog and sends nothing (SC-2, SRS-FR-155)", async () => {
-    const { user, sessions, adapters } = await ready();
-    act(() => adapters[0].showScreen(claude.permission));
+  it("locks with Claude Code đang chờ duyệt on a dialog and sends nothing (SC-2, SRS-FR-155)", async () => {
+    const { user, sessions, stream } = await ready();
+    act(() => stream.input(locked("approval")));
     await reads(labels.composerLockApproval);
     expect(sendOf()).toHaveAttribute("aria-disabled", "true");
     await user.type(composer(), "chạy lại test{Enter}");
     await user.click(sendOf());
-    expect(sessions.write).not.toHaveBeenCalled();
+    expect(sessions.sendPrompt).not.toHaveBeenCalled();
     expect(composer()).toHaveValue("chạy lại test");
   });
 
-  it("reads the screen and shows no Dừng while the status is not tracked, whatever it says (SRS-FR-036)", async () => {
+  it("shows no Dừng while the status is not tracked, whatever it says (SRS-FR-036)", async () => {
     const { stream } = await ready();
     act(() => stream.status({ state: "Running", tracked: false }));
     await act(async () => {});
@@ -3787,109 +3595,117 @@ describe("Composer (CR-016)", () => {
     expect(composer()).toHaveAttribute("placeholder", labels.composerPlaceholder);
   });
 
-  it("locks on Needs Approval even at an empty input box", async () => {
+  it("locks as unrecognized for text typed in Term", async () => {
     const { stream } = await ready();
-    act(() => stream.status({ state: "Needs Approval" }));
-    await reads(labels.composerLockApproval);
-  });
-
-  it("locks as unrecognized for text typed in Term, and when the session ended", async () => {
-    const { adapters, stream } = await ready();
-    act(() => adapters[0].showScreen(claude.typed));
+    act(() => stream.input(locked("unrecognized")));
     await reads(labels.composerLockUnrecognized);
-    act(() => stream.exit(1));
-    await reads(labels.composerLockEnded);
   });
 
-  it("delivers nothing when a dialog appeared after the last render (SC-3, SRS-FR-156)", async () => {
-    const { user, sessions, adapters } = await ready();
-    await user.type(composer(), "1 thêm test");
-    // On screen before any frame could redraw the Composer.
-    vi.mocked(adapters[0].screen).mockReturnValue(claude.permission);
-    await user.keyboard("{Enter}");
-    expect(sessions.write).not.toHaveBeenCalled();
+  it("keeps the prompt the backend refused for a dialog (SC-3, SRS-FR-156, SRS-FR-203)", async () => {
+    const sessions = fakeSessions({ sendPrompt: vi.fn(async () => Promise.reject("approval")) });
+    const { user } = await ready(1, sessions);
+    await user.type(composer(), "1 thêm test{Enter}");
+    await act(async () => {});
+    expect(sessions.sendPrompt).toHaveBeenCalledWith("p1", "1 thêm test");
     expect(composer()).toHaveValue("1 thêm test");
-    expect(composer()).toHaveAttribute("placeholder", labels.composerLockApproval);
   });
 
-  it("stops a running turn with Esc and shows no Dừng when Idle (SC-4, SRS-FR-157)", async () => {
-    const { user, sessions, stream, adapters } = await ready();
+  it.each([
+    ["too_long", labels.composerTooLong],
+    ["control_character", labels.composerControlCharacter],
+  ])("says why the backend refused a prompt as %s and keeps it until it is edited (SRS-FR-204)", async (code, text) => {
+    const sessions = fakeSessions({ sendPrompt: vi.fn(async () => Promise.reject(code)) });
+    const { user } = await ready(1, sessions);
+    await user.type(composer(), "chạy lại test{Enter}");
+    expect(await within(paneNamed("p1")).findByText(text)).not.toHaveClass("sr-only");
+    expect(composer()).toHaveValue("chạy lại test");
+    await user.type(composer(), "!");
+    expect(within(paneNamed("p1")).queryByText(text)).toBeNull();
+  });
+
+  it("stops a running turn through the backend and shows no Dừng when Done (SC-4, SRS-FR-157)", async () => {
+    const { user, sessions, stream } = await ready();
     expect(stopOf()).toBeNull();
     act(() => stream.status({ state: "Running" }));
-    act(() => adapters[0].showScreen(claude.running));
+    act(() => stream.input(running(false)));
     await user.type(composer(), "tiếp{Enter}");
-    expect(sessions.write).not.toHaveBeenCalled();
+    expect(sessions.sendPrompt).not.toHaveBeenCalled();
     await user.click(stopOf()!);
-    expect(sessions.write).toHaveBeenCalledTimes(1);
-    expect(sessions.write).toHaveBeenCalledWith("p1", "\x1b");
+    expect(sessions.interrupt).toHaveBeenCalledTimes(1);
+    expect(sessions.interrupt).toHaveBeenCalledWith("p1");
+    expect(sessions.write).not.toHaveBeenCalled();
 
-    act(() => stream.status({ state: "Idle" }));
+    act(() => stream.status({ state: "Done" }));
     expect(stopOf()).toBeNull();
     expect(sendOf()).toBeInTheDocument();
   });
 
-  it("stops with Esc in the Composer and brings the stopped prompt back into it", async () => {
-    const { user, sessions, stream, adapters } = await ready();
+  it("asks for one interrupt while one is under way (SRS-FR-205)", async () => {
+    let back: (text: string | null) => void = () => {};
+    const sessions = fakeSessions({ interrupt: vi.fn(() => new Promise<string | null>((resolve) => (back = resolve))) });
+    const { user, stream } = await ready(1, sessions);
     act(() => stream.status({ state: "Running" }));
-    act(() => adapters[0].showScreen(claude.running));
+    await user.click(stopOf()!);
+    await user.click(stopOf()!);
+    expect(sessions.interrupt).toHaveBeenCalledTimes(1);
+    await act(async () => back(null));
+  });
+
+  it("stops with Esc in the Composer and brings the stopped prompt back into it (SRS-FR-157)", async () => {
+    const sessions = fakeSessions({ interrupt: vi.fn(async () => "sửa lỗi đăng nhập\nrồi chạy test") });
+    const { user, stream } = await ready(1, sessions);
+    act(() => stream.status({ state: "Running" }));
     await user.click(composer());
     await user.keyboard("{Escape}");
-    expect(sessions.write).toHaveBeenCalledWith("p1", "\x1b");
-    act(() => adapters[0].showScreen(claude.afterEscRestored));
+    expect(sessions.interrupt).toHaveBeenCalledWith("p1");
     await vi.waitFor(() => expect(composer()).toHaveValue("sửa lỗi đăng nhập\nrồi chạy test"));
-    // Claude Code's own box is emptied, so the Composer can send the prompt again.
-    expect(sessions.write).toHaveBeenLastCalledWith("p1", "\x03");
-    // No interrupt reaches the transcript for a turn stopped before any output, so the screen ends it.
-    expect(sessions.turnStopped).toHaveBeenCalledWith("p1");
+    expect(sessions.write).not.toHaveBeenCalled();
   });
 
-  it("ends the turn when Esc typed in Term stops it", async () => {
+  it("leaves the turn to the backend when Esc is typed in Term (SRS-FR-157)", async () => {
     const { sessions, stream, adapters } = await ready();
     act(() => stream.status({ state: "Running" }));
-    act(() => adapters[0].showScreen(claude.running));
     act(() => adapters[0].type("\x1b"));
-    expect(sessions.turnStopped).not.toHaveBeenCalled();
-    act(() => adapters[0].showScreen(claude.afterEscRestored));
-    await vi.waitFor(() => expect(sessions.turnStopped).toHaveBeenCalledWith("p1"));
+    await act(async () => {});
+    expect(sessions.write).toHaveBeenCalledWith("p1", "\x1b");
+    expect(sessions.interrupt).not.toHaveBeenCalled();
   });
 
-  it("does not end the turn when Esc leaves it running", async () => {
-    const { user, sessions, stream, adapters } = await ready();
+  it("leaves the Composer as it is when the box does not come back", async () => {
+    const { user, sessions, stream } = await ready();
     act(() => stream.status({ state: "Running" }));
-    act(() => adapters[0].showScreen(claude.running));
     await user.click(stopOf()!);
-    act(() => adapters[0].showScreen(claude.running));
-    await act(() => new Promise((r) => setTimeout(r, 300)));
-    expect(sessions.turnStopped).not.toHaveBeenCalled();
+    await act(async () => {});
+    expect(sessions.interrupt).toHaveBeenCalledTimes(1);
+    expect(composer()).toHaveValue("");
   });
 
   it("brings Chat's last prompt back when the stopped turn leaves Claude Code's box empty", async () => {
-    const { user, sessions, stream, adapters } = await ready();
+    const sessions = fakeSessions({ interrupt: vi.fn(async () => "") });
+    const { user, stream } = await ready(1, sessions);
     act(() => stream.chat({ reset: true, items: [{ kind: "prompt", key: "u0", text: "chạy lại\ntoàn bộ test" }] }));
     act(() => stream.status({ state: "Running" }));
-    act(() => adapters[0].showScreen(claude.running));
     await user.click(stopOf()!);
-    act(() => adapters[0].showScreen(claude.afterEsc));
     await vi.waitFor(() => expect(composer()).toHaveValue("chạy lại\ntoàn bộ test"));
-    expect(sessions.write).toHaveBeenCalledTimes(1);
   });
 
   it("brings the running prompt back, not a /btw sent during the turn (SRS-FR-188)", async () => {
-    const { user, sessions, stream, adapters } = await ready();
+    const sessions = fakeSessions({ interrupt: vi.fn(async () => "") });
+    const { user, stream } = await ready(1, sessions);
     await user.type(composer(), "chạy lại test{Enter}");
     await vi.waitFor(() => expect(composer()).toHaveValue(""));
     act(() => stream.status({ state: "Running" }));
-    act(() => adapters[0].showScreen(claude.running));
+    act(() => stream.input(running()));
     await user.type(composer(), "/btw 2+2{Enter}");
-    await vi.waitFor(() => expect(sessions.write).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(sessions.sendPrompt).toHaveBeenCalledTimes(2));
     await vi.waitFor(() => expect(composer()).toHaveValue(""));
     await user.click(stopOf()!);
-    act(() => adapters[0].showScreen(claude.afterEsc));
     await vi.waitFor(() => expect(composer()).toHaveValue("chạy lại test"));
   });
 
   it("brings Chat's last real prompt back, not a /usage the transcript shows after it (SRS-FR-188)", async () => {
-    const { user, stream, adapters } = await ready();
+    const sessions = fakeSessions({ interrupt: vi.fn(async () => "") });
+    const { user, stream } = await ready(1, sessions);
     act(() =>
       stream.chat({
         reset: true,
@@ -3900,31 +3716,28 @@ describe("Composer (CR-016)", () => {
       }),
     );
     act(() => stream.status({ state: "Running" }));
-    act(() => adapters[0].showScreen(claude.running));
     await user.click(stopOf()!);
-    act(() => adapters[0].showScreen(claude.afterEsc));
     await vi.waitFor(() => expect(composer()).toHaveValue("chạy lại test"));
   });
 
   it("brings Chat's prompt back, not the folded paste Claude Code shows for it", async () => {
-    const { user, stream, adapters } = await ready();
+    const sessions = fakeSessions({ interrupt: vi.fn(async () => "[Pasted text #1 +1 lines]") });
+    const { user, stream } = await ready(1, sessions);
     act(() => stream.chat({ reset: true, items: [{ kind: "prompt", key: "u0", text: "dòng 1\ndòng 2" }] }));
     act(() => stream.status({ state: "Running" }));
-    act(() => adapters[0].showScreen(claude.running));
     await user.click(composer());
     await user.keyboard("{Escape}");
-    act(() => adapters[0].showScreen(claude.afterEscFolded));
     await vi.waitFor(() => expect(composer()).toHaveValue("dòng 1\ndòng 2"));
   });
 
   it("keeps a draft typed while the turn ran when Esc stops it", async () => {
-    const { user, sessions, stream, adapters } = await ready();
+    const sessions = fakeSessions({ interrupt: vi.fn(async () => "sửa lỗi đăng nhập") });
+    const { user, stream } = await ready(1, sessions);
     act(() => stream.status({ state: "Running" }));
-    act(() => adapters[0].showScreen(claude.running));
     await user.type(composer(), "việc mới");
     await user.keyboard("{Escape}");
-    act(() => adapters[0].showScreen(claude.afterEscRestored));
-    await vi.waitFor(() => expect(sessions.write).toHaveBeenLastCalledWith("p1", "\x03"));
+    await vi.waitFor(() => expect(sessions.interrupt).toHaveBeenCalled());
+    await act(async () => {});
     expect(composer()).toHaveValue("việc mới");
   });
 
@@ -3940,7 +3753,7 @@ describe("Composer (CR-016)", () => {
   it("recalls with ↑ only the prompts sent from that pane (SC-5, SRS-FR-158)", async () => {
     const { user, sessions } = await ready(2);
     await user.type(composer("p1"), "chạy lại test{Enter}");
-    expect(sessions.write).toHaveBeenCalledWith("p1", SENT);
+    expect(sessions.sendPrompt).toHaveBeenCalledWith("p1", "chạy lại test");
     await vi.waitFor(() => expect(composer("p1")).toHaveValue(""));
 
     await user.keyboard("{ArrowUp}");
@@ -3960,28 +3773,28 @@ describe("Composer (CR-016)", () => {
     expect(composer()).toHaveValue("một");
   });
 
-  it("keeps the prompt when the write fails", async () => {
-    const sessions = fakeSessions({ write: vi.fn(async () => Promise.reject("gone")) });
+  it("keeps the prompt when the backend cannot deliver it", async () => {
+    const sessions = fakeSessions({ sendPrompt: vi.fn(async () => Promise.reject("ended")) });
     const { user } = await ready(1, sessions);
     await user.type(composer(), "chạy lại test{Enter}");
     await act(async () => {});
-    expect(sessions.write).toHaveBeenCalledWith("p1", SENT);
+    expect(sessions.sendPrompt).toHaveBeenCalledWith("p1", "chạy lại test");
     expect(composer()).toHaveValue("chạy lại test");
   });
 
-  it("sends a prompt once when Enter is pressed again before its write lands", async () => {
+  it("sends a prompt once when Enter is pressed again before it is delivered", async () => {
     let land: () => void = () => {};
-    const sessions = fakeSessions({ write: vi.fn(() => new Promise<void>((resolve) => (land = resolve))) });
+    const sessions = fakeSessions({ sendPrompt: vi.fn(() => new Promise<void>((resolve) => (land = resolve))) });
     const { user } = await ready(1, sessions);
     await user.type(composer(), "chạy lại test{Enter}{Enter}");
-    expect(sessions.write).toHaveBeenCalledTimes(1);
+    expect(sessions.sendPrompt).toHaveBeenCalledTimes(1);
     await act(async () => land());
     expect(composer()).toHaveValue("");
   });
 
-  it("keeps what was typed while the write was pending", async () => {
+  it("keeps what was typed while the prompt was being delivered", async () => {
     let land: () => void = () => {};
-    const sessions = fakeSessions({ write: vi.fn(() => new Promise<void>((resolve) => (land = resolve))) });
+    const sessions = fakeSessions({ sendPrompt: vi.fn(() => new Promise<void>((resolve) => (land = resolve))) });
     const { user } = await ready(1, sessions);
     await user.type(composer(), "chạy lại test{Enter} nữa");
     await act(async () => land());
@@ -3990,7 +3803,6 @@ describe("Composer (CR-016)", () => {
 
   it("does not rewrite the remembered panes on each keystroke", async () => {
     const { user } = await ready();
-    await vi.waitFor(() => expect(readSnapshot()).not.toBeNull());
     const setItem = vi.spyOn(Storage.prototype, "setItem");
     try {
       await user.type(composer(), "chạy lại test");
@@ -4023,7 +3835,7 @@ describe("Composer (CR-016)", () => {
       expect(composer("p2")).toHaveFocus();
     });
 
-    it("puts what is typed right after Phiên mới in the Composer", async () => {
+    it("puts what is typed right after Mở in the Composer", async () => {
       const { user, sessions } = await start();
       await user.keyboard("xin chào");
       expect(composer()).toHaveValue("xin chào");
@@ -4033,7 +3845,6 @@ describe("Composer (CR-016)", () => {
     it("opens a resumed pane in Chat with the keyboard in its Composer", async () => {
       const sessions = fakeSessions({
         list: vi.fn(async () => ({ sessions: [{ id: "old-1", title: "Scaffold Tauri app", lastActivity: 1 }], unreadable: 0 })),
-        title: vi.fn(async () => "Scaffold Tauri app"),
       });
       const { user } = setup([ws("a", "agent-deck")], sessions);
       await openChooser(user);
@@ -4045,14 +3856,10 @@ describe("Composer (CR-016)", () => {
 
     it("reopens panes in Chat at launch, the keyboard in the last one's Composer (SC-6)", async () => {
       const { user } = await start(2);
-      await vi.waitFor(() => expect(readSnapshot()).not.toBeNull());
       await user.click(viewItem(paneNamed("p1"), labels.views.term));
       await user.click(viewItem(paneNamed("p2"), labels.views.shell));
 
-      cleanup();
-      const sessions = fakeSessions();
-      sessions.title = vi.fn(async (id: string) => id);
-      setup([ws("a", "agent-deck")], sessions);
+      relaunch();
 
       await screen.findByRole("region", { name: "agent-deck · p2" });
       expect(pressed("p1")).toEqual([labels.views.chat]);
@@ -4128,8 +3935,7 @@ describe("Approval (CR-016)", () => {
     });
 
   async function showing(lines: ScreenLine[], items: ChatItem[], status: Partial<PaneStatus> = {}) {
-    const sessions = fakeSessions();
-    sessions.title = vi.fn(async (id: string) => id);
+    const sessions = fakeSessions({ names: (n) => `p${n}` });
     const ctx = setup([ws("a", "agent-deck")], sessions);
     await newSessionIn(ctx.user);
     await screen.findByRole("region", { name: "agent-deck · p1" });
@@ -4198,6 +4004,32 @@ describe("Approval (CR-016)", () => {
     const unknown = claude.permissionNo4.map((l) => (l.text === " Bash command" ? { text: " Network request", dim: [] } : l));
     await showing(unknown, [], { reason: null });
     expect(strip()).toHaveTextContent(/^touch a\.txt/);
+  });
+
+  describe("on Claude Code 2.1.349", () => {
+    it("answers the strip with the digits on screen (SRS-FR-163, SRS-FR-164)", async () => {
+      const { user, sessions } = await showing(claude.permission349, [tool("Bash", "curl")]);
+      expect(strip()).toHaveTextContent("Bash · curl -s http://127.0.0.1:9/x");
+      await user.click(within(strip()!).getByRole("button", { name: labels.deny }));
+      expect(writes(sessions)).toEqual(["4"]);
+    });
+
+    it("names the tool a subagent asks for, not the one the main turn still runs", async () => {
+      await showing(claude.agentPermission349, [tool("Agent", "Probe")]);
+      expect(strip()).toHaveTextContent("Bash · curl -s http://127.0.0.1:9/sub");
+    });
+
+    it("types an answer into the Question Card in steps (SRS-FR-166)", async () => {
+      const asked = tool("AskUserQuestion", null, {
+        question: { text: "Which one?", multiSelect: false, count: 1, options: ["Zod", "Valibot"] },
+      });
+      const { user, sessions, adapters } = await showing(claude.question349, [asked]);
+      redraws(sessions, adapters[0], { "3": claude.questionOnOther349, valibot: claude.questionTyped349, "\r": claude.idle });
+      const card = within(pane()).getByRole("group", { name: "Which one?" });
+      await user.type(within(card).getByRole("textbox", { name: labels.other }), "valibot");
+      await user.click(within(card).getByRole("button", { name: labels.send }));
+      await vi.waitFor(() => expect(writes(sessions)).toEqual(["3", "valibot", "\r"]));
+    });
   });
 
   it("answers Cho phép with exactly 1 (SC-2, SRS-FR-164)", async () => {
@@ -4319,7 +4151,7 @@ describe("Approval (CR-016)", () => {
   it("shows no permission strip while the session is not Needs Approval", async () => {
     const { adapters, stream } = await showing(claude.idle, [tool("Bash", "npm install")], { reason: "Bash npm install" });
     expect(strip()).toBeNull();
-    act(() => stream.status({ state: "Idle" }));
+    act(() => stream.status({ state: "Done" }));
     act(() => adapters[0].showScreen(claude.permissionNo4));
     await frame();
     expect(strip()).toBeNull();
@@ -4545,21 +4377,21 @@ describe("Approval (CR-016)", () => {
     );
 
     it("asks in Chat which folder to trust, with Thoát and Tin cậy, whatever the status", async () => {
-      await showing(claude.trust, [], { state: "Idle" });
+      await showing(claude.trust, [], { state: "Done" });
       const group = strip()!;
       expect(group).toHaveTextContent(`${labels.trustTitle} · /Users/me/ws`);
       expect(within(group).getAllByRole("button").map((b) => b.textContent)).toEqual([labels.trustNo, labels.trustYes]);
     });
 
     it("moves the cursor onto Yes and sends Enter only once the screen shows it there", async () => {
-      const { user, sessions, adapters } = await showing(claude.trust, [], { state: "Idle" });
+      const { user, sessions, adapters } = await showing(claude.trust, [], { state: "Done" });
       redraws(sessions, adapters[0], { "\x1b[B": trustOnYes });
       await user.click(within(strip()!).getByRole("button", { name: labels.trustYes }));
       await vi.waitFor(() => expect(writes(sessions)).toEqual(["\x1b[B", "\r"]));
     });
 
     it("answers Thoát with Enter alone when the cursor is already on No", async () => {
-      const { user, sessions } = await showing(claude.trust, [], { state: "Idle" });
+      const { user, sessions } = await showing(claude.trust, [], { state: "Done" });
       await user.click(within(strip()!).getByRole("button", { name: labels.trustNo }));
       expect(writes(sessions)).toEqual(["\r"]);
     });
@@ -4569,7 +4401,7 @@ describe("Approval (CR-016)", () => {
     const panel = () => within(pane()).queryByRole("group", { name: labels.panelGroup });
 
     it("shows the panel Claude Code draws over its box, and closes it with Esc", async () => {
-      const { user, sessions } = await showing(claude.panelBtw, [], { state: "Idle" });
+      const { user, sessions } = await showing(claude.panelBtw, [], { state: "Done" });
       expect(panel()).toHaveTextContent("Bốn");
       expect(panel()).toHaveClass("strip");
       await user.click(within(panel()!).getByRole("button", { name: labels.panelDown }));
@@ -4578,7 +4410,7 @@ describe("Approval (CR-016)", () => {
     });
 
     it("shows the /btw panel 2.1.332 draws with no border, and a /usage panel taller than the pane", async () => {
-      const { adapters } = await showing(claude.panelBtwLive, [], { state: "Idle" });
+      const { adapters } = await showing(claude.panelBtwLive, [], { state: "Done" });
       expect(panel()).toHaveTextContent("Bốn");
       act(() => adapters[0].showScreen(claude.panelUsageTall));
       await frame();
@@ -4587,8 +4419,13 @@ describe("Approval (CR-016)", () => {
       expect(adapters[0].screen).toHaveBeenCalledWith(200);
     });
 
+    it("shows the /btw panel of 2.1.349", async () => {
+      await showing(claude.btw349, [], { state: "Done" });
+      expect(panel()).toHaveTextContent("All done.");
+    });
+
     it("goes once the panel leaves the screen", async () => {
-      const { adapters } = await showing(claude.panelUsage, [], { state: "Idle" });
+      const { adapters } = await showing(claude.panelUsage, [], { state: "Done" });
       expect(panel()).toHaveTextContent("Total cost:");
       act(() => adapters[0].showScreen(claude.idle));
       await frame();

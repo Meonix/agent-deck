@@ -8,12 +8,12 @@ When the user chooses + on a workspace row, the system SHALL open the Session Ch
 
 Traces: SRS-FR-007 ← BR-02 ← BO-02
 
-The Session Chooser is a 440px modal dialog centred over a dimmed, blurred backdrop. It holds the workspace name and ×, the button "Phiên mới", the label "Mở lại phiên cũ" and the session rows; focus stays inside and sessions are re-read on every open.
+The Session Chooser is a 440px modal dialog centred over a dimmed, blurred backdrop. It holds the workspace name and ×, the field "Tên phiên", the button "Mở", the label "Mở lại phiên cũ" and the session rows; focus stays inside and sessions are re-read on every open.
 
 #### Scenario: Three sessions
 - **GIVEN** the workspace `agent-deck` has 3 Claude Code sessions started in `/Users/mionix/Project/personal/agent-deck`
 - **WHEN** the user chooses + on the row `agent-deck`
-- **THEN** the Session Chooser opens in the middle of the window with the header `agent-deck`, the button "Phiên mới" and 3 session rows
+- **THEN** the Session Chooser opens in the middle of the window with the header `agent-deck`, the field "Tên phiên", the button "Mở" and 3 session rows
 - **AND** the panes keep their size
 
 #### Scenario: + on a workspace inside Folder khác
@@ -50,7 +50,7 @@ The Session Chooser is a 440px modal dialog centred over a dimmed, blurred backd
 #### Scenario: No pane open points to +
 - **GIVEN** at least one workspace is listed and no pane is open
 - **THEN** the pane area reads "Chưa mở phiên nào" and "Bấm + trên dòng folder để mở phiên mới hoặc mở lại phiên cũ."
-- **AND** it has no "Phiên mới" button
+- **AND** it has no "Mở" button
 
 #### Scenario: One UI backdrop
 - **WHEN** the Session Chooser is open
@@ -65,6 +65,11 @@ Traces: SRS-FR-008 ← BR-02 ← BO-02
 #### Scenario: Titled session active 2 minutes ago
 - **GIVEN** a session whose Claude Code title is "Scaffold Tauri app" and whose last activity was 2 minutes ago
 - **THEN** its row in the Session Chooser shows "Scaffold Tauri app" and "2 phút trước"
+
+#### Scenario: Open session shows its name
+- **GIVEN** the session "Sửa login" is open in a pane and Claude Code titled its conversation "Fix OAuth redirect loop"
+- **WHEN** the user opens the Session Chooser of its workspace
+- **THEN** its row reads "Sửa login" (RULE-01)
 
 ### Requirement: Report unreadable sessions (SRS-FR-011)
 If one or more sessions of the workspace of the Session Chooser cannot be read, then the system SHALL show the notice "<N> sessions could not be read" in the Session Chooser.
@@ -226,7 +231,7 @@ Traces: SRS-FR-010 ← BR-02 ← BO-02
 - **GIVEN** a workspace where Claude Code has never run
 - **WHEN** the user chooses + on its row
 - **THEN** the Session Chooser shows "Chưa có phiên nào" under "Mở lại phiên cũ"
-- **AND** the button "Phiên mới" is still there
+- **AND** the field "Tên phiên" and the button "Mở" are still there
 
 ### Requirement: Add the new session to the session history (SRS-FR-019)
 When a new session starts in a pane, the system SHALL add that session to the Session Chooser of its workspace.
@@ -234,9 +239,9 @@ When a new session starts in a pane, the system SHALL add that session to the Se
 Traces: SRS-FR-019 ← BR-04 ← BO-02
 
 #### Scenario: New session in agent-deck
-- **GIVEN** the user chose "Phiên mới" in the Session Chooser of `agent-deck` and its pane is open
+- **GIVEN** the user started "Sửa login" in the Session Chooser of `agent-deck` and its pane is open
 - **WHEN** the user chooses + on the row `agent-deck`
-- **THEN** the Session Chooser of `agent-deck` has one more row, at the top, with the chip "Đang mở"
+- **THEN** the Session Chooser of `agent-deck` has one more row "Sửa login", at the top, with the chip "Đang mở"
 
 ### Requirement: Select a session (SRS-FR-073)
 When the user ticks the checkbox of a row in the Session Chooser, the system SHALL add that session to the Session Selection.
@@ -295,7 +300,7 @@ Traces: SRS-FR-076 ← BR-08 ← BO-02
 
 #### Scenario: Closed by opening a session
 - **GIVEN** two sessions are ticked in the Session Chooser of `agent-deck`
-- **WHEN** the user chooses "Phiên mới" and later opens the Session Chooser of `agent-deck` again
+- **WHEN** the user starts a new session and later opens the Session Chooser of `agent-deck` again
 - **THEN** no row is ticked
 
 ### Requirement: Confirm deleting selected sessions (SRS-FR-077)
@@ -346,8 +351,8 @@ When the user chooses Close and move to Trash in the Close Dialog, the system SH
 
 Traces: SRS-FR-101 ← BR-08 ← BO-02
 
-#### Scenario: Idle session trashed on close
-- **GIVEN** the session "Fix login bug" is `Idle` in a pane
+#### Scenario: Finished session trashed on close
+- **GIVEN** the session "Fix login bug" is `Done` in a pane
 - **WHEN** the user presses the pane's close button and chooses "Đóng và chuyển vào Thùng rác"
 - **THEN** the pane disappears and its session has ended
 - **AND** "Fix login bug" is no longer listed in the Session Chooser of its workspace and its history is in the trash
@@ -396,3 +401,4 @@ Opening a session (SRS-FR-013, SRS-FR-018) also closes it. When it closes withou
 - **GIVEN** the Session Chooser of `agent-deck` was closed
 - **WHEN** the user chooses + on `agent-deck` again
 - **THEN** the Session Chooser opens and the sessions of `agent-deck` are read again (SRS-FR-007)
+

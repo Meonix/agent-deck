@@ -23,8 +23,8 @@ When the user chooses Stash on a pane that is not busy, the system SHALL close t
 
 Traces: SRS-FR-104 ← BR-03 ← BO-02
 
-#### Scenario: Stash an idle pane
-- **GIVEN** the pane of "Fix login bug" in `mokairo` is `Idle` and its shell runs no command
+#### Scenario: Stash a finished pane
+- **GIVEN** the pane of "Fix login bug" in `mokairo` is `Done` and its shell runs no command
 - **WHEN** the user chooses Stash on it
 - **THEN** the pane closes without the Close Dialog
 - **AND** Stashed Sessions has the row "Fix login bug · mokairo"
@@ -33,6 +33,11 @@ Traces: SRS-FR-104 ← BR-03 ← BO-02
 - **GIVEN** the user stashed "Fix login bug"
 - **WHEN** the user opens the Session Chooser of `mokairo`
 - **THEN** "Fix login bug" is still listed
+
+#### Scenario: The name is kept
+- **GIVEN** the session in a pane is named "Sửa login" and Claude Code titled its conversation "Fix OAuth redirect loop"
+- **WHEN** the user chooses Stash on it
+- **THEN** Stashed Sessions has the row "Sửa login · mokairo" and the session is no longer in the Session Book
 
 ### Requirement: Confirm stashing a busy pane (SRS-FR-105)
 If the user chooses Stash on a pane whose session is `Running` or `Needs Approval` or whose Pane Shell is running a command, then the system SHALL show the Stash Dialog for that pane before stashing it.
@@ -101,6 +106,11 @@ Traces: SRS-FR-108 ← BR-03 ← BO-02
 - **WHEN** the user clicks that row
 - **THEN** no pane opens, the message "Folder not found" shows
 - **AND** the row stays in Stashed Sessions
+
+#### Scenario: Reopened under its name
+- **GIVEN** "Sửa login · mokairo" is in Stashed Sessions and Claude Code titled its conversation "Fix OAuth redirect loop"
+- **WHEN** the user clicks that row
+- **THEN** the new pane is named "Sửa login" (SRS-FR-191)
 
 ### Requirement: Unstash on open (SRS-FR-109)
 When a stashed session opens in a pane, the system SHALL remove that session from Stashed Sessions.

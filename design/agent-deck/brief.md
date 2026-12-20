@@ -215,3 +215,40 @@ Nguồn: `product/agent-deck/BRD.md` Approved v7.1, `SRS.md` Baselined v1.17 m�
 - Row Focus Mark: giữ dải iris 3px mép trái theo SRS (PO chốt ở GATE 1 của update-oneui-theme); vòng 2px quanh dòng trong `design.html` chỉ là bản vẽ. Chấm trạng thái 28px được SRS chấp nhận ở CR-021.
 - Trạng thái: `#final`, `#chooser`, `#dialogs`, `#question`, `#composer-menus`, `#folder-menu`, `#views`, `#empty-no-folders`, `#empty-no-panes`, `#empty-chooser`, `#loading`, `#error`, `#dense-data`, `#maximized`, `#narrow`. Không vẽ No permission. Files View, Settings Page vẽ khi làm mục 44, 45.
 - Chữ đề xuất ngoài Bảng nhãn SRS, cần PO xác nhận khi làm code: "Thêm folder để bắt đầu", "2 phiên cần bạn", "Không nhận ra màn hình Claude Code — chuyển sang Term để gõ".
+
+
+## Phạm vi CR-027 · 6 thành phần theo agent-deck-remote (2026-12-10)
+
+Nguồn: `product/agent-deck/BRD.md` (BO-06), `SRS.md` Baselined v1.24, CR-027, backlog mục 53, 64 và các mục Stopped Card / Status Pill / Account Card / Limit Card. Hướng vẽ (PO chọn 2026-12-10): **theo remote** — lấy bố cục và hành vi của `agent-deck-remote/web/src` làm gốc, khoác hình dáng One UI đã chốt ở CR-020.
+
+- Nền tảng, người dùng: như CR-020 (Tauri 2, React/TS, macOS 14+ và Windows 11; nhãn tiếng Việt; một lập trình viên kiêm PO, dùng remote hằng ngày).
+- Giá trị cốt lõi:
+  1. Không sót phiên cần mình (BO-01) — Status Pill đếm Cần duyệt / Lỗi / Đang chạy ở đầu Sidebar; phiên bị ngắt không biến mất mà hiện Stopped Card.
+  2. Dùng agent-deck local như remote (BO-06) — 6 thành phần nhìn và làm như bản remote người dùng đã quen.
+  3. Biết sớm khi sắp hết hạn mức / máy quá tải — thanh Usage và thẻ Máy này đổi màu cảnh báo từ ngưỡng; hết hạn mức thì hẹn làm tiếp được bằng một nút.
+
+| Thành phần | Vị trí (SRS) | Gốc remote | SRS-FR | Khác remote |
+| --- | --- | --- | --- | --- |
+| Stopped Card | Trong ô của phiên bị ngắt, thay nội dung ô | `pages/StoppedCard.tsx` | 028, 086, 194–196, 200 | Bỏ nút "Xem thay đổi" (CR-027 bỏ xem thay đổi code); bỏ "máy .26"; chỉ còn Bỏ khi mất folder / hội thoại |
+| Status Pill | Đầu Sidebar, chỉ khi có phiên Cần duyệt / Lỗi / Đang chạy | `pages/StatusPills.tsx` | 202 | Không có pill → không hiện gì (remote hiện "N phiên") |
+| Home Terminal | Panel đáy cửa sổ, bật bằng nút Terminal ở Sidebar | `pages/TerminalPanel.tsx` | 225–227 | Đáy cả cửa sổ, dưới Pane Grid (remote: dưới cột nội dung); cao 20–80%, nhớ qua lần mở |
+| Account Card | Chân Sidebar | `pages/AccountCard.tsx`, `Usage.tsx`, `UsageBar.tsx` | 234, 241–244 | "Chưa có số liệu" khi chưa có báo cáo (remote ẩn) |
+| Limit Card | Trong ô, ở Chat và Term, trên Composer | `chat/LimitCard.tsx` | 245–249 | Thêm dòng "Chưa gửi được, mở phiên để làm tiếp" (FR-249) |
+| Thẻ Máy này | Trong Sidebar | `pages/MachineCard.tsx` | 250–252 | "Máy chủ" → "Máy này"; nhãn "Ổ C"; nhiệt độ thường "chưa có" trên Windows |
+
+- Ràng buộc SRS giữ: thứ tự Để dành · Phóng to · × (FR-103); Focus Outline 2px iris; viền 2px ô Cần duyệt / Lỗi; ngưỡng cảnh báo Usage 80%, RAM / ổ đĩa 90%, CPU 85 °C; chữ ≥ 4.5:1 cả light/dark (SRS-NFR-014).
+- Câu hỏi bố cục để wireframe trả lời: thẻ Máy này đặt trên hay dưới Account Card ở chân Sidebar; Sidebar thấp thì hai thẻ thu gọn thế nào; nút Terminal nằm đâu trong Sidebar.
+- Trạng thái cần vẽ (bước 7): Stopped Card (bị ngắt · đang mở lại · không mở lại được · mở lại lỗi); Status Pill (không pill · đủ 3 pill · số lớn); Account Card (chưa có số liệu · ≥ 80% · danh sách profile); Limit Card (chưa hẹn · đã hẹn · gửi không được); Máy này (đủ số · "chưa có" · cảnh báo); Home Terminal (mở · đang khởi động · "Không khởi động được shell" · cao tối đa); cửa sổ hẹp; light. Không vẽ No permission (app một người dùng).
+
+- Token (bước 4, chờ GATE 2): đi tay (hand route) — Home Terminal và các thanh % cần thứ kit không có, và kit chưa có token cho brand agent-deck. Giữ nguyên `tokens.css` + `tokens-oneui.css`, không thêm màu. Lấy 3 class của remote (`web/src/index.css`): `.account-card` = --foreground 6% trên surface (light #efefef · dark #262626), `.usage-track` = --foreground 12% (light #d6d6d6 · dark #3e3e3e), `.ctx-warn` = --approval-foreground.
+- Contrast đo bằng script TOKENS.md › 5 (light / dark): chữ trên Account Card --foreground 14.17 / 13.04 · --muted-foreground 5.15 / 7.30 · chữ cảnh báo 9.89 / 9.88; pill Cần duyệt 10.47 / 10.26 · Lỗi 10.84 / 7.75 · Đang chạy (chữ --busy-foreground trên --muted) 5.51 / 7.57; Stopped Card chữ phụ 5.77 / 8.48, nút Mở lại 5.37. Hở: thanh fill --primary trên track dark 1.99 (iris-10 cũng chỉ 2.43); chấm Đang chạy light 2.86 trên --muted. Cả hai luôn có chữ / số đi kèm.
+- Màu nhấn (PO yêu cầu 2026-12-10, sau GATE 2): --primary đổi iris → #fa82cc ở cả light và dark, giữ hex gốc (gần pink-dark-11, xa pink-9). Đề xuất ở `cr027/tokens-pink.css`, chỉ trang design nạp; app chưa đổi. Chữ trên nút đổi sang tối: #202020 7.08 light / #111111 8.21 dark (trắng chỉ 2.30). #fa82cc làm chữ trên surface light chỉ 2.24, nên chữ/icon màu nhấn dùng --accent-foreground pink-11 (5.15 trên surface, 4.57 trên --accent pink-3) · dark pink-dark-11 (8.32 / 7.49). --ring / --row-focus pink-9 light (4.02 trên surface, 3.57 trên --accent) · #fa82cc dark (7.64 / 6.88). Thanh % dùng --ring: light 2.84, dark 4.65 trên track. Rủi ro: ở dark, #fa82cc gần chữ Lỗi --error-foreground #ff9592.
+
+## Đã chốt cho CR-027 · 6 thành phần (2026-12-10)
+
+- Bố cục: A · Xếp chồng ở chân (y remote). Status Pill dưới tiêu đề Sidebar; chân Sidebar: Account Card → Máy này → hàng nút Terminal · Cài đặt. Stopped Card giữa ô (cuộn được khi ô thấp), Limit Card trên Composer, Home Terminal là thẻ dưới lưới ô (không phủ Sidebar), mặc định 35%.
+- Màu: bản 2 · Tín hiệu vàng. Dòng vượt ngưỡng (Usage ≥ 80%, RAM / ổ ≥ 90%, CPU ≥ 85 °C) tô cả dòng --approval-bg, chữ + fill --approval-foreground. Limit Card nền --approval-bg viền --approval-border, nút viền --approval-foreground. Stopped Card dải đầu --muted "Bị ngắt · HH:mm"; Bỏ nền --muted, Mở lại --primary. Pill Đang chạy nền --muted. Thanh % fill --ring. Account / Máy này nền --foreground 6%, track 12% (class remote).
+- Màu nhấn: #fa82cc thay iris (PO 2026-12-10) — `cr027/tokens-pink.css`, chép vào `tokens.css` khi làm code (app đang import file dùng chung). Chữ trên nút tối (#202020 / #111111).
+- Còn hở (ghi trên trang): cửa sổ 640px chỉ thấy 1 dòng phiên; Home Terminal 80% che thẻ trong ô; lưới 4 ô mất tên ô; thanh % light 2.84, chấm Đang chạy light 2.86; ở dark #fa82cc gần chữ Lỗi #ff9592. Tương phản đo theo cặp token, chưa lấy mẫu pixel.
+- Chữ đề xuất ngoài SRS, cần PO xác nhận khi làm code: "Đang mở lại…", "Không mở lại được", "Thử lại", "Sẽ làm tiếp lúc …", "Huỷ hẹn", "Thêm profile", "Đang mở shell…", "Đã dùng 80% hạn mức 5 giờ · đặt lại lúc …".
+- Trạng thái: `cr027/design.html#final`, `#components`, `#empty`, `#loading`, `#error`, `#dense-data`, `#narrow`. Không vẽ No permission (app một người dùng).

@@ -39,7 +39,7 @@ The system SHALL write a health line every 60 seconds with the memory and CPU us
 - **THEN** an `INFO` health line lists the app's memory and CPU, the pane count, and memory and CPU per pane process
 
 ### Requirement: Warn on suspected leaks and loops
-The system SHALL write a `WARN` line when app memory grows across 10 samples in a row, when app CPU stays above 90 % for 30 seconds, when a pane's process is still alive 5 seconds after its pane closed, or when the UI's terminals or title timers do not match the open panes.
+The system SHALL write a `WARN` line when app memory grows across 10 samples in a row, when app CPU stays above 90 % for 30 seconds, when a pane's process is still alive 5 seconds after its pane closed, or when the UI's terminals do not match the open panes.
 
 #### Scenario: Busy loop
 - **GIVEN** the app's CPU has been above 90 % for 30 seconds

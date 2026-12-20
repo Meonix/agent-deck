@@ -1,11 +1,11 @@
 import { Close } from "./icons";
-import { useEffect, useRef } from "react";
+import { type RefObject, useEffect, useRef } from "react";
 import { labels } from "../labels";
 import { ICON_SM } from "./icon";
 import { mayTakeFocus } from "./paneFocus";
 import { ViewLayer } from "./ViewLayer";
 import type { SessionsClient } from "../api/sessions";
-import type { ShellEntry, TerminalSize } from "./TerminalPane";
+import type { ShellEntry, TerminalAdapter, TerminalSize } from "./TerminalPane";
 
 /** What a shell starts at; the Shell view fits it right after mounting and resizes the shell to match. */
 export const SHELL_OPEN_SIZE: TerminalSize = { cols: 80, rows: 24 };
@@ -19,18 +19,21 @@ type ViewProps = {
   textSize: number;
 };
 
-/** The Shell view: the Pane Shell over the whole pane body (SRS-FR-055). */
-export function ShellArea({ paneId, shell, client, shown, maximized, textSize }: ViewProps) {
-  const { adapter } = shell;
-  const box = useRef<HTMLDivElement>(null);
+/**
+ * Mounts the shell's terminal in `box` and wires it to the shell `shellId`: input goes to the shell, and the shell
+ * follows the box's size. Returns the fit, for a size change the box does not see.
+ */
+export function useShellTerminal(
+  adapter: TerminalAdapter,
+  client: SessionsClient,
+  shellId: string,
+  box: RefObject<HTMLDivElement | null>,
+): RefObject<(() => void) | null> {
   const refit = useRef<(() => void) | null>(null);
-
   useEffect(() => {
     const container = box.current;
     if (!container) return;
     adapter.open(container);
-    // A slow start may finish after the user went on to another pane.
-    if (mayTakeFocus(container)) adapter.focus();
     let lastSize = SHELL_OPEN_SIZE;
     // Write and resize failures mean the shell is gone; its exit closes the view.
     // A hidden layer keeps its size, so the shell follows the pane while hidden too (SRS-FR-148).
@@ -38,11 +41,11 @@ export function ShellArea({ paneId, shell, client, shown, maximized, textSize }:
       const size = adapter.fit();
       if (size.cols === lastSize.cols && size.rows === lastSize.rows) return;
       lastSize = size;
-      client.shellResize(paneId, size.cols, size.rows).catch(() => {});
+      client.shellResize(shellId, size.cols, size.rows).catch(() => {});
     };
     fit();
     refit.current = fit;
-    const send = (data: string) => void client.shellWrite(paneId, data).catch(() => {});
+    const send = (data: string) => void client.shellWrite(shellId, data).catch(() => {});
     const stopData = adapter.onData(send);
     const stopBinary = adapter.onBinary(send);
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(fit);
@@ -53,7 +56,20 @@ export function ShellArea({ paneId, shell, client, shown, maximized, textSize }:
       stopBinary();
       observer?.disconnect();
     };
-  }, [adapter, client, paneId]);
+  }, [adapter, client, shellId, box]);
+  return refit;
+}
+
+/** The Shell view: the Pane Shell over the whole pane body (SRS-FR-055). */
+export function ShellArea({ paneId, shell, client, shown, maximized, textSize }: ViewProps) {
+  const { adapter } = shell;
+  const box = useRef<HTMLDivElement>(null);
+  const refit = useShellTerminal(adapter, client, paneId, box);
+
+  // A slow start may finish after the user went on to another pane.
+  useEffect(() => {
+    if (mayTakeFocus(box.current)) adapter.focus();
+  }, [adapter]);
 
   // Fit on the commit rather than waiting for the observer, as the session does on maximize.
   useEffect(() => {

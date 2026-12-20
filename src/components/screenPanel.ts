@@ -1,10 +1,10 @@
 import type { ScreenLine } from "./TerminalPane";
 
 /**
- * The last row of every panel (`/btw`, `/usage`, measured on 2.1.322 and 2.1.332). A pane narrowed while the panel
- * shows keeps cells of the wider draw at its right edge, so stray single characters may follow the hint.
+ * The last row of every panel (`/btw`, `/usage`, measured on 2.1.322, 2.1.332 and 2.1.349). A pane narrowed while
+ * the panel shows keeps cells of the wider draw at its right edge, so stray single characters may follow the hint.
  */
-const CLOSE_HINT = /Esc to close(?:\s+\S)*$/;
+const CLOSE_HINT = /esc to close(?:\s+\S)*$/i;
 /** How many rows a wrapped footer may take in the narrowest pane. */
 const FOOTER_ROWS = 4;
 /** The border some renderers draw over a panel. */

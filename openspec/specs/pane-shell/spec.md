@@ -119,7 +119,7 @@ A pane that showed the Pane Shell returns to the view it showed before Shell, wh
 - **THEN** a new Pane Shell opens without the old output
 
 ### Requirement: Close pane ends its shell (SRS-FR-062)
-When the user closes a pane, the system SHALL end the Pane Shell process of that pane.
+When the user closes a pane, the system SHALL end the Pane Shell process of that pane and every process it started.
 
 Traces: SRS-FR-062 ← BR-05 ← BO-01
 
@@ -128,10 +128,16 @@ Traces: SRS-FR-062 ← BR-05 ← BO-01
 - **WHEN** the user closes the pane and confirms
 - **THEN** the shell process and `npm run dev` end, and `localhost:1420` stops answering
 
+#### Scenario: A process with its own console ends with the pane
+- **GIVEN** the app runs on Windows
+- **AND** the user ran `Start-Process ping -ArgumentList '-t','127.0.0.1' -WindowStyle Hidden` in the Pane Shell
+- **WHEN** the user closes the pane
+- **THEN** that `ping` process ends
+
 #### Scenario: Deleting an open session ends its shell
 - **GIVEN** the session of a pane with a Pane Shell is deleted (SRS-FR-049)
 - **WHEN** the pane closes
-- **THEN** the shell process of that pane ends
+- **THEN** the shell process of that pane and every process it started end
 
 ### Requirement: Report shell start failure (SRS-FR-065)
 If the Pane Shell cannot start, then the system SHALL show the message "Shell could not start" in that pane and keep the session running.
@@ -152,7 +158,7 @@ Traces: SRS-FR-064 ← BR-05 ← BO-01
 #### Scenario: Crash leaves the shell running
 - **GIVEN** a pane shows Term and its hidden Pane Shell runs `npm run dev`
 - **WHEN** the Claude Code process of that pane is killed
-- **THEN** the Term view shows "Session ended"
+- **THEN** the pane shows a Stopped Card (SRS-FR-028)
 - **AND** choosing Shell shows the Pane Shell still running `npm run dev` and accepting input
 
 #### Scenario: /exit ends the shell with the pane
@@ -166,13 +172,13 @@ If the user chooses × on a pane whose Pane Shell is running a command, then the
 Traces: SRS-FR-063 ← BR-05 ← BO-01
 
 #### Scenario: Busy hidden shell warns
-- **GIVEN** the session is `Idle` and the hidden Pane Shell runs `npm run dev`
+- **GIVEN** the session is `Done` and the hidden Pane Shell runs `npm run dev`
 - **WHEN** the user presses the pane's close button
 - **THEN** the Close Dialog shows the line "A command is still running in the shell."
 - **AND** choosing Cancel keeps the pane and the shell running
 
 #### Scenario: Shell at its prompt has no warning
-- **GIVEN** the session is `Idle` and the Pane Shell waits at its prompt
+- **GIVEN** the session is `Done` and the Pane Shell waits at its prompt
 - **WHEN** the user presses the pane's close button
 - **THEN** the Close Dialog is shown without the line "A command is still running in the shell."
 

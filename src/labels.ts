@@ -1,5 +1,5 @@
 import type { SessionState } from "./api/sessions";
-import type { CountTone } from "./components/statusHighlight";
+import type { CountTone, PillState } from "./components/statusHighlight";
 
 /** RULE-01's title for a session with no prompt yet; a data value the backend also sends. */
 export const UNTITLED_DATA = "(untitled)";
@@ -7,15 +7,18 @@ export const UNTITLED_DATA = "(untitled)";
 const APP_REASONS: Record<string, string> = {
   "Waiting for you": "Đang chờ bạn",
   Question: "Câu hỏi",
-  killed: "bị dừng",
+  Plan: "Kế hoạch",
   unknown: "không rõ",
 };
 
 const state: Record<SessionState, string> = {
   Running: "Đang chạy",
+  Background: "Chạy nền",
   "Needs Approval": "Cần duyệt",
-  Idle: "Xong lượt",
   Error: "Lỗi",
+  Done: "Xong lượt",
+  Ready: "Sẵn sàng",
+  Interrupted: "Bị ngắt",
   Ended: "Đã kết thúc",
 };
 
@@ -24,12 +27,8 @@ export const labels = {
   state,
   /** A session title as shown; "(untitled)" stays the data value everywhere else. */
   title: (title: string) => (title === UNTITLED_DATA ? "(chưa có tên)" : title),
-  /** The status reasons the backend makes up itself (signal.rs, machine.rs); tool names and Claude Code's text pass through. */
-  reason: (reason: string) => {
-    const exit = /^exit code (-?\d+)$/.exec(reason);
-    if (exit) return `mã thoát ${exit[1]}`;
-    return APP_REASONS[reason] ?? reason;
-  },
+  /** The status reasons the backend makes up itself (signal.rs); tool names and Claude Code's text pass through. */
+  reason: (reason: string) => APP_REASONS[reason] ?? reason,
 
   appTitle: "Agent Deck",
   sidebar: "Folder làm việc",
@@ -49,6 +48,8 @@ export const labels = {
   /** The count on a workspace row: sessions that need the user, else every open session (SRS-FR-040). */
   folderCount: (n: number, tone: CountTone) =>
     tone === "Error" ? `${n} phiên lỗi` : tone === "Needs Approval" ? `${n} phiên cần duyệt` : `${n} phiên đang mở`,
+  statusPills: "Số phiên theo trạng thái",
+  statusPill: (n: number, state: PillState) => `${n} ${labels.state[state].toLowerCase()}`,
   stashedSessions: "Để dành",
   stashedCount: (n: number) => `Để dành (${n})`,
   unstash: (title: string) => `Bỏ ${title} khỏi Để dành`,
@@ -58,7 +59,10 @@ export const labels = {
   noFoldersHint: "Thêm folder bạn hay làm việc với Claude Code để mở phiên.",
   noPanes: "Chưa mở phiên nào",
   noPanesHint: "Bấm + trên dòng folder để mở phiên mới hoặc mở lại phiên cũ.",
-  newSession: "Phiên mới",
+  sessionName: "Tên phiên",
+  openSession: "Mở",
+  nameTooLong: "Tên tối đa 60 ký tự",
+  sessionLimit: "Đã đủ 10 phiên",
 
   loadingSessions: "Đang tải phiên",
   folderGone: "Folder này không còn trên máy.",
@@ -94,7 +98,22 @@ export const labels = {
   codeModeBlocked: "Bật Code Mode để mở lại",
   codeModeBlockedHint: "Phiên này từng chạy với Code Mode. Claude Code không mở lại phiên Code Mode khi Code Mode đang tắt.",
   startFailedHint: "Kiểm tra Claude Code đã được cài và có trong PATH.",
-  sessionEnded: "Phiên đã kết thúc",
+
+  /** The Stopped Card (SRS-FR-028, SRS-FR-194 to SRS-FR-196); `when` is a time of day, with the date when it was not today. */
+  interrupted: (when: string | null) => (when ? `Bị ngắt · ${when}` : "Bị ngắt"),
+  stoppedTitle: "Phiên này bị ngắt",
+  stoppedReason: (when: string, code: number | null) =>
+    `Claude Code thoát bất thường${code === null ? "" : ` (mã thoát ${code})`} lúc ${when}.`,
+  conversationKept: "Nội dung phiên vẫn còn; mở lại để làm tiếp từ chỗ cũ.",
+  reopen: "Mở lại",
+  reopening: "Đang mở lại…",
+  retry: "Thử lại",
+  drop: "Bỏ",
+  dropTitle: (title: string) => `Bỏ “${title}”?`,
+  cannotReopen: "Không mở lại được",
+  folderLost: "Không còn folder",
+  conversationLost: "Không còn hội thoại",
+  dropHint: "Bỏ phiên này để dọn danh sách.",
 
   viewSwitch: "Chế độ của ô",
   views: { chat: "Chat", term: "Term", shell: "Shell", plan: "Plan" },
@@ -119,6 +138,8 @@ export const labels = {
   composerLockApproval: "Claude Code đang chờ duyệt",
   composerLockUnrecognized: "Không nhận ra màn hình Claude Code — gõ ở Term",
   composerLockEnded: "Phiên đã kết thúc",
+  composerTooLong: "Prompt quá 64 KB",
+  composerControlCharacter: "Prompt có ký tự điều khiển — xoá đi rồi gửi lại",
   attachments: "File đính kèm",
   attachTooLarge: "File lớn hơn 50 MB",
   removeAttachment: (name: string) => `Bỏ ${name}`,
@@ -170,6 +191,9 @@ export const labels = {
   shellCommandStops: "Lệnh trong shell sẽ bị dừng.",
 
   settings: "Cài đặt",
+  /** The Sidebar toggle and the panel it shows (SRS-FR-225). */
+  terminal: "Terminal",
+  resizeTerminal: "Đổi chiều cao Terminal",
   settingsApplyLater: "Áp cho phiên mở sau khi đổi; ô đang mở giữ như cũ",
   permissionHeading: "Chế độ quyền",
   permissionModes: { default: "Thủ công", acceptEdits: "Tự sửa file", auto: "Auto" },
@@ -219,7 +243,6 @@ export const labels = {
   removeFolderFailed: "Không bỏ được folder",
   openFailed: "Không mở được phiên",
   closeFailed: "Không đóng được phiên",
-  reopenFailed: (n: number) => `${n} phiên không mở lại được`,
   deleteFailed: "Không xoá được phiên",
   deletedSome: (k: number, n: number) => `Đã xoá ${k}/${n} phiên`,
 };

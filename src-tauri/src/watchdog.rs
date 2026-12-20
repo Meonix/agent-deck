@@ -43,8 +43,6 @@ pub struct Note {
 pub struct UiReport {
     pub terminals: u32,
     pub expected_terminals: u32,
-    pub title_timers: u32,
-    pub live_panes: u32,
 }
 
 #[derive(Default)]
@@ -122,9 +120,7 @@ impl Watchdog {
     }
 
     pub fn report(&mut self, report: &UiReport) -> Vec<Note> {
-        let matches = report.terminals == report.expected_terminals
-            && report.title_timers == report.live_panes;
-        if matches {
+        if report.terminals == report.expected_terminals {
             self.mismatches = 0;
             return Vec::new();
         }
@@ -133,8 +129,8 @@ impl Watchdog {
             return Vec::new();
         }
         vec![warn(format!(
-            "UI holds {} terminals for {} panes and {} title timers for {} live panes",
-            report.terminals, report.expected_terminals, report.title_timers, report.live_panes
+            "UI holds {} terminals, {} expected",
+            report.terminals, report.expected_terminals
         ))]
     }
 }
@@ -337,26 +333,20 @@ mod tests {
         let fine = UiReport {
             terminals: 2,
             expected_terminals: 2,
-            title_timers: 1,
-            live_panes: 1,
         };
-        let leaked_terminal = UiReport {
+        let leaked = UiReport {
             terminals: 3,
             ..fine
         };
-        let leaked_timer = UiReport {
-            title_timers: 2,
-            ..fine
-        };
-        assert!(warnings(&w.report(&leaked_terminal)).is_empty());
+        assert!(warnings(&w.report(&leaked)).is_empty());
         assert!(warnings(&w.report(&fine)).is_empty());
-        assert!(warnings(&w.report(&leaked_terminal)).is_empty());
+        assert!(warnings(&w.report(&leaked)).is_empty());
         assert_eq!(
-            warnings(&w.report(&leaked_timer)),
-            vec!["UI holds 2 terminals for 2 panes and 2 title timers for 1 live panes"]
+            warnings(&w.report(&leaked)),
+            vec!["UI holds 3 terminals, 2 expected"]
         );
         assert!(
-            warnings(&w.report(&leaked_timer)).is_empty(),
+            warnings(&w.report(&leaked)).is_empty(),
             "once per streak"
         );
     }

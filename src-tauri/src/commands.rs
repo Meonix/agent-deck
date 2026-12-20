@@ -18,6 +18,7 @@ pub struct AppState {
     pub store: WorkspaceStore,
     pub settings: Arc<crate::settings::SettingsStore>,
     pub panes: Mutex<PaneRegistry>,
+    pub book: Arc<crate::session_book::SessionBook>,
     pub shells: Mutex<ShellRegistry>,
     pub launch: Arc<LaunchLookup>,
     /// None when the hook listener could not start; panes then run untracked.

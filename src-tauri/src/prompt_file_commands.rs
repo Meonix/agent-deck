@@ -156,7 +156,7 @@ pub async fn copy_prompt_file(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::panes::{Spawner, Start};
+    use crate::panes::{SessionId, Spawner, Start, new_id};
     use crate::pty::{OutputSink, PaneProcess};
     use crate::workspace::{WorkspaceId, WorkspaceView};
 
@@ -197,7 +197,8 @@ mod tests {
             path: PathBuf::from("/w"),
             missing: false,
         };
-        reg.open(&ws, Start::New, &Starts, Box::new(Sink))
+        let start = Start::New(SessionId(new_id()));
+        reg.open(PaneId(new_id()), &ws, start, &Starts, Box::new(Sink))
             .unwrap()
             .pane_id
     }
