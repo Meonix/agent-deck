@@ -85,6 +85,7 @@ fn add_and_save(
     Ok(outcome)
 }
 
+#[cfg(test)]
 fn create_and_add(
     list: &mut WorkspaceList,
     store: &WorkspaceStore,
