@@ -6,6 +6,13 @@ import { afterEach } from "vitest";
 window.matchMedia ??= (query: string) =>
   ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList;
 
+// jsdom has no ResizeObserver; virtua needs one. This one never reports: tests that need rows laid out use test/layout.ts.
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;
+
 afterEach(() => {
   cleanup();
   // The open panes are remembered in localStorage (SRS-FR-084); one test must not reopen another's.

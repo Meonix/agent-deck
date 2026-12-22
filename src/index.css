@@ -87,6 +87,21 @@ body { background: var(--background); color: var(--foreground); font-family: var
 /* Chat view, from design/agent-deck/cr016 CHAT1 to CHAT3 and activity(). */
 .bubble { background: var(--primary); color: var(--primary-foreground); border-radius: 15px; }
 .tool { color: var(--muted-foreground); border-left: 2px solid var(--border); }
+/* Markdown replies and prompts (CR-027, SRS-FR-149); the chip sits on the bubble's --primary. */
+.cmd-chip { display: inline-block; margin-right: 4px; padding: 0 6px; border-radius: var(--oneui-radius-pill); background: var(--primary-foreground); color: var(--primary); font-family: var(--font-mono); font-size: 12px; }
+.code-block { background: var(--muted); border-radius: var(--oneui-radius-row); overflow: hidden; }
+.code-head { border-bottom: 1px solid var(--border); min-height: 24px; }
+.code-copy:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.code-inline { background: var(--muted); border-radius: 4px; padding: 0 4px; }
+.md-quote { border-left: 2px solid var(--border); color: var(--muted-foreground); }
+.md-table table { border-collapse: collapse; }
+.md-table th, .md-table td { border: 1px solid var(--border); padding: 2px 8px; text-align: left; }
+.md-table th { font-weight: 600; }
+/* "Về tin mới nhất" floats over the list (SRS-FR-219). */
+.to-newest { background: var(--oneui-surface); color: var(--foreground); box-shadow: var(--oneui-shadow); }
+.to-newest:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+/* The full-screen image viewer (SRS-FR-222): the image on black whatever the theme, as in agent-deck-remote. */
+.viewer { background: #000; color: #fff; }
 
 /* Composer, from design/agent-deck/cr016 composer(); .send is shared with the buttons above. */
 .field { background: transparent; border: 0; border-radius: var(--oneui-radius-pill); color: var(--muted-foreground); }
@@ -97,6 +112,11 @@ body { background: var(--background); color: var(--foreground); font-family: var
 .stop { background: var(--error); color: var(--error-solid-foreground); border-radius: 8px; }
 .send:focus-visible, .send-off:focus-visible, .stop:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .ctx-ok { color: var(--ctx-ok); }
+/* Context Ring tones (SRS-FR-220): the text in the state's foreground, the ring in its solid colour. */
+.ctx-warn { color: var(--approval-foreground); --ctx-stroke: var(--approval); }
+.ctx-full { color: var(--error-foreground); --ctx-stroke: var(--error); }
+.ctx-ring circle { stroke: var(--ctx-stroke, currentColor); }
+.ctx-ring .ctx-track { opacity: 0.25; }
 
 /* Approval Strip and the Question and plan cards, from design/agent-deck/cr016 strip(), QCARD and PCARD; .allow is above. */
 .strip { background: var(--approval-bg); color: var(--approval-foreground); border-radius: var(--oneui-radius-group); }

@@ -5,10 +5,13 @@ import {
   Alert02Icon,
   ArchiveIcon,
   ArrowDown01Icon,
+  ArrowDown02Icon,
   ArrowExpand01Icon,
   ArrowLeft01Icon,
   ArrowRight01Icon,
   ArrowShrink01Icon,
+  ArrowUp02Icon,
+  BrainIcon,
   Cancel01Icon,
   ComputerTerminal01Icon,
   Copy01Icon,
@@ -21,6 +24,7 @@ import {
   FolderRemoveIcon,
   HelpCircleIcon,
   Image01Icon,
+  Loading03Icon,
   Message01Icon,
   MoreHorizontalIcon,
   PencilEdit01Icon,
@@ -35,6 +39,8 @@ import {
   StopIcon,
   Tick02Icon,
   Wrench01Icon,
+  ZoomInAreaIcon,
+  ZoomOutAreaIcon,
 } from "@hugeicons/core-free-icons";
 
 // App names over Hugeicons free (MIT, hugeicons.com); the icon-<slug> class lets tests and CSS find an icon by meaning.
@@ -69,6 +75,14 @@ export const File = icon("file", File01Icon);
 export const FileText = icon("file-text", File02Icon);
 export const FilePlus = icon("file-plus", FileAddIcon);
 export const Image = icon("image", Image01Icon);
+export const Thinking = icon("thinking", BrainIcon);
+export const Spinner = icon("spinner", Loading03Icon);
+
+// Chat list and image viewer
+export const ArrowUp = icon("arrow-up", ArrowUp02Icon);
+export const ArrowDown = icon("arrow-down", ArrowDown02Icon);
+export const ZoomIn = icon("zoom-in", ZoomInAreaIcon);
+export const ZoomOut = icon("zoom-out", ZoomOutAreaIcon);
 
 // Composer
 export const Send = icon("send", SentIcon);

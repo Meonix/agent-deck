@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Workspace, WorkspacesClient } from "./api/workspaces";
 import type { ZoomClient } from "./api/zoom";
 import App from "./App";
@@ -11,6 +11,7 @@ import * as claude from "./components/fixtures/claude-screens";
 import type { CountTone } from "./components/statusHighlight";
 import { nameField, openButton, startSession as startNamed } from "./test/chooser";
 import { fakeAdapter, fakeSessions, type FakeAdapter, type FakeSessions } from "./test/fakes";
+import { stubLayout } from "./test/layout";
 import { labels } from "./labels";
 import indexCss from "./index.css?raw";
 
@@ -3406,8 +3407,16 @@ describe("Chat view (CR-016)", () => {
   const layerOf = (el: HTMLElement) => el.closest("[data-view]")!;
   const PROMPT = { kind: "prompt" as const, key: "u1:0", text: "sửa lỗi đăng nhập" };
   const READ = { kind: "tool" as const, key: "a1:0", id: "t1", name: "Read", arg: "src/login.ts" };
-  const RESULT = { kind: "result" as const, key: "u2:0", toolId: "t1", text: "export function login() {}", isError: false };
+  const RESULT = { kind: "result" as const, key: "u2:0", toolId: "t1", text: "export function login() {}", isError: false, images: 0 };
   const REPLY = { kind: "reply" as const, key: "a2:0", text: "Đã sửa lỗi token hết hạn." };
+  // virtua draws Chat rows once they are measured, after a moment (design D4).
+  const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 50))));
+
+  beforeEach(() => stubLayout());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
 
   /** Panes switched to Term, so each test chooses Chat itself. */
   async function start(count = 1) {
@@ -3426,6 +3435,7 @@ describe("Chat view (CR-016)", () => {
     act(() => stream.status({ state: "Running" }));
     act(() => stream.chat({ reset: true, items: [PROMPT, READ, RESULT, REPLY] }));
     await user.click(viewItem(paneNamed("p1"), labels.views.chat));
+    await settle();
 
     expect(pressed("p1")).toEqual([labels.views.chat]);
     const log = chatLog("p1");
@@ -3470,6 +3480,7 @@ describe("Chat view (CR-016)", () => {
     act(() => stream.chat({ items: [REPLY] }));
     expect(pressed("p1")).toEqual([labels.views.term]);
     await user.click(viewItem(paneNamed("p1"), labels.views.chat));
+    await settle();
     const log = chatLog("p1");
     expect(within(log).getByText(PROMPT.text)).toBeInTheDocument();
     expect(within(log).getByRole("button", { name: "Read src/login.ts" })).toBeInTheDocument();
@@ -3482,10 +3493,24 @@ describe("Chat view (CR-016)", () => {
     await user.click(viewItem(paneNamed("p1"), labels.views.chat));
     act(() => stream.session("s9"));
     act(() => stream.chat({ reset: true, items: [{ kind: "prompt", key: "n1:0", text: "viết test cho login" }] }));
+    await settle();
     const log = chatLog("p1");
     expect(within(log).getByText("viết test cho login")).toBeInTheDocument();
     expect(within(log).queryByText(PROMPT.text)).toBeNull();
     expect(within(log).queryByText(REPLY.text)).toBeNull();
+  });
+
+  it("reads a result image of the pane's session only when its call is opened (SRS-FR-222)", async () => {
+    const { user, sessions, stream } = await start();
+    vi.mocked(sessions.chatImage).mockResolvedValue({ ok: true, url: "data:image/png;base64,AAAA" });
+    const shot = { ...READ, arg: "shot.png" };
+    act(() => stream.chat({ reset: true, items: [PROMPT, shot, { ...RESULT, text: "", images: 1 }] }));
+    await user.click(viewItem(paneNamed("p1"), labels.views.chat));
+    await settle();
+    expect(sessions.chatImage).not.toHaveBeenCalled();
+    await user.click(within(chatLog("p1")).getByRole("button", { name: "Read shot.png" }));
+    expect(await within(chatLog("p1")).findByRole("button", { name: labels.chat.viewImage("shot.png") })).toBeInTheDocument();
+    expect(sessions.chatImage).toHaveBeenCalledWith("p1", "t1", 0);
   });
 
   it("shows the unreadable message while Term still takes input (SRS-FR-153)", async () => {
@@ -3504,14 +3529,16 @@ describe("Chat view (CR-016)", () => {
     const { user, stream } = await start();
     await user.click(viewItem(paneNamed("p1"), labels.views.chat));
     const bar = () => within(layerOf(chatLog("p1")) as HTMLElement).queryByRole("status");
-    const idle = { tool: null, arg: null, context: 42, shells: 0, subagents: 0, monitors: 0, workflows: 0 };
+    const idle = { tool: null, arg: null, toolStartedAt: null, toolsMore: 0, agents: [], context: 42, shells: 0, subagents: 0, monitors: 0, workflows: 0 };
     act(() => stream.activity(idle));
     expect(bar()).toBeNull();
     act(() => stream.status({ state: "Running" }));
-    act(() => stream.activity({ tool: "Bash", arg: "npm test", context: 42, shells: 1, subagents: 2, monitors: 0, workflows: 0 }));
-    expect(bar()).toHaveTextContent("Bash npm test · 42% context · 1 shell · 2 subagent");
+    act(() => stream.activity({ tool: "Bash", arg: "npm test", toolStartedAt: null, toolsMore: 0, agents: [], context: 42, shells: 1, subagents: 2, monitors: 0, workflows: 0 }));
+    expect(bar()).toHaveTextContent(/^Bash npm test · 1 shell$/);
+    // The share of context is the Composer's ring, not the bar's (SRS-FR-220).
+    expect(within(paneNamed("p1")).getByText("42%").closest(".ctx-ring")).not.toBeNull();
     act(() => stream.status({ state: "Background" }));
-    expect(bar()).toHaveTextContent(/^42% context · 1 shell · 2 subagent$/);
+    expect(bar()).toHaveTextContent(/^1 shell · 2 subagent$/);
     act(() => stream.status({ state: "Done" }));
     expect(bar()).toBeNull();
   });

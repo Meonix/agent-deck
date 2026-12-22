@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import { type BookEntry, HOME_SHELL_ID, type RememberedPane, type OpenedPane, type PaneStatus, type PaneStream, type Readiness, type SessionsClient } from "../api/sessions";
+import { type BookEntry, type ChatImage, HOME_SHELL_ID, type RememberedPane, type OpenedPane, type PaneStatus, type PaneStream, type Readiness, type SessionsClient } from "../api/sessions";
 import type { Activity, ChatMessage } from "../components/chatState";
 import type { ScreenLine } from "../components/TerminalPane";
 import type { TerminalAdapter, TerminalSize } from "../components/TerminalPane";
@@ -227,6 +227,7 @@ export function fakeSessions(over: Partial<SessionsClient> & FakeOptions = {}) {
     shellWrite: vi.fn(async () => {}),
     shellResize: vi.fn(async () => {}),
     shellActivity: vi.fn(async () => ({ busy: false, command: null })),
+    chatImage: vi.fn(async (): Promise<ChatImage> => ({ ok: false, reason: "not_found" })),
     ...methods,
   };
   return client;

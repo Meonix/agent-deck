@@ -134,14 +134,46 @@ export const labels = {
   chatLog: "Hội thoại",
   chatUnreadable: "Không đọc được hội thoại, xem ở Term",
   toolRunning: "đang chạy…",
-  /** The count parts of the Activity Bar (SRS-FR-152). The "[ảnh]" placeholder lives in
-   * src-tauri/src/transcript.rs, because it is merged into result text there. */
+  /** The count parts of the Activity Bar (SRS-FR-152, SRS-FR-189). */
   activity: {
-    context: (n: number) => `${n}% context`,
     shells: (n: number) => `${n} shell`,
     subagents: (n: number) => `${n} subagent`,
     monitors: (n: number) => `${n} monitor`,
     workflows: (n: number) => `${n} workflow`,
+  },
+  /** Chat turns, steps, answers and session images (SRS-FR-149, SRS-FR-216 to SRS-FR-219, SRS-FR-222). */
+  chat: {
+    /** The kinds of a group line, joined by ", " and capitalised by `groupSentence`. */
+    groupKinds: {
+      command: (n: number) => `chạy ${n} lệnh`,
+      read: (n: number) => `đọc ${n} file`,
+      edit: (n: number) => `sửa ${n} file`,
+      search: (n: number) => `tìm ${n} lần`,
+      web: (n: number) => `tra web ${n} lần`,
+      agent: (n: number) => `gọi ${n} agent`,
+      other: (n: number) => `dùng ${n} công cụ`,
+    },
+    errors: (n: number) => `${n} lỗi`,
+    workedFor: (elapsed: string) => `Làm trong ${elapsed}`,
+    thought: (seconds?: number) => (seconds === undefined ? "Đã nghĩ" : `Đã nghĩ ${seconds} giây`),
+    emptyResult: "Không có chữ nào",
+    markdownImage: (alt: string) => `[ảnh: ${alt}]`,
+    copyCode: "Copy",
+    copyAnswer: "Chép câu trả lời",
+    copied: "Đã chép",
+    copyFailed: "Không chép được",
+    toTurnStart: "Về đầu lượt",
+    toNewest: "Về tin mới nhất",
+    imageLoading: "Đang tải ảnh",
+    viewImage: (name: string) => `Xem ảnh ${name}`,
+    /** The name of a result image whose call names no image file; `n` counts from 1. */
+    imageNumber: (n: number) => `Ảnh ${n}`,
+    imageTooLarge: "Ảnh quá 10 MB",
+    imageGone: "Không còn ảnh này",
+    imageFailed: "Không mở được ảnh",
+    viewerClose: "Đóng",
+    zoomOut: "Thu nhỏ",
+    zoomIn: "Phóng to",
   },
   composerLabel: "Nhắn cho Claude",
   composerPlaceholder: "Nhắn cho Claude…",

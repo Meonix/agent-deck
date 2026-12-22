@@ -12,6 +12,7 @@ use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager, State};
 
 use crate::activity::{PaneActivity, StatusLineSink};
+use crate::chat_image::{ImageError, read_image};
 use crate::commands::AppState;
 use crate::hooks::{HookServer, HookSink, hook_settings_value};
 use crate::launcher::{find_claude, login_shell_path_with, session_env};
@@ -143,6 +144,19 @@ pub async fn pane_send_prompt(pane_id: String, text: String, state: State<'_, Ap
 pub async fn pane_interrupt(pane_id: String, state: State<'_, AppState>) -> Result<Option<String>, String> {
     let input = pane_input(&state, pane_id)?;
     run_blocking(move || input.interrupt()).await
+}
+
+/// One image of a tool result in the pane's transcript, as a data URL (SRS-FR-222).
+#[tauri::command]
+pub async fn chat_image(pane_id: String, tool_use_id: String, index: usize, state: State<'_, AppState>) -> Result<String, String> {
+    let transcript = state.panes.lock().unwrap().transcript(&PaneId(pane_id));
+    let Some(transcript) = transcript else {
+        return Err(ImageError::NotFound.code().to_string());
+    };
+    tauri::async_runtime::spawn_blocking(move || read_image(&transcript, &tool_use_id, index))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.code().to_string())
 }
 
 fn pane_input(state: &AppState, pane_id: String) -> Result<Arc<PaneInput>, String> {
@@ -1146,6 +1160,10 @@ impl PaneProcess for TrackedProcess {
 
     fn input(&self) -> Option<Arc<PaneInput>> {
         Some(self.input.clone())
+    }
+
+    fn transcript(&self) -> Option<PathBuf> {
+        self.chat.as_ref().map(|chat| chat.path())
     }
 }
 
@@ -2207,11 +2225,14 @@ mod tests {
             "tool_input": {"command": "npm test"}, "tool_use_id": "toolu_1"});
         post_url(&hooks, &pre.to_string());
         post_url(&status, r#"{"context_window":{"used_percentage":41.6}}"#);
-        let activity = |context: serde_json::Value| json!({"activity": {"tool": "Bash", "arg": "npm test", "context": context, "shells": 0, "subagents": 0, "monitors": 0, "workflows": 0}});
-        assert_eq!(
-            activity_messages(&out, 2),
-            [activity(serde_json::Value::Null), activity(json!(42))]
-        );
+        let activity = |context: serde_json::Value| json!({"activity": {"tool": "Bash", "arg": "npm test", "toolsMore": 0,
+            "context": context, "shells": 0, "subagents": 0, "agents": [], "monitors": 0, "workflows": 0}});
+        let mut sent = activity_messages(&out, 2);
+        for message in &mut sent {
+            let started = message["activity"].as_object_mut().unwrap().remove("toolStartedAt");
+            assert!(started.is_some_and(|at| at.is_u64()), "{message}");
+        }
+        assert_eq!(sent, [activity(serde_json::Value::Null), activity(json!(42))]);
 
         process.write(b"\n").unwrap();
         assert_eq!(rx.recv_timeout(Duration::from_secs(3)).unwrap(), Some(0));
@@ -2922,6 +2943,28 @@ mod tests {
             }
             assert_eq!(states(&pane.out), ["Running", "Done"]);
             pane.chat.stop();
+        }
+
+        #[test]
+        fn the_pane_process_names_the_transcript_its_chat_reads() {
+            let projects = tempfile::tempdir().unwrap();
+            let elsewhere = tempfile::tempdir().unwrap();
+            let cwd = Path::new("/work/app");
+            let pane = pane(projects.path(), cwd, "s1");
+            let process = TrackedProcess::new(
+                QueuedProcess::new(Box::new(Recorder(Arc::default())), None),
+                tracker(&Outbox::default()),
+                Arc::new(SessionFollower::new("s1".into(), Arc::new(Outbox::default()))),
+                None,
+                Some(pane.chat.clone()),
+            );
+            assert_eq!(process.transcript(), Some(expected_path(projects.path(), cwd, "s1")));
+
+            let moved = elsewhere.path().join("s1.jsonl");
+            pane.hooks.hook(json!({"hook_event_name": "SessionStart", "session_id": "s1",
+                "transcript_path": moved}));
+            assert_eq!(process.transcript(), Some(moved));
+            assert_eq!(tracked(Arc::default(), tracker(&Outbox::default())).transcript(), None);
         }
 
         #[test]

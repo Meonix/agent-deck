@@ -345,7 +345,21 @@ describe("no status latency recording (CR-015)", () => {
 
 describe("chat and activity messages (5.1)", () => {
   const items = [{ kind: "prompt", key: "k1", text: "hi" }];
-  const activity = { tool: "Bash", arg: "npm test", context: 42, shells: 1, subagents: 2, monitors: 0, workflows: 0 };
+  const activity = {
+    tool: "Bash",
+    arg: "npm test",
+    toolStartedAt: 1760000000000,
+    toolsMore: 2,
+    context: 42,
+    shells: 1,
+    subagents: 2,
+    agents: [
+      { id: "a1", type: "Explore", description: "Tìm chỗ gọi login", startedAt: 1760000000000 },
+      { id: "a2", type: "subagent", description: null, startedAt: null },
+    ],
+    monitors: 0,
+    workflows: 0,
+  };
 
   it("queues chat and activity sent before a listener exists, then delivers later ones live", async () => {
     tauri.invoke.mockImplementation(async () => {
@@ -394,10 +408,36 @@ describe("chat and activity messages (5.1)", () => {
     stream.onActivity(seen);
     send({ chat: "x" });
     send({ chat: null });
-    send({ activity: { tool: 1, arg: null, context: null, shells: 0, subagents: 0, monitors: 0, workflows: 0 } });
-    send({ activity: { tool: null, arg: null, context: null, shells: "0", subagents: 0, monitors: 0, workflows: 0 } });
+    send({ activity: { ...activity, tool: 1 } });
+    send({ activity: { ...activity, shells: "0" } });
     send({ activity: { tool: null, arg: null, context: null, shells: 0, subagents: 0 } });
-    send({ activity: { tool: null, arg: null, context: null, shells: 0, subagents: 0, monitors: 0, workflows: "1" } });
+    send({ activity: { ...activity, workflows: "1" } });
+    send({ activity: { ...activity, toolStartedAt: "1" } });
+    send({ activity: { ...activity, toolsMore: null } });
+    send({ activity: { ...activity, agents: null } });
+    send({ activity: { ...activity, agents: [{ id: "a1", type: "Explore", description: 3, startedAt: null }] } });
+    send({ activity: { ...activity, agents: [{ id: "a1", type: null, description: null, startedAt: null }] } });
+    send({ activity: { ...activity, agents: [{ id: "a1", type: "Explore", description: null, startedAt: "now" }] } });
+    send({ activity: { tool: null, arg: null, context: null, shells: 0, subagents: 0, monitors: 0, workflows: 0 } });
     expect(seen).not.toHaveBeenCalled();
+  });
+});
+
+describe("chatImage (SRS-FR-222)", () => {
+  beforeEach(() => {
+    tauri.invoke.mockReset();
+  });
+
+  it("asks chat_image for one image of a call's result and gives its data URL", async () => {
+    tauri.invoke.mockResolvedValueOnce("data:image/png;base64,AAAA");
+    await expect(tauriSessionsClient.chatImage("p1", "toolu_1", 0)).resolves.toEqual({ ok: true, url: "data:image/png;base64,AAAA" });
+    expect(tauri.invoke).toHaveBeenCalledWith("chat_image", { paneId: "p1", toolUseId: "toolu_1", index: 0 });
+  });
+
+  it("names too_large and not_found, and anything else as failed", async () => {
+    tauri.invoke.mockRejectedValueOnce("too_large").mockRejectedValueOnce("not_found").mockRejectedValueOnce("io error: denied");
+    await expect(tauriSessionsClient.chatImage("p1", "t", 1)).resolves.toEqual({ ok: false, reason: "too_large" });
+    await expect(tauriSessionsClient.chatImage("p1", "t", 1)).resolves.toEqual({ ok: false, reason: "not_found" });
+    await expect(tauriSessionsClient.chatImage("p1", "t", 1)).resolves.toEqual({ ok: false, reason: "failed" });
   });
 });

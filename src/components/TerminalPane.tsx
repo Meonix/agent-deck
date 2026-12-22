@@ -1,6 +1,6 @@
 import { Stash, Maximize, Minimize, Close } from "./icons";
 import { isSideCommand } from "./inputReady";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { OpenedPane, PaneStatus, PaneStream, Readiness, SessionsClient, ShellActivity, ShellStream } from "../api/sessions";
 import { labels } from "../labels";
 import type { Activity, ChatState } from "./chatState";
@@ -281,6 +281,7 @@ export function TerminalPane({
   const composerState = useComposer({ paneId, adapter, state, input, client, sentPrompts, onSent: (prompt) => onSent(paneId, prompt), inputRef: composer, lastPrompt });
   const dialog = useDialog({ paneId, adapter, status, ended, chat, client });
   const panel = usePanel(adapter, ended);
+  const loadImage = useCallback((toolUseId: string, index: number) => client.chatImage(paneId, toolUseId, index), [client, paneId]);
 
   // attach is a new function each render; the registration reads the latest through a ref.
   const attachRef = useRef(composerState.attach);
@@ -431,7 +432,7 @@ export function TerminalPane({
             )
           ) : (
             <>
-              <ChatView chat={chat} started={pane.started} />
+              <ChatView chat={chat} started={pane.started} loadImage={loadImage} />
               <ActivityBar state={status.state} activity={activity} />
               {/* Only one dialog is on screen, so at most one of these shows. Removing the focused strip blurs
                   with no relatedTarget, so only a move to another element clears the flag. */}
@@ -465,6 +466,7 @@ export function TerminalPane({
                 inputRef={composer}
                 textSize={textSize}
                 onEnterQuestion={dialog.question ? () => questionKeys.current?.enter() : undefined}
+                context={activity?.context ?? null}
                 {...composerState}
               />
             </>

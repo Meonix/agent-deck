@@ -76,12 +76,50 @@ describe("Chat view labels (CR-016)", () => {
 });
 
 describe("Activity Bar labels (SRS-FR-152)", () => {
-  it("words the context, shell and subagent counts", () => {
-    expect(labels.activity.context(42)).toBe("42% context");
+  it("words the shell, subagent, monitor and workflow counts and no context", () => {
+    expect("context" in labels.activity).toBe(false);
     expect(labels.activity.shells(1)).toBe("1 shell");
     expect(labels.activity.subagents(2)).toBe("2 subagent");
     expect(labels.activity.monitors(1)).toBe("1 monitor");
     expect(labels.activity.workflows(1)).toBe("1 workflow");
+  });
+});
+
+describe("Chat turn labels (CR-027)", () => {
+  it("words the group kinds, errors, fold line and thinking (SRS-FR-149, SRS-FR-216, SRS-FR-217)", () => {
+    expect(labels.chat.groupKinds.command(3)).toBe("chạy 3 lệnh");
+    expect(labels.chat.groupKinds.read(2)).toBe("đọc 2 file");
+    expect(labels.chat.groupKinds.edit(1)).toBe("sửa 1 file");
+    expect(labels.chat.groupKinds.search(2)).toBe("tìm 2 lần");
+    expect(labels.chat.groupKinds.web(2)).toBe("tra web 2 lần");
+    expect(labels.chat.groupKinds.agent(1)).toBe("gọi 1 agent");
+    expect(labels.chat.groupKinds.other(4)).toBe("dùng 4 công cụ");
+    expect(labels.chat.errors(1)).toBe("1 lỗi");
+    expect(labels.chat.workedFor("2m 10s")).toBe("Làm trong 2m 10s");
+    expect(labels.chat.thought(2)).toBe("Đã nghĩ 2 giây");
+    expect(labels.chat.thought()).toBe("Đã nghĩ");
+    expect(labels.chat.emptyResult).toBe("Không có chữ nào");
+    expect(labels.chat.markdownImage("sơ đồ")).toBe("[ảnh: sơ đồ]");
+  });
+
+  it("names the copy and scroll buttons (SRS-FR-149, SRS-FR-218, SRS-FR-219)", () => {
+    expect(labels.chat.copyCode).toBe("Copy");
+    expect(labels.chat.copyAnswer).toBe("Chép câu trả lời");
+    expect(labels.chat.copied).toBe("Đã chép");
+    expect(labels.chat.copyFailed).toBe("Không chép được");
+    expect(labels.chat.toTurnStart).toBe("Về đầu lượt");
+    expect(labels.chat.toNewest).toBe("Về tin mới nhất");
+  });
+
+  it("words the session images and their viewer (SRS-FR-222)", () => {
+    expect(labels.chat.imageLoading).toBe("Đang tải ảnh");
+    expect(labels.chat.viewImage("shot.png")).toBe("Xem ảnh shot.png");
+    expect(labels.chat.imageTooLarge).toBe("Ảnh quá 10 MB");
+    expect(labels.chat.imageGone).toBe("Không còn ảnh này");
+    expect(labels.chat.imageFailed).toBe("Không mở được ảnh");
+    expect(labels.chat.viewerClose).toBe("Đóng");
+    expect(labels.chat.zoomOut).toBe("Thu nhỏ");
+    expect(labels.chat.zoomIn).toBe("Phóng to");
   });
 });
 

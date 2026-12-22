@@ -2,6 +2,7 @@ import { Send, Stop } from "./icons";
 import { type RefObject, useId, useLayoutEffect, useRef, useState } from "react";
 import { labels } from "../labels";
 import { AttachmentChips, type Chip } from "./AttachmentChips";
+import { ContextRing } from "./ContextRing";
 import { ICON } from "./icon";
 import { canSend as allowed, type Readiness } from "./inputReady";
 import { SuggestionMenu } from "./SuggestionMenu";
@@ -46,10 +47,12 @@ type Props = {
   onPasteFiles(files: File[]): void;
   /** The window's Text Size (SRS-FR-068 to SRS-FR-071): a line's real height changes with it. */
   textSize: number;
+  /** The share of context used; null until Claude Code reports one (SRS-FR-220). */
+  context?: number | null;
 };
 
 /** The pane's prompt input under the Chat log (SRS-FR-154 to SRS-FR-162). */
-export function Composer({ paneId, value, onChange, readiness, notice = null, running, onSend, onStop, onHistory, onEnterQuestion, browsing, inputRef: area, suggest, chips, onRemoveChip, onPasteFiles, textSize }: Props) {
+export function Composer({ paneId, value, onChange, readiness, notice = null, running, onSend, onStop, onHistory, onEnterQuestion, browsing, inputRef: area, suggest, chips, onRemoveChip, onPasteFiles, textSize, context = null }: Props) {
   const reasonId = useId();
 
   // The caret counts only for the text the user typed or chose: a recalled prompt or a cleared draft opens
@@ -176,6 +179,7 @@ export function Composer({ paneId, value, onChange, readiness, notice = null, ru
             className="block min-w-0 flex-1 resize-none overflow-x-hidden bg-transparent text-[13px] leading-5 outline-none placeholder:text-muted-foreground"
           />
         </div>
+        {context !== null && <ContextRing percent={context} />}
         {running ? (
           <button type="button" aria-label={labels.stop} title={labels.stop} onClick={() => press(onStop)} className="stop flex size-8 shrink-0 items-center justify-center">
             <Stop {...ICON} />

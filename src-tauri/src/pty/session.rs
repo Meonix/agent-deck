@@ -58,6 +58,10 @@ pub trait PaneProcess: Send {
     fn input(&self) -> Option<std::sync::Arc<crate::pane_input::PaneInput>> {
         None
     }
+    /// The transcript the pane's Chat reads now, for a pane that runs Claude Code.
+    fn transcript(&self) -> Option<std::path::PathBuf> {
+        None
+    }
 }
 
 pub struct PtySession {

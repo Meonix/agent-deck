@@ -1,4 +1,5 @@
 pub mod activity;
+pub mod chat_image;
 pub mod claude_version;
 mod commands;
 pub mod diag;
@@ -122,6 +123,7 @@ pub fn run() {
             pane_commands::pane_write,
             pane_commands::pane_send_prompt,
             pane_commands::pane_interrupt,
+            pane_commands::chat_image,
             pane_commands::pane_resize,
             pane_commands::list_commands,
             pane_commands::list_files,

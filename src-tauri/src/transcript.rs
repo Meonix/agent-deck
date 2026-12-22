@@ -22,10 +22,20 @@ pub enum ChatItem {
     Prompt {
         key: String,
         text: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        time: Option<String>,
     },
     Reply {
         key: String,
         text: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        time: Option<String>,
+    },
+    /// The thinking text is not sent: Chat shows only how long it took (SRS-FR-149).
+    Thinking {
+        key: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        duration_ms: Option<u64>,
     },
     Tool {
         key: String,
@@ -34,12 +44,22 @@ pub enum ChatItem {
         arg: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         detail: Option<ToolDetail>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        time: Option<String>,
     },
     Result {
         key: String,
         tool_id: String,
         text: String,
         is_error: bool,
+        /// Supported image blocks, read one by one with `chat_image` (SRS-FR-222).
+        images: usize,
+    },
+    TurnEnd {
+        key: String,
+        duration_ms: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        time: Option<String>,
     },
 }
 
@@ -67,6 +87,7 @@ pub enum Parsed {
 const RESULT_CAP: usize = 8 * 1024;
 const COMMAND_CAP: usize = 120;
 const IMAGE: &str = "[ảnh]";
+const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 const WRAPPERS: [&str; 7] = [
     "<local-command-stdout>",
     "<local-command-stderr>",
@@ -96,6 +117,10 @@ fn parse_line(line: &str, cwd: &Path) -> (Parsed, bool) {
     let is_user = match record["type"].as_str() {
         Some("user") => true,
         Some("assistant") => false,
+        Some("system") => {
+            let parsed = turn_end(&record).map_or(Parsed::Ignored, |item| Parsed::Items(vec![item]));
+            return (parsed, false);
+        }
         _ => return (Parsed::Ignored, false),
     };
     if record["isSidechain"] == true
@@ -109,16 +134,34 @@ fn parse_line(line: &str, cwd: &Path) -> (Parsed, bool) {
         return (Parsed::Unrecognized, true);
     }
     let uuid = record["uuid"].as_str().unwrap_or_default();
+    let time = record_time(&record);
     let items = if is_user {
-        user_items(uuid, content)
+        user_items(uuid, content, time)
     } else {
-        assistant_items(uuid, content, cwd)
+        let thinking = record["thinkingDurationMs"].as_u64();
+        assistant_items(uuid, content, cwd, time, thinking)
     };
     if items.is_empty() {
         (Parsed::Ignored, true)
     } else {
         (Parsed::Items(items), true)
     }
+}
+
+/// Claude Code's record that a turn finished, with how long it took (SRS-FR-217).
+fn turn_end(record: &Value) -> Option<ChatItem> {
+    if record["subtype"] != "turn_duration" || record["isSidechain"] == true {
+        return None;
+    }
+    Some(ChatItem::TurnEnd {
+        key: key(record["uuid"].as_str().unwrap_or_default(), 0),
+        duration_ms: record["durationMs"].as_u64()?,
+        time: record_time(record),
+    })
+}
+
+fn record_time(record: &Value) -> Option<String> {
+    record["timestamp"].as_str().map(str::to_string)
 }
 
 /// Where Claude Code writes the transcript of `session_id` started in `cwd`.
@@ -258,8 +301,10 @@ impl Tail {
                 self.interrupted = true;
             }
             match parse_line(&line, &self.cwd) {
-                (Parsed::Items(found), _) => {
-                    self.hits += 1;
+                (Parsed::Items(found), counted) => {
+                    if counted {
+                        self.hits += 1;
+                    }
                     if found
                         .iter()
                         .any(|item| matches!(item, ChatItem::Prompt { .. }))
@@ -387,7 +432,7 @@ fn key(uuid: &str, index: usize) -> String {
     format!("{uuid}:{index}")
 }
 
-fn user_items(uuid: &str, content: &Value) -> Vec<ChatItem> {
+fn user_items(uuid: &str, content: &Value, time: Option<String>) -> Vec<ChatItem> {
     let Value::Array(blocks) = content else {
         let text = content.as_str().unwrap_or_default();
         return prompt_text(text)
@@ -395,6 +440,7 @@ fn user_items(uuid: &str, content: &Value) -> Vec<ChatItem> {
                 vec![ChatItem::Prompt {
                     key: key(uuid, 0),
                     text,
+                    time,
                 }]
             })
             .unwrap_or_default();
@@ -416,6 +462,7 @@ fn user_items(uuid: &str, content: &Value) -> Vec<ChatItem> {
                     .to_string(),
                 text: cap(result_text(&block["content"])),
                 is_error: block["is_error"] == true,
+                images: result_images(&block["content"]).count(),
             }),
             _ => {}
         }
@@ -428,18 +475,26 @@ fn user_items(uuid: &str, content: &Value) -> Vec<ChatItem> {
             ChatItem::Prompt {
                 key: key(uuid, index),
                 text,
+                time,
             },
         );
     }
     items
 }
 
-fn assistant_items(uuid: &str, content: &Value, cwd: &Path) -> Vec<ChatItem> {
+fn assistant_items(
+    uuid: &str,
+    content: &Value,
+    cwd: &Path,
+    time: Option<String>,
+    thinking_ms: Option<u64>,
+) -> Vec<ChatItem> {
     let Value::Array(blocks) = content else {
         let text = content.as_str().unwrap_or_default().to_string();
         return vec![ChatItem::Reply {
             key: key(uuid, 0),
             text,
+            time,
         }];
     };
     blocks
@@ -449,6 +504,11 @@ fn assistant_items(uuid: &str, content: &Value, cwd: &Path) -> Vec<ChatItem> {
             Some("text") => Some(ChatItem::Reply {
                 key: key(uuid, index),
                 text: block["text"].as_str()?.to_string(),
+                time: time.clone(),
+            }),
+            Some("thinking") => Some(ChatItem::Thinking {
+                key: key(uuid, index),
+                duration_ms: thinking_ms,
             }),
             Some("tool_use") => {
                 let name = block["name"].as_str().unwrap_or_default();
@@ -458,6 +518,7 @@ fn assistant_items(uuid: &str, content: &Value, cwd: &Path) -> Vec<ChatItem> {
                     name: name.to_string(),
                     arg: tool_arg(name, &block["input"], cwd),
                     detail: tool_detail(name, &block["input"]),
+                    time: time.clone(),
                 })
             }
             _ => None,
@@ -531,12 +592,29 @@ fn block_text(block: &Value) -> String {
     }
 }
 
+/// The media type and base64 data of each image block of a result that Chat can show.
+pub(crate) fn result_images(content: &Value) -> impl Iterator<Item = (&str, &str)> {
+    content.as_array().into_iter().flatten().filter_map(shown_image)
+}
+
+fn shown_image(block: &Value) -> Option<(&str, &str)> {
+    if block["type"] != "image" {
+        return None;
+    }
+    let source = &block["source"];
+    let media_type = source["media_type"]
+        .as_str()
+        .filter(|media_type| IMAGE_TYPES.contains(media_type))?;
+    Some((media_type, source["data"].as_str()?))
+}
+
 fn result_text(content: &Value) -> String {
     match content {
         Value::String(text) => text.clone(),
         Value::Array(blocks) => blocks
             .iter()
             .filter(|block| matches!(block["type"].as_str(), Some("text") | Some("image")))
+            .filter(|block| shown_image(block).is_none())
             .map(block_text)
             .collect::<Vec<_>>()
             .join("\n"),
@@ -601,6 +679,15 @@ mod tests {
         ChatItem::Prompt {
             key: key.into(),
             text: text.into(),
+            time: None,
+        }
+    }
+
+    fn reply(key: &str, text: &str) -> ChatItem {
+        ChatItem::Reply {
+            key: key.into(),
+            text: text.into(),
+            time: None,
         }
     }
 
@@ -610,7 +697,12 @@ mod tests {
             tool_id: tool_id.into(),
             text: text.into(),
             is_error,
+            images: 0,
         }
+    }
+
+    fn image_block(media_type: &str) -> Value {
+        json!({"type": "image", "source": {"type": "base64", "media_type": media_type, "data": "iVBO"}})
     }
 
     #[test]
@@ -738,11 +830,149 @@ mod tests {
     }
 
     #[test]
-    fn thinking_is_ignored() {
+    fn thinking_is_an_item_with_the_records_duration_and_no_text() {
+        let mut record = assistant(
+            "a1",
+            json!({"type": "thinking", "thinking": "secret plan", "signature": "CAQS"}),
+        );
+        record["thinkingDurationMs"] = json!(2400);
+        let parsed = items(parse(record));
+        assert_eq!(
+            parsed,
+            vec![ChatItem::Thinking {
+                key: "a1:0".into(),
+                duration_ms: Some(2400),
+            }]
+        );
+        assert!(!serde_json::to_string(&parsed).unwrap().contains("secret plan"));
+    }
+
+    #[test]
+    fn thinking_without_a_duration_has_none() {
         let thinking = json!({"type": "thinking", "thinking": "", "signature": "CAQS"});
-        assert_eq!(parse(assistant("a1", thinking)), Parsed::Ignored);
+        assert_eq!(
+            items(parse(assistant("a1", thinking))),
+            vec![ChatItem::Thinking {
+                key: "a1:0".into(),
+                duration_ms: None,
+            }]
+        );
+    }
+
+    #[test]
+    fn redacted_thinking_is_ignored() {
         let redacted = json!({"type": "redacted_thinking", "data": "x"});
         assert_eq!(parse(assistant("a1", redacted)), Parsed::Ignored);
+    }
+
+    #[test]
+    fn prompt_reply_and_tool_carry_the_records_time() {
+        let at = "2026-12-20T10:00:00.000Z";
+        let mut asked = user("u1", json!("sửa lỗi"));
+        asked["timestamp"] = json!(at);
+        let mut said = assistant("a1", json!({"type": "text", "text": "xong"}));
+        said["timestamp"] = json!(at);
+        let mut called = assistant(
+            "a2",
+            json!({"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": "ls"}}),
+        );
+        called["timestamp"] = json!(at);
+        let time = Some(at.to_string());
+        assert_eq!(
+            items(parse(asked)),
+            vec![ChatItem::Prompt {
+                key: "u1:0".into(),
+                text: "sửa lỗi".into(),
+                time: time.clone(),
+            }]
+        );
+        assert_eq!(
+            items(parse(said)),
+            vec![ChatItem::Reply {
+                key: "a1:0".into(),
+                text: "xong".into(),
+                time: time.clone(),
+            }]
+        );
+        assert_eq!(
+            items(parse(called)),
+            vec![ChatItem::Tool {
+                key: "a2:0".into(),
+                id: "t".into(),
+                name: "Bash".into(),
+                arg: Some("ls".into()),
+                detail: None,
+                time,
+            }]
+        );
+    }
+
+    fn turn_duration(extra: Value) -> Value {
+        let mut record = json!({"type": "system", "subtype": "turn_duration", "durationMs": 130000,
+            "timestamp": "2026-12-20T10:02:10.000Z", "uuid": "d1", "isSidechain": false});
+        for (k, v) in extra.as_object().unwrap() {
+            record[k] = v.clone();
+        }
+        record
+    }
+
+    #[test]
+    fn turn_duration_is_a_turn_end() {
+        assert_eq!(
+            items(parse(turn_duration(json!({})))),
+            vec![ChatItem::TurnEnd {
+                key: "d1:0".into(),
+                duration_ms: 130000,
+                time: Some("2026-12-20T10:02:10.000Z".into()),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_turn_duration_without_a_duration_or_of_a_subagent_is_ignored() {
+        let mut no_duration = turn_duration(json!({}));
+        no_duration.as_object_mut().unwrap().remove("durationMs");
+        assert_eq!(parse(no_duration), Parsed::Ignored);
+        assert_eq!(
+            parse(turn_duration(json!({"isSidechain": true}))),
+            Parsed::Ignored
+        );
+        assert_eq!(
+            parse(turn_duration(json!({"subtype": "stop_hook_summary"}))),
+            Parsed::Ignored
+        );
+    }
+
+    #[test]
+    fn tool_result_counts_its_supported_images_and_marks_only_the_others() {
+        let content = json!([{"tool_use_id": "toolu_01", "type": "tool_result", "content": [
+            image_block("image/png"),
+            {"type": "text", "text": "two"},
+            image_block("image/jpeg"),
+            image_block("image/gif"),
+            image_block("image/webp"),
+            {"type": "image", "source": {"type": "base64", "media_type": "image/png"}},
+            {"type": "image", "source": {"type": "url", "url": "https://x/a.png"}}]}]);
+        assert_eq!(
+            items(parse(user("u2", content))),
+            vec![ChatItem::Result {
+                key: "u2:0".into(),
+                tool_id: "toolu_01".into(),
+                text: "two\n[ảnh]\n[ảnh]".into(),
+                is_error: false,
+                images: 4,
+            }]
+        );
+    }
+
+    #[test]
+    fn an_unsupported_image_in_a_result_keeps_its_marker_and_is_not_counted() {
+        let content = json!([{"tool_use_id": "toolu_01", "type": "tool_result", "content": [
+            {"type": "text", "text": "a"}, image_block("image/svg+xml")]}]);
+        assert_eq!(
+            items(parse(user("u2", content))),
+            vec![result("u2:0", "toolu_01", "a\n[ảnh]", false)]
+        );
     }
 
     #[test]
@@ -750,10 +980,7 @@ mod tests {
         let block = json!({"type": "text", "text": "Đã sửa lỗi token hết hạn."});
         assert_eq!(
             items(parse(assistant("a1", block))),
-            vec![ChatItem::Reply {
-                key: "a1:0".into(),
-                text: "Đã sửa lỗi token hết hạn.".into()
-            }]
+            vec![reply("a1:0", "Đã sửa lỗi token hết hạn.")]
         );
     }
 
@@ -770,6 +997,7 @@ mod tests {
                 name: "Read".into(),
                 arg: Some("src/login.ts".into()),
                 detail: None,
+                time: None,
             }]
         );
     }
@@ -781,10 +1009,13 @@ mod tests {
             {"type": "text", "text": "ok"}]}});
         assert_eq!(
             items(parse(record)),
-            vec![ChatItem::Reply {
-                key: "a1:1".into(),
-                text: "ok".into()
-            }]
+            vec![
+                ChatItem::Thinking {
+                    key: "a1:0".into(),
+                    duration_ms: None,
+                },
+                reply("a1:1", "ok")
+            ]
         );
     }
 
@@ -802,11 +1033,17 @@ mod tests {
     fn tool_result_with_text_and_image_blocks() {
         let content = json!([{"tool_use_id": "toolu_01", "type": "tool_result", "content": [
             {"type": "text", "text": "line 1"},
-            {"type": "image", "source": {"type": "base64", "data": "iVBO"}},
+            image_block("image/png"),
             {"type": "text", "text": "line 2"}]}]);
         assert_eq!(
             items(parse(user("u2", content))),
-            vec![result("u2:0", "toolu_01", "line 1\n[ảnh]\nline 2", false)]
+            vec![ChatItem::Result {
+                key: "u2:0".into(),
+                tool_id: "toolu_01".into(),
+                text: "line 1\nline 2".into(),
+                is_error: false,
+                images: 1,
+            }]
         );
     }
 
@@ -905,7 +1142,7 @@ mod tests {
         let item = result("u2:0", "toolu_01", "ok", true);
         assert_eq!(
             serde_json::to_value(item).unwrap(),
-            json!({"kind": "result", "key": "u2:0", "toolId": "toolu_01", "text": "ok", "isError": true})
+            json!({"kind": "result", "key": "u2:0", "toolId": "toolu_01", "text": "ok", "isError": true, "images": 0})
         );
         let tool = ChatItem::Tool {
             key: "a:0".into(),
@@ -913,6 +1150,7 @@ mod tests {
             name: "Bash".into(),
             arg: None,
             detail: None,
+            time: None,
         };
         assert_eq!(
             serde_json::to_value(tool).unwrap(),
@@ -929,12 +1167,72 @@ mod tests {
                 count: 1,
                 options: vec!["zod".into(), "yup".into()],
             }),
+            time: Some("t0".into()),
         };
         assert_eq!(
             serde_json::to_value(asked).unwrap(),
             json!({"kind": "tool", "key": "a:1", "id": "t2", "name": "AskUserQuestion", "arg": null,
-                   "detail": {"question": {"text": "zod hay yup?", "multiSelect": false, "count": 1, "options": ["zod", "yup"]}}})
+                   "detail": {"question": {"text": "zod hay yup?", "multiSelect": false, "count": 1, "options": ["zod", "yup"]}},
+                   "time": "t0"})
         );
+    }
+
+    #[test]
+    fn new_items_serialize_to_the_window_contract() {
+        let cases = [
+            (prompt("u:0", "hi"), json!({"kind": "prompt", "key": "u:0", "text": "hi"})),
+            (
+                ChatItem::Prompt {
+                    key: "u:0".into(),
+                    text: "hi".into(),
+                    time: Some("t1".into()),
+                },
+                json!({"kind": "prompt", "key": "u:0", "text": "hi", "time": "t1"}),
+            ),
+            (
+                ChatItem::Reply {
+                    key: "a:0".into(),
+                    text: "ok".into(),
+                    time: Some("t2".into()),
+                },
+                json!({"kind": "reply", "key": "a:0", "text": "ok", "time": "t2"}),
+            ),
+            (
+                ChatItem::Thinking {
+                    key: "a:0".into(),
+                    duration_ms: Some(2400),
+                },
+                json!({"kind": "thinking", "key": "a:0", "durationMs": 2400}),
+            ),
+            (
+                ChatItem::Thinking {
+                    key: "a:0".into(),
+                    duration_ms: None,
+                },
+                json!({"kind": "thinking", "key": "a:0"}),
+            ),
+            (
+                ChatItem::TurnEnd {
+                    key: "d:0".into(),
+                    duration_ms: 130000,
+                    time: Some("t3".into()),
+                },
+                json!({"kind": "turnEnd", "key": "d:0", "durationMs": 130000, "time": "t3"}),
+            ),
+            (
+                ChatItem::Result {
+                    key: "r:0".into(),
+                    tool_id: "t".into(),
+                    text: "".into(),
+                    is_error: false,
+                    images: 2,
+                },
+                json!({"kind": "result", "key": "r:0", "toolId": "t", "text": "", "isError": false, "images": 2}),
+            ),
+        ];
+        for (item, wire) in cases {
+            assert_eq!(serde_json::to_value(&item).unwrap(), wire, "{item:?}");
+        }
     }
 
     fn detail_of(name: &str, input: Value) -> Option<ToolDetail> {
@@ -1129,7 +1427,43 @@ mod tail_tests {
         ChatItem::Prompt {
             key: format!("{uuid}:0"),
             text: text.into(),
+            time: None,
         }
+    }
+
+    fn turn_duration_line(uuid: &str) -> String {
+        json!({"type": "system", "subtype": "turn_duration", "durationMs": 5, "uuid": uuid})
+            .to_string()
+            + "\n"
+    }
+
+    #[test]
+    fn a_turn_end_is_sent_after_its_prompt() {
+        let dir = TempDir::new().unwrap();
+        let (path, mut tail) = tail_at(&dir, "s.jsonl");
+        append(&path, &(prompt_line("a", "một") + &turn_duration_line("d")));
+        assert_eq!(
+            tail.poll(),
+            Some(TailUpdate::Reset(vec![
+                prompt("a", "một"),
+                ChatItem::TurnEnd {
+                    key: "d:0".into(),
+                    duration_ms: 5,
+                    time: None,
+                }
+            ]))
+        );
+    }
+
+    #[test]
+    fn a_turn_end_does_not_make_unrecognized_records_readable() {
+        let dir = TempDir::new().unwrap();
+        let (path, mut tail) = tail_at(&dir, "s.jsonl");
+        append(
+            &path,
+            &(unrecognized_line("a") + &turn_duration_line("d")),
+        );
+        assert_eq!(tail.poll(), Some(TailUpdate::Unreadable));
     }
 
     fn append(path: &Path, text: &str) {

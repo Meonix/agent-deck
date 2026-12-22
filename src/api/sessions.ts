@@ -1,5 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import type { Activity, ChatMessage } from "../components/chatState";
+import type { Activity, ActivityAgent, ChatMessage } from "../components/chatState";
 
 export type OpenedPane = {
   paneId: string;
@@ -70,6 +70,9 @@ export type FileList = { folder: string; entries: FileEntry[] };
 export type SavedFile = { path: string; name: string; size: number };
 export type SessionRow = { id: string; title: string; lastActivity: number };
 export type SessionListing = { sessions: SessionRow[]; unreadable: number };
+
+/** One image of a tool result as a data URL; "too_large" over 10 MB, "not_found" when the transcript no longer holds it. */
+export type ChatImage = { ok: true; url: string } | { ok: false; reason: "too_large" | "not_found" | "failed" };
 
 export type PermissionMode = "default" | "acceptEdits" | "auto";
 export type Settings = { version: number; permissionMode: PermissionMode; codeMode: boolean; codeModeSessions: string[] };
@@ -180,6 +183,8 @@ export interface SessionsClient {
   shellResize(paneId: string, cols: number, rows: number): Promise<void>;
   /** Rejects with "not_found" when the pane has no shell. */
   shellActivity(paneId: string): Promise<ShellActivity>;
+  /** The `index`-th image of the result of call `toolUseId` in the pane's transcript (SRS-FR-222). */
+  chatImage(paneId: string, toolUseId: string, index: number): Promise<ChatImage>;
 }
 
 type ExitMessage = { exited: number | null };
@@ -235,13 +240,25 @@ function asChat(value: unknown): ChatMessage | null {
   return out;
 }
 
+const orNull = (v: unknown, type: "string" | "number") => v === null || typeof v === type;
+
+function isAgent(value: unknown): value is ActivityAgent {
+  if (value === null || typeof value !== "object") return false;
+  const { id, type, description, startedAt } = value as Record<string, unknown>;
+  return typeof id === "string" && typeof type === "string" && orNull(description, "string") && orNull(startedAt, "number");
+}
+
 function asActivity(value: unknown): Activity | null {
   const a = field(value, "activity");
   if (!a) return null;
-  const text = (v: unknown) => v === null || typeof v === "string";
   const valid =
-    text(a.tool) && text(a.arg) && (a.context === null || typeof a.context === "number") &&
-    [a.shells, a.subagents, a.monitors, a.workflows].every((n) => typeof n === "number");
+    orNull(a.tool, "string") &&
+    orNull(a.arg, "string") &&
+    orNull(a.toolStartedAt, "number") &&
+    orNull(a.context, "number") &&
+    [a.toolsMore, a.shells, a.subagents, a.monitors, a.workflows].every((n) => typeof n === "number") &&
+    Array.isArray(a.agents) &&
+    a.agents.every(isAgent);
   return valid ? (a as Activity) : null;
 }
 
@@ -430,4 +447,9 @@ export const tauriSessionsClient: SessionsClient = {
   shellWrite: (paneId, data) => invoke<void>("shell_write", { paneId, data }),
   shellResize: (paneId, cols, rows) => invoke<void>("shell_resize", { paneId, cols, rows }),
   shellActivity: (paneId) => invoke<ShellActivity>("shell_activity", { paneId }),
+  chatImage: (paneId, toolUseId, index) =>
+    invoke<string>("chat_image", { paneId, toolUseId, index }).then(
+      (url): ChatImage => ({ ok: true, url }),
+      (e): ChatImage => ({ ok: false, reason: e === "too_large" || e === "not_found" ? e : "failed" }),
+    ),
 };

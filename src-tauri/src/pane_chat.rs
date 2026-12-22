@@ -94,6 +94,11 @@ impl PaneChat {
         }
     }
 
+    /// The transcript the tail reads, or will read once started.
+    pub(crate) fn path(&self) -> PathBuf {
+        self.state.lock().unwrap().path.clone()
+    }
+
     /// Returns once the tail thread has ended; nothing is sent after that.
     pub(crate) fn stop(&self) {
         let thread = {

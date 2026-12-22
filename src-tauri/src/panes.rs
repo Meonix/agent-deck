@@ -241,6 +241,10 @@ impl PaneRegistry {
         self.process(pane).ok()?.input()
     }
 
+    pub fn transcript(&mut self, pane: &PaneId) -> Option<std::path::PathBuf> {
+        self.process(pane).ok()?.transcript()
+    }
+
     pub fn resize(&mut self, pane: &PaneId, cols: u16, rows: u16) -> io::Result<()> {
         self.process(pane)?.resize(cols, rows)
     }
