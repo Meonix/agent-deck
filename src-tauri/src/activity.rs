@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 
-use crate::hooks::HookSink;
+use crate::hooks::{HookReply, HookSink};
 use crate::pane_status::{StatusOut, now_ms};
 use crate::transcript::tool_arg;
 
@@ -268,8 +268,9 @@ impl PaneActivity {
 pub struct StatusLineSink(pub Arc<PaneActivity>);
 
 impl HookSink for StatusLineSink {
-    fn hook(&self, event: Value) {
+    fn hook(&self, event: Value) -> HookReply {
         self.0.status_line(&event);
+        HookReply::Done
     }
 }
 

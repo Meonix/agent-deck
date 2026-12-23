@@ -35,6 +35,8 @@ pub struct DialogWatch {
     open: bool,
     /// Since when an open dialog is off the screen.
     gone_at: Option<u64>,
+    /// Until when an open dialog that left the screen since `take_left` was last asked was on it.
+    left: Option<u64>,
 }
 
 impl DialogWatch {
@@ -114,6 +116,7 @@ impl DialogWatch {
         if let Some(shown) = self.next_request() {
             shown.seen = true;
         }
+        self.left = Some(gone_at);
         self.requests.retain(|r| r.key.is_some() || !r.seen);
         // The dialogs of the others could not show before.
         for r in &mut self.requests {
@@ -133,6 +136,11 @@ impl DialogWatch {
     /// An open dialog is off the screen and may be answered once `DIALOG_GONE_MS` passed.
     pub fn leaving(&self) -> bool {
         self.gone_at.is_some()
+    }
+
+    /// Until when an open dialog that left the screen since the last call was on it.
+    pub fn take_left(&mut self) -> Option<u64> {
+        self.left.take()
     }
 
     fn drop_unconfirmed(&mut self, now: u64) {

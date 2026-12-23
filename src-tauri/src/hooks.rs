@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::permission::{Delivery, Waiter, Wake};
 use crate::status_line::UserStatusLine;
 
 const HOOK_PATH: &str = "/hook/";
@@ -16,8 +17,13 @@ const MAX_HEAD: usize = 16 * 1024;
 const MAX_CONNECTIONS: usize = 64;
 /// Total time a client gets to send its request, so a slow or byte-dribbling
 /// client cannot hold a connection slot; also bounds each write.
-const REQUEST_DEADLINE: Duration = Duration::from_secs(2);
+pub(crate) const REQUEST_DEADLINE: Duration = Duration::from_secs(2);
 const WAKE_TIMEOUT: Duration = Duration::from_millis(200);
+/// How often a held `PermissionRequest` connection checks whether its client is still there.
+pub(crate) const CLOSE_POLL: Duration = Duration::from_millis(250);
+/// Claude Code's limit for the `PermissionRequest` hook; `curl` gives up 60 s before it.
+const PERMISSION_TIMEOUT_SECS: u64 = 86_400;
+const PERMISSION_CURL_SECS: u64 = 86_340;
 const ACCEPT_RETRY: Duration = Duration::from_millis(50);
 /// Closing with unread input makes the kernel reset the connection, which can
 /// destroy the response before the client reads it, so leftovers are drained.
@@ -49,14 +55,23 @@ const DISCARD: &str = "NUL";
 #[cfg(not(windows))]
 const DISCARD: &str = "/dev/null";
 
+/// What the hook server does with the connection once the sink has seen the event.
+pub enum HookReply {
+    /// An empty `200` at once.
+    Done,
+    /// Hold the connection, past the request deadline, until the waiter is answered or withdrawn,
+    /// or the client closes.
+    Wait(Waiter),
+}
+
 pub trait HookSink: Send + Sync {
-    fn hook(&self, event: Value);
+    fn hook(&self, event: Value) -> HookReply;
 }
 
 type Sinks = Arc<Mutex<HashMap<String, Arc<dyn HookSink>>>>;
 
 /// Loopback listener that hands each hook POST to the sink registered under the
-/// token in its path. Each connection runs on its own short-lived thread.
+/// token in its path. Each connection runs on its own thread.
 pub struct HookServer {
     port: u16,
     sinks: Sinks,
@@ -163,20 +178,67 @@ fn serve_on_thread(stream: TcpStream, sinks: &Sinks, open: &Arc<AtomicUsize>) {
 fn serve(mut stream: TcpStream, sinks: &Sinks) {
     let _ = stream.set_write_timeout(Some(REQUEST_DEADLINE));
     let deadline = Instant::now() + REQUEST_DEADLINE;
-    let status = match read_hook(&mut stream, sinks, deadline) {
+    let (status, held) = match read_hook(&mut stream, sinks, deadline) {
         // Claude Code sends a pane's next hook only after this answer, so
         // handing the event over first keeps each pane's hooks in order.
-        Ok((sink, event)) => {
-            sink.hook(event);
-            200
-        }
-        Err(code) => code,
+        Ok((sink, event)) => match sink.hook(event) {
+            HookReply::Done => (200, None),
+            HookReply::Wait(waiter) => (200, Some(waiter)),
+        },
+        Err(code) => (code, None),
     };
-    // Always an empty body: a `SessionStart` command hook's stdout would be
-    // added to Claude's context.
-    let _ = stream.write_all(response(status).as_bytes());
+    // An empty body unless it carries the user's answer: a `SessionStart` command
+    // hook's stdout would be added to Claude's context.
+    match held.map(|waiter| hold(&stream, waiter)) {
+        None | Some(Held::Withdrawn) => {
+            let _ = stream.write_all(response(status).as_bytes());
+        }
+        Some(Held::Closed) => return,
+        Some(Held::Answer(delivery)) => {
+            let sent = !client_closed(&stream)
+                && stream
+                    .write_all(response_with(200, &delivery.body).as_bytes())
+                    .is_ok();
+            delivery.written(sent);
+            if !sent {
+                return;
+            }
+        }
+    }
     let _ = stream.shutdown(Shutdown::Write);
     drain(&mut stream);
+}
+
+enum Held {
+    Answer(Delivery),
+    Withdrawn,
+    Closed,
+}
+
+/// Waits with no deadline; dropping the waiter on the way out withdraws its request if the client left.
+fn hold(stream: &TcpStream, waiter: Waiter) -> Held {
+    loop {
+        match waiter.wait(CLOSE_POLL) {
+            Wake::Answer(delivery) => return Held::Answer(delivery),
+            Wake::Withdrawn => return Held::Withdrawn,
+            Wake::Waiting if client_closed(stream) => return Held::Closed,
+            Wake::Waiting => {}
+        }
+    }
+}
+
+/// The request was read whole, so a peek that reads 0 bytes, fails, or finds more data means the
+/// client is gone or broken.
+fn client_closed(stream: &TcpStream) -> bool {
+    if stream.set_nonblocking(true).is_err() {
+        return true;
+    }
+    let mut byte = [0u8; 1];
+    let closed = match stream.peek(&mut byte) {
+        Ok(_) => true,
+        Err(e) => !matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted),
+    };
+    closed || stream.set_nonblocking(false).is_err()
 }
 
 /// One read that gives up, with `408`, once the request deadline has passed.
@@ -301,6 +363,10 @@ fn content_length(value: &str) -> Result<usize, u16> {
 }
 
 fn response(status: u16) -> String {
+    response_with(status, "")
+}
+
+fn response_with(status: u16, body: &str) -> String {
     let reason = match status {
         200 => "OK",
         400 => "Bad Request",
@@ -312,7 +378,10 @@ fn response(status: u16) -> String {
         431 => "Request Header Fields Too Large",
         _ => "Error",
     };
-    format!("HTTP/1.1 {status} {reason}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+    let length = body.len();
+    format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}"
+    )
 }
 
 fn drain(stream: &mut TcpStream) {
@@ -333,14 +402,21 @@ fn drain(stream: &mut TcpStream) {
 /// Command hooks, not `http` ones: a session forked from a pane keeps these
 /// settings and can outlive the app, and an `http` hook that finds no listener
 /// shows an error on every tool call. `exit 0` makes a dead or unknown URL a
-/// plain success (`'@-'` is quoted for PowerShell). No answer is read, so whatever
-/// takes a dead app's port cannot allow a tool.
+/// plain success (`'@-'` is quoted for PowerShell). Only `PermissionRequest` prints its answer, so
+/// a process that takes the port while the app is down could print an allow: accepted in CR-027
+/// (RULE-13); the token keeps panes apart.
 pub fn hook_settings(url: &str, status_url: &str, user: Option<&UserStatusLine>) -> String {
     hook_settings_value(url, status_url, user).to_string()
 }
 
 pub fn hook_settings_value(url: &str, status_url: &str, user: Option<&UserStatusLine>) -> Value {
     let handler = |event: &str| {
+        if event == "PermissionRequest" {
+            let command = format!(
+                "{CURL} -sf -m {PERMISSION_CURL_SECS} -X POST --data-binary '@-' {url}; exit 0"
+            );
+            return json!({"type": "command", "command": command, "timeout": PERMISSION_TIMEOUT_SECS, "async": false});
+        }
         let command = format!("{CURL} -s -m 3 -o {DISCARD} -X POST --data-binary '@-' {url}; exit 0");
         // `SessionStart` runs only command hooks, and nothing waits on it.
         let async_ = event == "SessionStart";
@@ -422,6 +498,7 @@ pub(crate) mod test_client {
 mod tests {
     use super::test_client::send;
     use super::*;
+    use crate::permission::{ALLOW_BODY, Answer, DENY_BODY, PermissionDesk};
     use serde_json::{Value, json};
     use std::io::{Read, Write};
     use std::net::TcpStream;
@@ -431,9 +508,64 @@ mod tests {
     struct Recorder(Mutex<Sender<(Value, Instant)>>);
 
     impl HookSink for Recorder {
-        fn hook(&self, event: Value) {
+        fn hook(&self, event: Value) -> HookReply {
             let _ = self.0.lock().unwrap().send((event, Instant::now()));
+            HookReply::Done
         }
+    }
+
+    /// Holds every `PermissionRequest` in its own desk, as a pane does.
+    struct Desked(PermissionDesk);
+
+    impl HookSink for Desked {
+        fn hook(&self, event: Value) -> HookReply {
+            match event["hook_event_name"].as_str() {
+                Some("PermissionRequest") => self
+                    .0
+                    .open(&event, 0)
+                    .map_or(HookReply::Done, HookReply::Wait),
+                _ => HookReply::Done,
+            }
+        }
+    }
+
+    fn desked() -> Arc<Desked> {
+        let out = Arc::new(crate::permission::test_support::Sent::default());
+        Arc::new(Desked(PermissionDesk::new(std::path::Path::new("/w"), out)))
+    }
+
+    const REQUEST: &str = r#"{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"ls"}}"#;
+
+    /// Sends a `PermissionRequest` and hands back the open connection once the desk holds it.
+    fn hold_request(port: u16, token: &str, sink: &Desked) -> TcpStream {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let head = format!(
+            "POST /hook/{token} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {}\r\n\r\n{REQUEST}",
+            REQUEST.len()
+        );
+        stream.write_all(head.as_bytes()).unwrap();
+        wait_for(|| sink.0.current().is_some(), "the request to be held");
+        stream
+    }
+
+    fn wait_for(mut done: impl FnMut() -> bool, what: &str) {
+        let start = Instant::now();
+        while !done() {
+            assert!(
+                start.elapsed() < Duration::from_secs(3),
+                "timed out waiting for {what}"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn read_all(mut stream: TcpStream) -> String {
+        let mut response = Vec::new();
+        stream.read_to_end(&mut response).unwrap();
+        String::from_utf8_lossy(&response).into_owned()
     }
 
     fn recorder() -> (Arc<dyn HookSink>, Receiver<(Value, Instant)>) {
@@ -702,9 +834,10 @@ mod tests {
     fn response_is_sent_after_the_sink_returns() {
         struct Slow(Mutex<Sender<Instant>>);
         impl HookSink for Slow {
-            fn hook(&self, _event: Value) {
+            fn hook(&self, _event: Value) -> HookReply {
                 std::thread::sleep(Duration::from_millis(200));
                 let _ = self.0.lock().unwrap().send(Instant::now());
+                HookReply::Done
             }
         }
         let server = HookServer::start().unwrap();
@@ -802,6 +935,189 @@ mod tests {
     }
 
     #[test]
+    fn a_held_permission_request_is_answered_with_the_json_body_after_more_than_2_seconds() {
+        let server = HookServer::start().unwrap();
+        let sink = desked();
+        server.register("t", sink.clone());
+        let held = hold_request(server.port(), "t", &sink);
+
+        std::thread::sleep(Duration::from_millis(2300));
+        let written = sink
+            .0
+            .answer(1, Answer::Allow)
+            .expect("still waiting after the 2 s deadline");
+        let response = read_all(held);
+
+        let (head, body) = response.split_once("\r\n\r\n").expect("full response");
+        assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+        assert!(
+            head.to_ascii_lowercase()
+                .contains(&format!("content-length: {}", ALLOW_BODY.len())),
+            "{head}"
+        );
+        assert_eq!(body, ALLOW_BODY);
+        assert_eq!(written.recv_timeout(Duration::from_secs(2)), Ok(true));
+    }
+
+    #[test]
+    fn a_deny_goes_out_as_the_deny_body() {
+        let server = HookServer::start().unwrap();
+        let sink = desked();
+        server.register("t", sink.clone());
+        let held = hold_request(server.port(), "t", &sink);
+        sink.0.answer(1, Answer::Deny).unwrap();
+        assert_eq!(read_all(held).split_once("\r\n\r\n").unwrap().1, DENY_BODY);
+    }
+
+    #[test]
+    fn a_withdrawn_request_is_answered_with_an_empty_200() {
+        let server = HookServer::start().unwrap();
+        let sink = desked();
+        server.register("t", sink.clone());
+        let held = hold_request(server.port(), "t", &sink);
+
+        sink.0.withdraw();
+        let response = read_all(held);
+
+        assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+        assert_eq!(response.split_once("\r\n\r\n").unwrap().1, "");
+    }
+
+    #[test]
+    fn a_client_that_closes_while_held_withdraws_its_request() {
+        let server = HookServer::start().unwrap();
+        let sink = desked();
+        server.register("t", sink.clone());
+        let held = hold_request(server.port(), "t", &sink);
+
+        drop(held);
+
+        wait_for(
+            || sink.0.current().is_none(),
+            "the closed connection to withdraw the request",
+        );
+        assert!(sink.0.answer(1, Answer::Allow).is_err());
+    }
+
+    /// Whether the poll or the answer sees the close first is a race; a reported success is the one wrong outcome.
+    #[test]
+    fn an_answer_to_a_client_that_just_closed_is_never_reported_as_written() {
+        let server = HookServer::start().unwrap();
+        let sink = desked();
+        server.register("t", sink.clone());
+        let held = hold_request(server.port(), "t", &sink);
+
+        drop(held);
+        std::thread::sleep(Duration::from_millis(30));
+        if let Ok(written) = sink.0.answer(1, Answer::Allow) {
+            assert_ne!(written.recv_timeout(Duration::from_secs(3)), Ok(true));
+        }
+    }
+
+    #[test]
+    fn other_hooks_are_answered_within_1_second_while_one_is_held() {
+        let server = HookServer::start().unwrap();
+        let sink_a = desked();
+        let (other, other_rx) = recorder();
+        server.register("a", sink_a.clone());
+        server.register("b", other);
+        let held = hold_request(server.port(), "a", &sink_a);
+
+        for (token, event) in [
+            ("a", "Notification"),
+            ("b", "UserPromptSubmit"),
+            ("b", "Stop"),
+        ] {
+            let sent = Instant::now();
+            let response = post(
+                server.port(),
+                &format!("/hook/{token}"),
+                &json!({"hook_event_name": event}).to_string(),
+            );
+            assert!(response.starts_with("HTTP/1.1 200"), "{event}: {response}");
+            assert!(
+                sent.elapsed() < Duration::from_secs(1),
+                "{event}: {:?}",
+                sent.elapsed()
+            );
+        }
+        assert_next_is(&other_rx, json!({"hook_event_name": "UserPromptSubmit"}));
+        assert_next_is(&other_rx, json!({"hook_event_name": "Stop"}));
+        assert_eq!(sink_a.0.current().unwrap().n, 1);
+        drop(held);
+    }
+
+    #[test]
+    fn a_permission_request_on_an_unknown_token_gets_404_with_an_empty_body() {
+        let server = HookServer::start().unwrap();
+        server.register("t", desked());
+        let response = post(server.port(), "/hook/other", REQUEST);
+        assert!(response.starts_with("HTTP/1.1 404"), "{response}");
+        assert_eq!(response.split_once("\r\n\r\n").unwrap().1, "");
+    }
+
+    /// Runs the `PermissionRequest` command's curl the way the hook's shell would, without the shell.
+    fn spawn_permission_hook(settings: &str) -> std::process::Child {
+        use std::process::{Command, Stdio};
+        let settings: Value = serde_json::from_str(settings).unwrap();
+        let command = settings["hooks"]["PermissionRequest"][0]["hooks"][0]["command"]
+            .as_str()
+            .unwrap();
+        let line = command.strip_suffix("; exit 0").expect("ends with exit 0");
+        let args: Vec<&str> = line.split(' ').map(|arg| arg.trim_matches('\'')).collect();
+        let mut child = Command::new(args[0])
+            .args(&args[1..])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(REQUEST.as_bytes())
+            .unwrap();
+        child
+    }
+
+    #[test]
+    fn the_permission_hook_prints_the_answer() {
+        let server = HookServer::start().unwrap();
+        let sink = desked();
+        server.register("t", sink.clone());
+        let hook = spawn_permission_hook(&hook_settings(&server.url_for("t"), STATUS_URL, None));
+
+        wait_for(|| sink.0.current().is_some(), "the request to be held");
+        sink.0.answer(1, Answer::Allow).unwrap();
+        let out = hook.wait_with_output().unwrap();
+
+        assert_eq!(String::from_utf8_lossy(&out.stdout), ALLOW_BODY, "{out:?}");
+    }
+
+    #[test]
+    fn the_permission_hook_prints_nothing_when_withdrawn_unknown_or_unanswered() {
+        let server = HookServer::start().unwrap();
+        let sink = desked();
+        server.register("t", sink.clone());
+        let hook = spawn_permission_hook(&hook_settings(&server.url_for("t"), STATUS_URL, None));
+        wait_for(|| sink.0.current().is_some(), "the request to be held");
+        sink.0.withdraw();
+        let withdrawn = hook.wait_with_output().unwrap();
+        assert!(withdrawn.stdout.is_empty(), "{withdrawn:?}");
+
+        let unknown =
+            spawn_permission_hook(&hook_settings(&server.url_for("unknown"), STATUS_URL, None));
+        let unknown = unknown.wait_with_output().unwrap();
+        assert!(unknown.stdout.is_empty(), "{unknown:?}");
+
+        let gone = hook_settings(&server.url_for("t"), STATUS_URL, None);
+        drop(server);
+        let gone = spawn_permission_hook(&gone).wait_with_output().unwrap();
+        assert!(gone.stdout.is_empty(), "{gone:?}");
+    }
+
+    #[test]
     fn drop_closes_the_listening_socket() {
         let server = HookServer::start().unwrap();
         let port = server.port();
@@ -849,13 +1165,20 @@ mod tests {
             assert_eq!(handlers.len(), 1, "{event}");
             let handler = &handlers[0];
             assert_eq!(handler["type"], "command", "{event}");
-            assert_eq!(handler["timeout"], 5, "{event}");
             assert_eq!(handler["async"], event == "SessionStart", "{event}");
-            assert_eq!(
-                handler["command"].as_str().unwrap(),
-                format!("{curl} -s -m 3 -o {discard} -X POST --data-binary '@-' {url}; exit 0"),
-                "{event}"
-            );
+            let (timeout, command) = if event == "PermissionRequest" {
+                (
+                    86400,
+                    format!("{curl} -sf -m 86340 -X POST --data-binary '@-' {url}; exit 0"),
+                )
+            } else {
+                (
+                    5,
+                    format!("{curl} -s -m 3 -o {discard} -X POST --data-binary '@-' {url}; exit 0"),
+                )
+            };
+            assert_eq!(handler["timeout"], timeout, "{event}");
+            assert_eq!(handler["command"].as_str().unwrap(), command, "{event}");
         }
     }
 
@@ -926,7 +1249,7 @@ mod tests {
         }
     }
 
-    /// Whatever now holds a dead app's port cannot decide a tool call or add to a prompt.
+    /// Only `PermissionRequest` prints an answer; the rest cannot decide a tool call or add to a prompt.
     #[cfg(unix)]
     #[test]
     fn hooks_ignore_every_answer() {
@@ -946,7 +1269,7 @@ mod tests {
             }
         });
         let settings = hook_settings(&format!("http://127.0.0.1:{port}/hook/x"), STATUS_URL, None);
-        for event in EVENTS {
+        for event in EVENTS.into_iter().filter(|e| *e != "PermissionRequest") {
             let out = run_hook(&settings, event, "{}");
             assert!(out.status.success(), "{event}: {out:?}");
             assert!(out.stdout.is_empty(), "{event}: {out:?}");
@@ -1024,12 +1347,7 @@ mod tests {
             None => sh.env_remove("AGENT_DECK_STATUSLINE"),
         };
         let mut child = sh.spawn().unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(body.as_bytes())
-            .unwrap();
+        child.stdin.take().unwrap().write_all(body.as_bytes()).unwrap();
         child.wait_with_output().unwrap()
     }
 

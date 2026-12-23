@@ -14,7 +14,8 @@ const CHAT: ChatState = {
   loading: false,
   unreadable: false,
   held: {},
-  items: [{ kind: "tool", key: "k", id: "t", name: "Bash", arg: "touch a.txt", result: null }],
+  // The screen path stays only for a tool called from a Code Mode script (A-18).
+  items: [{ kind: "tool", key: "k", id: "t", name: "REPL", arg: null, result: null }],
 };
 const status = (state: PaneStatus["state"]): PaneStatus => ({ state, since: 0, reason: null, tracked: true });
 
@@ -22,7 +23,7 @@ type Props = { adapter: TerminalAdapter; client: ReturnType<typeof fakeSessions>
 
 // Answers during the commit that brings the new props, before the hook's own effect could take the strip away.
 function Harness({ adapter, client, status, ended, fire }: Props) {
-  const dialog = useDialog({ paneId: "p1", adapter, status, ended, chat: CHAT, client });
+  const dialog = useDialog({ paneId: "p1", adapter, status, ended, chat: CHAT, client, request: null });
   useLayoutEffect(() => {
     if (fire) dialog.answer({ kind: "allow" });
   }, [fire]);

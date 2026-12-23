@@ -43,8 +43,6 @@ pub enum ChatItem {
         name: String,
         arg: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
-        detail: Option<ToolDetail>,
-        #[serde(skip_serializing_if = "Option::is_none")]
         time: Option<String>,
     },
     Result {
@@ -60,19 +58,6 @@ pub enum ChatItem {
         duration_ms: u64,
         #[serde(skip_serializing_if = "Option::is_none")]
         time: Option<String>,
-    },
-}
-
-/// What the Question Card needs from an AskUserQuestion call. ExitPlanMode carries none: its input can
-/// hold an older plan than the one on screen (measured), so the plan card reads the screen.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
-pub enum ToolDetail {
-    Question {
-        text: String,
-        multi_select: bool,
-        count: usize,
-        options: Vec<String>,
     },
 }
 
@@ -517,37 +502,12 @@ fn assistant_items(
                     id: block["id"].as_str().unwrap_or_default().to_string(),
                     name: name.to_string(),
                     arg: tool_arg(name, &block["input"], cwd),
-                    detail: tool_detail(name, &block["input"]),
                     time: time.clone(),
                 })
             }
             _ => None,
         })
         .collect()
-}
-
-fn tool_detail(name: &str, input: &Value) -> Option<ToolDetail> {
-    match name {
-        "AskUserQuestion" => {
-            let questions = input["questions"].as_array()?;
-            let first = questions.first()?;
-            Some(ToolDetail::Question {
-                text: first["question"].as_str()?.to_string(),
-                multi_select: first["multiSelect"].as_bool().unwrap_or(false),
-                count: questions.len(),
-                options: first["options"]
-                    .as_array()
-                    .map(|options| {
-                        options
-                            .iter()
-                            .filter_map(|o| o["label"].as_str().map(String::from))
-                            .collect()
-                    })
-                    .unwrap_or_default(),
-            })
-        }
-        _ => None,
-    }
 }
 
 /// `None` for Claude Code's own wrapper records, which Chat does not show.
@@ -630,7 +590,7 @@ fn cap(mut text: String) -> String {
     text
 }
 
-fn workspace_relative(path: &str, cwd: &Path) -> String {
+pub(crate) fn workspace_relative(path: &str, cwd: &Path) -> String {
     match Path::new(path).strip_prefix(cwd) {
         Ok(relative) if !relative.as_os_str().is_empty() => relative.to_string_lossy().into_owned(),
         _ => path.to_string(),
@@ -901,7 +861,6 @@ mod tests {
                 id: "t".into(),
                 name: "Bash".into(),
                 arg: Some("ls".into()),
-                detail: None,
                 time,
             }]
         );
@@ -996,7 +955,6 @@ mod tests {
                 id: "toolu_01".into(),
                 name: "Read".into(),
                 arg: Some("src/login.ts".into()),
-                detail: None,
                 time: None,
             }]
         );
@@ -1149,31 +1107,11 @@ mod tests {
             id: "t".into(),
             name: "Bash".into(),
             arg: None,
-            detail: None,
             time: None,
         };
         assert_eq!(
             serde_json::to_value(tool).unwrap(),
             json!({"kind": "tool", "key": "a:0", "id": "t", "name": "Bash", "arg": null})
-        );
-        let asked = ChatItem::Tool {
-            key: "a:1".into(),
-            id: "t2".into(),
-            name: "AskUserQuestion".into(),
-            arg: None,
-            detail: Some(ToolDetail::Question {
-                text: "zod hay yup?".into(),
-                multi_select: false,
-                count: 1,
-                options: vec!["zod".into(), "yup".into()],
-            }),
-            time: Some("t0".into()),
-        };
-        assert_eq!(
-            serde_json::to_value(asked).unwrap(),
-            json!({"kind": "tool", "key": "a:1", "id": "t2", "name": "AskUserQuestion", "arg": null,
-                   "detail": {"question": {"text": "zod hay yup?", "multiSelect": false, "count": 1, "options": ["zod", "yup"]}},
-                   "time": "t0"})
         );
     }
 
@@ -1233,59 +1171,6 @@ mod tests {
         for (item, wire) in cases {
             assert_eq!(serde_json::to_value(&item).unwrap(), wire, "{item:?}");
         }
-    }
-
-    fn detail_of(name: &str, input: Value) -> Option<ToolDetail> {
-        let block = json!({"type": "tool_use", "id": "t", "name": name, "input": input});
-        match items(parse(assistant("a1", block))).remove(0) {
-            ChatItem::Tool { detail, .. } => detail,
-            other => panic!("not a tool: {other:?}"),
-        }
-    }
-
-    #[test]
-    fn ask_user_question_carries_the_first_question() {
-        let input = json!({"questions": [
-            {"question": "zod hay yup?", "header": "V", "multiSelect": true,
-             "options": [{"label": "zod", "description": "a"}, {"label": "yup", "description": "b"}]},
-            {"question": "second", "options": []}]});
-        assert_eq!(
-            detail_of("AskUserQuestion", input),
-            Some(ToolDetail::Question {
-                text: "zod hay yup?".into(),
-                multi_select: true,
-                count: 2,
-                options: vec!["zod".into(), "yup".into()],
-            })
-        );
-    }
-
-    #[test]
-    fn ask_user_question_without_questions_has_no_detail() {
-        assert_eq!(detail_of("AskUserQuestion", json!({})), None);
-        assert_eq!(detail_of("AskUserQuestion", json!({"questions": []})), None);
-    }
-
-    // Measured: after feedback, a second ExitPlanMode's input still held the first plan, so the
-    // plan card reads the plan from the screen and the transcript carries none.
-    #[test]
-    fn exit_plan_mode_has_no_detail() {
-        assert_eq!(
-            detail_of(
-                "ExitPlanMode",
-                json!({"plan": "## Context\nx\n", "planFilePath": "/p.md"})
-            ),
-            None
-        );
-        assert_eq!(detail_of("ExitPlanMode", json!({})), None);
-    }
-
-    #[test]
-    fn other_tools_have_no_detail() {
-        assert_eq!(
-            detail_of("Bash", json!({"command": "ls", "plan": "x"})),
-            None
-        );
     }
 
     fn arg(name: &str, input: Value) -> Option<String> {

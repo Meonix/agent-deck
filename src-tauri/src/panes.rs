@@ -245,6 +245,10 @@ impl PaneRegistry {
         self.process(pane).ok()?.transcript()
     }
 
+    pub fn desk(&mut self, pane: &PaneId) -> Option<std::sync::Arc<crate::permission::PermissionDesk>> {
+        self.process(pane).ok()?.desk()
+    }
+
     pub fn resize(&mut self, pane: &PaneId, cols: u16, rows: u16) -> io::Result<()> {
         self.process(pane)?.resize(cols, rows)
     }

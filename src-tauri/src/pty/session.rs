@@ -62,6 +62,10 @@ pub trait PaneProcess: Send {
     fn transcript(&self) -> Option<std::path::PathBuf> {
         None
     }
+    /// The requests of the pane's hooks, for a pane that runs Claude Code with them.
+    fn desk(&self) -> Option<std::sync::Arc<crate::permission::PermissionDesk>> {
+        None
+    }
 }
 
 pub struct PtySession {

@@ -441,3 +441,82 @@ describe("chatImage (SRS-FR-222)", () => {
     await expect(tauriSessionsClient.chatImage("p1", "t", 1)).resolves.toEqual({ ok: false, reason: "failed" });
   });
 });
+
+describe("request messages (SRS-FR-163, SRS-FR-165)", () => {
+  const permission = { n: 3, kind: "permission", tool: "Bash", detail: "rm -rf dist" };
+  const question = {
+    n: 4,
+    kind: "question",
+    tool: "AskUserQuestion",
+    detail: null,
+    questions: [
+      { question: "Dùng thư viện nào?", header: "Lib", multiSelect: false, options: [{ label: "zod", description: "schema" }] },
+    ],
+  };
+  const plan = { n: 5, kind: "plan", tool: "ExitPlanMode", detail: null, plan: "# Plan\n1. a" };
+
+  it("queues the waiting request sent before a listener exists, then delivers later ones and null live", async () => {
+    tauri.invoke.mockImplementation(async () => {
+      send(JSON.stringify({ request: permission }));
+      return opened;
+    });
+    const { stream } = await tauriSessionsClient.open("w1", "Sửa login", 80, 24);
+    const seen: unknown[] = [];
+    stream.onRequest((r) => seen.push(r));
+    expect(seen).toEqual([permission]);
+    send({ request: question });
+    send({ request: plan });
+    send({ request: null });
+    expect(seen).toEqual([permission, question, plan, null]);
+  });
+
+  it("ignores a request of the wrong shape", async () => {
+    tauri.invoke.mockResolvedValue(opened);
+    const { stream } = await tauriSessionsClient.open("w1", "Sửa login", 80, 24);
+    const seen = vi.fn();
+    stream.onRequest(seen);
+    send({ request: "x" });
+    send({ request: { ...permission, n: "3" } });
+    send({ request: { ...permission, n: 0 } });
+    send({ request: { ...permission, n: 1.5 } });
+    send({ request: { ...permission, kind: "trust" } });
+    send({ request: { ...permission, tool: null } });
+    send({ request: { ...permission, detail: 1 } });
+    send({ request: { ...question, questions: undefined } });
+    send({ request: { ...question, questions: [] } });
+    send({ request: { ...question, questions: [{ ...question.questions[0], multiSelect: "no" }] } });
+    send({ request: { ...question, questions: [{ ...question.questions[0], header: null }] } });
+    send({ request: { ...question, questions: [{ ...question.questions[0], options: [{ label: "zod" }] }] } });
+    send({ request: { ...plan, plan: null } });
+    expect(seen).not.toHaveBeenCalled();
+  });
+
+  it("stops delivering once disposed", async () => {
+    tauri.invoke.mockResolvedValue(opened);
+    const { stream } = await tauriSessionsClient.open("w1", "Sửa login", 80, 24);
+    const seen = vi.fn();
+    stream.onRequest(seen);
+    stream.dispose();
+    send({ request: permission });
+    expect(seen).not.toHaveBeenCalled();
+  });
+});
+
+describe("answerRequest (SRS-FR-164, SRS-FR-165)", () => {
+  it("answers request n of the pane", async () => {
+    tauri.invoke.mockResolvedValue(null);
+    await expect(tauriSessionsClient.answerRequest("p1", 3, { decision: "allow" })).resolves.toBe("ok");
+    expect(tauri.invoke).toHaveBeenCalledWith("answer_request", { paneId: "p1", n: 3, answer: { decision: "allow" } });
+  });
+
+  it("keeps the backend's three refusals and calls anything else failed", async () => {
+    for (const code of ["request_changed", "bad_answer", "not_found"]) {
+      tauri.invoke.mockRejectedValueOnce(code);
+      await expect(tauriSessionsClient.answerRequest("p1", 3, { decision: "deny" })).resolves.toBe(code);
+    }
+    tauri.invoke.mockRejectedValueOnce("io: broken pipe");
+    await expect(tauriSessionsClient.answerRequest("p1", 3, { skip: true })).resolves.toBe("failed");
+    tauri.invoke.mockRejectedValueOnce(new Error("x"));
+    await expect(tauriSessionsClient.answerRequest("p1", 3, { plan: "auto" })).resolves.toBe("failed");
+  });
+});

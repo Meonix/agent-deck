@@ -14,12 +14,13 @@ use tauri::{AppHandle, Manager, State};
 use crate::activity::{PaneActivity, StatusLineSink};
 use crate::chat_image::{ImageError, read_image};
 use crate::commands::AppState;
-use crate::hooks::{HookServer, HookSink, hook_settings_value};
+use crate::hooks::{HookReply, HookServer, HookSink, hook_settings_value};
 use crate::launcher::{find_claude, login_shell_path_with, session_env};
 use crate::pane_chat::{PaneChat, reported_session, send_unreadable};
 use crate::pane_input::{PaneInput, SystemClock};
 use crate::prompt_gate::Refusal;
 use crate::pane_status::{Keys, StatusOut, StatusTracker, exit_json, now_ms};
+use crate::permission::{Answer, PermissionDesk};
 use crate::panes::{OpenError, PaneId, SessionId, Spawner, Start, close_in_parallel, new_id, resume_id};
 use crate::settings::{Settings, SettingsStore};
 use crate::pty::{OutputSink, PaneProcess, ProcessKiller, PtySession, SpawnSpec};
@@ -157,6 +158,15 @@ pub async fn chat_image(pane_id: String, tool_use_id: String, index: usize, stat
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.code().to_string())
+}
+
+/// Answers the pane's waiting hook request #n (SRS-FR-164, SRS-FR-165).
+#[tauri::command]
+pub async fn answer_request(pane_id: String, n: u64, answer: Value, state: State<'_, AppState>) -> Result<(), String> {
+    let desk = state.panes.lock().unwrap().desk(&PaneId(pane_id));
+    tauri::async_runtime::spawn_blocking(move || answer_on(desk.as_deref(), n, &answer))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 fn pane_input(state: &AppState, pane_id: String) -> Result<Arc<PaneInput>, String> {
@@ -870,6 +880,8 @@ impl Spawner for PtySpawner<'_> {
         let hook = self.hooks.as_ref().map(|server| {
             let activity = Arc::new(PaneActivity::new(cwd, self.session_out.clone()));
             let token = uuid::Uuid::new_v4().to_string();
+            let desk = Arc::new(PermissionDesk::new(cwd, self.session_out.clone()));
+            self.tracker.watch_desk(desk.clone());
             let sink = PaneHooks {
                 tracker: self.tracker.clone(),
                 follower: follower.clone(),
@@ -877,6 +889,7 @@ impl Spawner for PtySpawner<'_> {
                 activity: activity.clone(),
                 book: self.book.clone(),
                 counting: Mutex::new(()),
+                desk,
             };
             server.register(&token, Arc::new(sink));
             let status_token = uuid::Uuid::new_v4().to_string();
@@ -908,6 +921,9 @@ impl Spawner for PtySpawner<'_> {
                 match &chat {
                     Some(chat) => chat.start(),
                     None => send_unreadable(self.session_out.as_ref()),
+                }
+                if let Some(desk) = self.tracker.desk() {
+                    desk.send_current();
                 }
                 Some(Box::new(TrackedProcess::new(
                     QueuedProcess::new(Box::new(session), Some(killer)),
@@ -1021,10 +1037,24 @@ struct PaneHooks {
     /// Held over both readers: a subagent's hooks come on another connection, and an older
     /// count must not reach the tracker last.
     counting: Mutex<()>,
+    desk: Arc<PermissionDesk>,
 }
 
 impl HookSink for PaneHooks {
-    fn hook(&self, event: serde_json::Value) {
+    fn hook(&self, event: serde_json::Value) -> HookReply {
+        // Opened before the tracker looks, so a dialog already on the screen counts as seen.
+        let held = match event["hook_event_name"].as_str().unwrap_or_default() {
+            "PermissionRequest" => self.desk.open(&event, now_ms()),
+            name if CALL_HOOKS.contains(&name) => {
+                self.desk.call_ended(&event);
+                None
+            }
+            name if WITHDRAWING_HOOKS.contains(&name) => {
+                self.desk.withdraw();
+                None
+            }
+            _ => None,
+        };
         {
             let _counting = self.counting.lock().unwrap();
             let background = self.activity.hook(&event);
@@ -1035,6 +1065,34 @@ impl HookSink for PaneHooks {
         if let Some(chat) = &self.chat {
             chat.follow(&event);
         }
+        held.map_or(HookReply::Done, HookReply::Wait)
+    }
+}
+
+/// Tool hooks that follow a request answered in Term; only its own call's withdraw it (SRS-FR-223).
+const CALL_HOOKS: [&str; 3] = ["PostToolUse", "PostToolUseFailure", "PermissionDenied"];
+
+/// Hooks that end the turn or the session withdraw any request (SRS-FR-223).
+const WITHDRAWING_HOOKS: [&str; 4] = [
+    "UserPromptSubmit",
+    "Stop",
+    "StopFailure",
+    "SessionEnd",
+];
+
+/// The held hook writes the answer within a poll and its write timeout; one second more
+/// so a write still allowed to finish is not reported as lost.
+const ANSWER_WRITE_LIMIT: Duration = Duration::from_millis(
+    (crate::hooks::CLOSE_POLL.as_millis() + crate::hooks::REQUEST_DEADLINE.as_millis()) as u64 + 1000,
+);
+
+fn answer_on(desk: Option<&PermissionDesk>, n: u64, answer: &Value) -> Result<(), String> {
+    let desk = desk.ok_or("not_found")?;
+    let answer = Answer::parse(answer).ok_or("bad_answer")?;
+    let written = desk.answer(n, answer).map_err(|_| "request_changed")?;
+    match written.recv_timeout(ANSWER_WRITE_LIMIT) {
+        Ok(true) => Ok(()),
+        _ => Err("request_changed".into()),
     }
 }
 
@@ -1164,6 +1222,10 @@ impl PaneProcess for TrackedProcess {
 
     fn transcript(&self) -> Option<PathBuf> {
         self.chat.as_ref().map(|chat| chat.path())
+    }
+
+    fn desk(&self) -> Option<Arc<PermissionDesk>> {
+        self.tracker.desk()
     }
 }
 
@@ -1925,6 +1987,7 @@ mod tests {
                 activity: Arc::new(PaneActivity::new(Path::new("/w"), Arc::new(out))),
                 book: run,
                 counting: Mutex::new(()),
+                desk: Arc::new(PermissionDesk::new(Path::new("/w"), Arc::new(Outbox::default()))),
             };
 
             hooks.hook(json!({"hook_event_name": "UserPromptSubmit", "session_id": opened.session_id.0}));
@@ -2183,6 +2246,28 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    /// A window that subscribes gets the pane's current request.
+    #[cfg(unix)]
+    #[test]
+    fn a_spawned_pane_with_hooks_sends_its_current_request() {
+        let bin = tempfile::tempdir().unwrap();
+        let cwd = tempfile::tempdir().unwrap();
+        let launch = fake_claude(bin.path(), "printf ready", 0);
+        let server = Arc::new(HookServer::start().unwrap());
+        let out = Outbox::default();
+        let mut spawner = spawner(&launch, vec![], tracker(&Outbox::default()), Some(server));
+        spawner.session_out = Arc::new(out.clone());
+        let (tx, _rx) = mpsc::channel();
+
+        let mut process = spawner
+            .spawn(cwd.path(), &SessionId("s1".into()), false, Box::new(ExitSink(Arc::default(), Mutex::new(tx))))
+            .expect("spawned");
+
+        assert_eq!(requests(&out), [serde_json::Value::Null]);
+        assert!(process.desk().is_some());
+        process.close();
     }
 
     /// SRS-FR-152: hooks and the status line input reach the pane's Activity Bar.
@@ -2486,6 +2571,7 @@ mod tests {
             activity: Arc::new(PaneActivity::new(Path::new("/w"), Arc::new(Outbox::default()))),
             book: book_run(),
             counting: Mutex::new(()),
+            desk: Arc::new(PermissionDesk::new(Path::new("/w"), Arc::new(Outbox::default()))),
         };
         let stop = |tasks: serde_json::Value| serde_json::json!({"hook_event_name": "Stop", "background_tasks": tasks});
 
@@ -2495,6 +2581,189 @@ mod tests {
         hooks.hook(stop(serde_json::json!([])));
 
         assert_eq!(states(&out), ["Running", "Background", "Running", "Done"]);
+    }
+
+    fn desk_for(out: &Outbox) -> Arc<PermissionDesk> {
+        Arc::new(PermissionDesk::new(Path::new("/w"), Arc::new(out.clone())))
+    }
+
+    /// The `request` messages sent since the last call.
+    fn requests(out: &Outbox) -> Vec<serde_json::Value> {
+        let sent = std::mem::take(&mut *out.0.lock().unwrap());
+        sent.iter()
+            .map(|s| serde_json::from_str::<serde_json::Value>(s).unwrap())
+            .filter_map(|m| m.get("request").cloned())
+            .collect()
+    }
+
+    /// A pane's hooks whose tracker reports to `desk`.
+    fn pane_hooks(status: &Outbox, desk: Arc<PermissionDesk>) -> PaneHooks {
+        let tracker = tracker(status);
+        tracker.watch_desk(desk.clone());
+        PaneHooks {
+            tracker,
+            follower: Arc::new(SessionFollower::new("s".into(), Arc::new(Outbox::default()))),
+            chat: None,
+            activity: Arc::new(PaneActivity::new(Path::new("/w"), Arc::new(Outbox::default()))),
+            book: book_run(),
+            counting: Mutex::new(()),
+            desk,
+        }
+    }
+
+    fn permission_request(command: &str) -> serde_json::Value {
+        serde_json::json!({"hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": {"command": command}})
+    }
+
+    fn withdrawn(waiter: &crate::permission::Waiter) -> bool {
+        matches!(waiter.wait(Duration::from_millis(50)), crate::permission::Wake::Withdrawn)
+    }
+
+    /// SRS-FR-163: the request goes to the window on the pane's channel.
+    #[test]
+    fn a_permission_request_is_held_and_sent_on_the_pane_channel() {
+        let out = Outbox::default();
+        let hooks = pane_hooks(&Outbox::default(), desk_for(&out));
+
+        let HookReply::Wait(_waiter) = hooks.hook(permission_request("npm install")) else { panic!("not held") };
+
+        let expected = serde_json::json!({"n": 1, "kind": "permission", "tool": "Bash", "detail": "npm install"});
+        assert_eq!(requests(&out), [expected]);
+        assert!(matches!(hooks.hook(serde_json::json!({"hook_event_name": "PreToolUse"})), HookReply::Done));
+    }
+
+    /// SRS-FR-223
+    #[test]
+    fn a_later_tool_hook_of_the_same_call_or_a_turn_or_session_hook_withdraws_the_waiting_request() {
+        let same_call = |name: &str| serde_json::json!({"hook_event_name": name, "tool_name": "Bash", "tool_input": {"command": "x"}});
+        let tool_hooks = ["PostToolUse", "PostToolUseFailure", "PermissionDenied"].map(same_call);
+        let turn_hooks = ["UserPromptSubmit", "Stop", "StopFailure", "SessionEnd"].map(|name| serde_json::json!({"hook_event_name": name}));
+        for event in tool_hooks.into_iter().chain(turn_hooks) {
+            let out = Outbox::default();
+            let hooks = pane_hooks(&Outbox::default(), desk_for(&out));
+            let HookReply::Wait(waiter) = hooks.hook(permission_request("x")) else { panic!("not held") };
+            requests(&out);
+
+            hooks.hook(event.clone());
+
+            assert_eq!(requests(&out), [serde_json::Value::Null], "{event}");
+            assert!(withdrawn(&waiter), "{event}");
+        }
+    }
+
+    /// SRS-FR-223: a Read running beside the waiting Bash, or a subagent's tool, is another call.
+    #[test]
+    fn a_tool_hook_of_another_call_leaves_the_request_waiting() {
+        for name in ["PostToolUse", "PostToolUseFailure", "PermissionDenied"] {
+            let desk = desk_for(&Outbox::default());
+            let hooks = pane_hooks(&Outbox::default(), desk.clone());
+            let HookReply::Wait(waiter) = hooks.hook(permission_request("x")) else { panic!("not held") };
+
+            hooks.hook(serde_json::json!({"hook_event_name": name, "tool_name": "Read", "tool_input": {"file_path": "/w/a.rs"}}));
+            hooks.hook(serde_json::json!({"hook_event_name": name, "agent_id": "A", "tool_name": "Bash", "tool_input": {"command": "x"}}));
+            hooks.hook(serde_json::json!({"hook_event_name": name, "tool_name": "Bash", "tool_input": {"command": "y"}}));
+
+            assert_eq!(desk.current().map(|v| v.n), Some(1), "{name}");
+            assert!(!withdrawn(&waiter), "{name}");
+        }
+    }
+
+    #[test]
+    fn other_hooks_leave_the_request_waiting() {
+        let desk = desk_for(&Outbox::default());
+        let hooks = pane_hooks(&Outbox::default(), desk.clone());
+        let HookReply::Wait(waiter) = hooks.hook(permission_request("x")) else { panic!("not held") };
+        for name in ["PreToolUse", "Notification", "SubagentStart", "SubagentStop", "SessionStart"] {
+            hooks.hook(serde_json::json!({"hook_event_name": name}));
+        }
+        assert_eq!(desk.current().map(|v| v.n), Some(1));
+        assert!(!withdrawn(&waiter));
+    }
+
+    /// SRS-FR-223: the "No" option in Term fires no later hook; its dialog leaving the screen withdraws.
+    #[test]
+    fn the_dialog_leaving_the_screen_after_it_was_seen_withdraws_the_request() {
+        let desk = desk_for(&Outbox::default());
+        let hooks = pane_hooks(&Outbox::default(), desk.clone());
+        hooks.hook(serde_json::json!({"hook_event_name": "UserPromptSubmit"}));
+        let HookReply::Wait(waiter) = hooks.hook(permission_request("x")) else { panic!("not held") };
+        let t0 = now_ms();
+        let tracker = &hooks.tracker;
+
+        tracker.output(b"\x1b[2J\x1b[Hworking", t0);
+        tracker.look_again(t0 + 400);
+        assert_eq!(desk.current().map(|v| v.n), Some(1), "its dialog was never on the screen");
+
+        tracker.output(b" 1. Yes\r\n esc to cancel", t0 + 500);
+        assert_eq!(desk.current().map(|v| v.n), Some(1), "its dialog is on the screen");
+        tracker.output(b"\x1b[2J\x1b[Hdone", t0 + 600);
+        assert_eq!(desk.current().map(|v| v.n), Some(1), "one redraw can arrive in pieces");
+        tracker.look_again(t0 + 600 + crate::dialog_watch::DIALOG_GONE_MS);
+
+        assert_eq!(desk.current(), None);
+        assert!(withdrawn(&waiter));
+    }
+
+    #[test]
+    fn the_exit_withdraws_the_request_before_the_exit_message_and_closes_the_desk() {
+        let out = Outbox::default();
+        let desk = desk_for(&out);
+        let tracker = tracker(&out);
+        tracker.watch_desk(desk.clone());
+        let waiter = desk.open(&permission_request("x"), now_ms()).unwrap();
+        out.0.lock().unwrap().clear();
+
+        tracker.exited(Some(0), now_ms());
+
+        let sent = out.0.lock().unwrap().clone();
+        assert_eq!(sent.first().map(String::as_str), Some(r#"{"request":null}"#), "{sent:?}");
+        assert_eq!(sent.last().map(String::as_str), Some(r#"{"exited":0}"#), "{sent:?}");
+        assert!(withdrawn(&waiter));
+        assert!(desk.open(&permission_request("y"), now_ms()).is_none(), "no connection stays held");
+    }
+
+    #[test]
+    fn closing_the_pane_withdraws_the_request_and_closes_the_desk() {
+        let desk = desk_for(&Outbox::default());
+        let tracker = tracker(&Outbox::default());
+        tracker.watch_desk(desk.clone());
+        let waiter = desk.open(&permission_request("x"), now_ms()).unwrap();
+        let mut process = tracked(Arc::new(Mutex::new(Vec::new())), tracker);
+        assert!(process.desk().is_some_and(|d| Arc::ptr_eq(&d, &desk)));
+
+        process.close();
+
+        assert!(withdrawn(&waiter));
+        assert!(desk.open(&permission_request("y"), now_ms()).is_none());
+    }
+
+    #[test]
+    fn answer_request_hands_the_answer_to_the_waiting_hook() {
+        use crate::permission::{ALLOW_BODY, test_support::serve};
+        let desk = desk_for(&Outbox::default());
+        let served = serve(desk.open(&permission_request("x"), now_ms()).unwrap(), true);
+
+        assert_eq!(answer_on(Some(&desk), 1, &serde_json::json!({"decision": "allow"})), Ok(()));
+
+        assert_eq!(served.recv_timeout(Duration::from_secs(2)).unwrap().as_deref(), Some(ALLOW_BODY));
+        assert_eq!(answer_on(Some(&desk), 1, &serde_json::json!({"decision": "allow"})), Err("request_changed".into()));
+    }
+
+    #[test]
+    fn answer_request_refuses_with_a_code() {
+        use crate::permission::test_support::serve;
+        let allow = serde_json::json!({"decision": "allow"});
+        assert_eq!(answer_on(None, 1, &allow), Err("not_found".into()));
+        let desk = desk_for(&Outbox::default());
+        let _waiter = desk.open(&permission_request("x"), now_ms()).unwrap();
+        assert_eq!(answer_on(Some(&desk), 1, &serde_json::json!({"decision": "maybe"})), Err("bad_answer".into()));
+        assert_eq!(answer_on(Some(&desk), 2, &allow), Err("request_changed".into()));
+        assert_eq!(answer_on(Some(&desk), 1, &serde_json::json!({"skip": true})), Err("request_changed".into()));
+        assert_eq!(desk.current().map(|v| v.n), Some(1));
+
+        let desk = desk_for(&Outbox::default());
+        let _served = serve(desk.open(&permission_request("x"), now_ms()).unwrap(), false);
+        assert_eq!(answer_on(Some(&desk), 1, &allow), Err("request_changed".into()), "the hook could not take it");
     }
 
     /// Each subagent's hooks come on a connection of their own.
@@ -2509,6 +2778,7 @@ mod tests {
                 activity: Arc::new(PaneActivity::new(Path::new("/w"), Arc::new(Outbox::default()))),
                 book: book_run(),
                 counting: Mutex::new(()),
+                desk: Arc::new(PermissionDesk::new(Path::new("/w"), Arc::new(Outbox::default()))),
             });
             let event = |name: &str, agent: &str| serde_json::json!({"hook_event_name": name, "agent_id": agent});
             hooks.hook(event("SubagentStart", "a"));
@@ -2791,6 +3061,7 @@ mod tests {
                 activity: Arc::new(PaneActivity::new(cwd, Arc::new(out.clone()))),
                 book: book_run(),
                 counting: Mutex::new(()),
+                desk: Arc::new(PermissionDesk::new(Path::new("/w"), Arc::new(Outbox::default()))),
             };
             chat.start();
             Pane { out, hooks, chat }

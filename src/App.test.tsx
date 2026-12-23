@@ -4,8 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Workspace, WorkspacesClient } from "./api/workspaces";
 import type { ZoomClient } from "./api/zoom";
 import App from "./App";
-import type { PaneStatus } from "./api/sessions";
-import type { ChatItem, ToolDetail } from "./components/chatState";
+import type { AnswerOutcome, PaneRequest, PaneStatus } from "./api/sessions";
+import type { ChatItem } from "./components/chatState";
 import type { ScreenLine, TerminalSize } from "./components/TerminalPane";
 import * as claude from "./components/fixtures/claude-screens";
 import type { CountTone } from "./components/statusHighlight";
@@ -3994,40 +3994,10 @@ describe("Approval (CR-016)", () => {
   const strip = () => within(pane()).queryByRole("group", { name: labels.permissionGroup });
   const composer = () => within(pane()).getByRole("textbox", { name: labels.composerLabel });
   const QUESTION_TEXT = "Dùng thư viện validation nào: zod hay yup?";
-  // The plan as claude.plan draws it.
-  const PLAN_TEXT = [
-    "Context",
-    "",
-    "Add a file hello.txt containing hi to the working directory.",
-    "",
-    "Steps",
-    "",
-    "1. Create hello.txt in the working directory (/Users/me/ws).",
-    "2. Write the content hi into it.",
-    "3. Verify by reading the file back and confirming it contains hi.",
-  ].join("\n");
-  const isPlan = (_: string, el: Element | null) => el?.tagName === "PRE" && el.textContent === PLAN_TEXT;
   // A screen change is drawn on the next animation frame.
   const frame = () => act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
 
-  const tool = (name: string, arg: string | null, detail?: ToolDetail): ChatItem => ({
-    kind: "tool",
-    key: `${name}:0`,
-    id: `t-${name}`,
-    name,
-    arg,
-    ...(detail ? { detail } : {}),
-  });
-  const askTool = (over: { multiSelect?: boolean; count?: number; text?: string } = {}) =>
-    tool("AskUserQuestion", null, {
-      question: {
-        text: over.text ?? QUESTION_TEXT,
-        multiSelect: over.multiSelect ?? false,
-        count: over.count ?? 1,
-        options: ["zod", "yup"],
-      },
-    });
-  const exitPlan = tool("ExitPlanMode", null);
+  const tool = (name: string, arg: string | null): ChatItem => ({ kind: "tool", key: `${name}:0`, id: `t-${name}`, name, arg });
   // The permission dialog of the spec's example: Claude Code asks to run npm install.
   const npmInstall = claude.permissionNo4.map((l) => (l.text === " touch a.txt" ? { text: " npm install", dim: [] } : l));
   const writes = (sessions: FakeSessions) => vi.mocked(sessions.write).mock.calls.map(([, bytes]) => bytes);
@@ -4050,43 +4020,15 @@ describe("Approval (CR-016)", () => {
     return { ...ctx, stream };
   }
 
-  const bashPending = () => showing(npmInstall, [tool("Bash", "npm install")], { reason: "Bash npm install" });
-
-  it("shows Bash · npm install with Từ chối and Cho phép above the Composer (SC-1, SRS-FR-163)", async () => {
-    await bashPending();
-    const group = strip()!;
-    expect(group).toHaveTextContent("Bash · npm install");
-    expect(within(group).getAllByRole("button").map((b) => b.textContent)).toEqual([labels.deny, labels.allow]);
-    expect(group.compareDocumentPosition(composer()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(composer()).toHaveFocus();
-  });
+  // A tool called from a Code Mode script keeps the screen path (A-18): the transcript shows only the script pending.
+  const codeMode = [tool("REPL", null)];
+  const codeModePending = () => showing(npmInstall, codeMode);
 
   it("shows every line of a multi-line command, not the first line the hook and Chat keep", async () => {
-    await showing(claude.multilineDialog, [tool("Bash", "echo one")], { reason: "Bash echo one" });
+    await showing(claude.multilineDialog, codeMode);
     const subject = within(strip()!).getByText((_, el) => el?.textContent === "echo one\ntouch d.txt");
     expect(subject).toHaveAttribute("title", "echo one\ntouch d.txt");
     expect(subject).toHaveClass("whitespace-pre-wrap", "font-mono");
-  });
-
-  it("shows the file of an Edit or a Write from the screen, never the hook reason", async () => {
-    await showing(claude.editDialog, [tool("Edit", "src/other.rs")], { reason: "Edit src/other.rs" });
-    expect(strip()).toHaveTextContent("Edit · README.md");
-    cleanup();
-    const { user, sessions } = await showing(claude.writeDialog, [tool("Write", "c.txt")], { reason: "Write c.txt" });
-    expect(strip()).toHaveTextContent("Write · c.txt");
-    await user.click(within(strip()!).getByRole("button", { name: labels.deny }));
-    expect(writes(sessions)).toEqual(["3"]);
-  });
-
-  it("names the tool from the dialog's title while Chat has no pending item yet", async () => {
-    await showing(claude.multilineDialog, [], { reason: null });
-    expect(strip()).toHaveTextContent("Bash · echo one");
-    cleanup();
-    await showing(claude.writeDialog, [], { reason: null });
-    expect(strip()).toHaveTextContent("Write · c.txt");
-    cleanup();
-    await showing(claude.editDialog, [], { reason: null });
-    expect(strip()).toHaveTextContent("Edit · README.md");
   });
 
   it.each(["REPL", "Poll"])("names the tool from the dialog's title while Code Mode's %s is the pending item", async (name) => {
@@ -4103,32 +4045,18 @@ describe("Approval (CR-016)", () => {
     expect(strip()).toHaveTextContent(/^touch a\.txt/);
   });
 
-  it("shows the command alone when neither Chat nor the title names the tool", async () => {
-    const unknown = claude.permissionNo4.map((l) => (l.text === " Bash command" ? { text: " Network request", dim: [] } : l));
-    await showing(unknown, [], { reason: null });
-    expect(strip()).toHaveTextContent(/^touch a\.txt/);
-  });
-
   describe("on Claude Code 2.1.349", () => {
     it("answers the strip with the digits on screen (SRS-FR-163, SRS-FR-164)", async () => {
-      const { user, sessions } = await showing(claude.permission349, [tool("Bash", "curl")]);
+      const { user, sessions } = await showing(claude.permission349, codeMode);
       expect(strip()).toHaveTextContent("Bash · curl -s http://127.0.0.1:9/x");
       await user.click(within(strip()!).getByRole("button", { name: labels.deny }));
       expect(writes(sessions)).toEqual(["4"]);
     });
 
-    it("names the tool a subagent asks for, not the one the main turn still runs", async () => {
-      await showing(claude.agentPermission349, [tool("Agent", "Probe")]);
-      expect(strip()).toHaveTextContent("Bash · curl -s http://127.0.0.1:9/sub");
-    });
-
     it("types an answer into the Question Card in steps (SRS-FR-166)", async () => {
-      const asked = tool("AskUserQuestion", null, {
-        question: { text: "Which one?", multiSelect: false, count: 1, options: ["Zod", "Valibot"] },
-      });
-      const { user, sessions, adapters } = await showing(claude.question349, [asked]);
+      const { user, sessions, adapters } = await showing(claude.question349, codeMode);
       redraws(sessions, adapters[0], { "3": claude.questionOnOther349, valibot: claude.questionTyped349, "\r": claude.idle });
-      const card = within(pane()).getByRole("group", { name: "Which one?" });
+      const card = within(pane()).getByRole("group", { name: labels.questionHeading });
       await user.type(within(card).getByRole("textbox", { name: labels.other }), "valibot");
       await user.click(within(card).getByRole("button", { name: labels.send }));
       await vi.waitFor(() => expect(writes(sessions)).toEqual(["3", "valibot", "\r"]));
@@ -4136,21 +4064,21 @@ describe("Approval (CR-016)", () => {
   });
 
   it("answers Cho phép with exactly 1 (SC-2, SRS-FR-164)", async () => {
-    const { user, sessions } = await bashPending();
+    const { user, sessions } = await codeModePending();
     await user.click(within(strip()!).getByRole("button", { name: labels.allow }));
     expect(sessions.write).toHaveBeenCalledTimes(1);
     expect(sessions.write).toHaveBeenCalledWith("p1", "1");
   });
 
   it("answers Từ chối with the No digit on screen (SC-2)", async () => {
-    const { user, sessions } = await bashPending();
+    const { user, sessions } = await codeModePending();
     await user.click(within(strip()!).getByRole("button", { name: labels.deny }));
     expect(sessions.write).toHaveBeenCalledTimes(1);
     expect(sessions.write).toHaveBeenCalledWith("p1", "4");
   });
 
   it("answers Từ chối with 3 where No is option 3", async () => {
-    const { user, sessions } = await showing(claude.permissionNo3Box, [tool("Bash", "cd /Users/me/ws")], { reason: "Bash cd /Users/me/ws" });
+    const { user, sessions } = await showing(claude.permissionNo3Box, codeMode);
     await user.click(within(strip()!).getByRole("button", { name: labels.deny }));
     expect(sessions.write).toHaveBeenCalledTimes(1);
     expect(sessions.write).toHaveBeenCalledWith("p1", "3");
@@ -4158,7 +4086,7 @@ describe("Approval (CR-016)", () => {
 
   it("sends one answer when Cho phép is pressed again before the write lands", async () => {
     let land: () => void = () => {};
-    const { user, sessions } = await bashPending();
+    const { user, sessions } = await codeModePending();
     vi.mocked(sessions.write).mockImplementation(() => new Promise<void>((resolve) => (land = resolve)));
     const allow = within(strip()!).getByRole("button", { name: labels.allow });
     await user.click(allow);
@@ -4168,7 +4096,7 @@ describe("Approval (CR-016)", () => {
   });
 
   it("sends one answer while the answered dialog is still drawn after the write landed, and answers the next one", async () => {
-    const { user, sessions, adapters } = await bashPending();
+    const { user, sessions, adapters } = await codeModePending();
     await user.click(within(strip()!).getByRole("button", { name: labels.allow }));
     await act(async () => {});
     // Claude Code has not redrawn yet: a second digit would land on whatever dialog comes next.
@@ -4188,7 +4116,7 @@ describe("Approval (CR-016)", () => {
   });
 
   it("keeps a dialog answered through a single idle frame, as a redraw may pass through one", async () => {
-    const { user, sessions, adapters } = await bashPending();
+    const { user, sessions, adapters } = await codeModePending();
     await user.click(within(strip()!).getByRole("button", { name: labels.allow }));
     await act(async () => {});
     act(() => adapters[0].showScreen(claude.idle));
@@ -4200,7 +4128,7 @@ describe("Approval (CR-016)", () => {
   });
 
   it("lets the answer be sent again when the write failed", async () => {
-    const { user, sessions } = await bashPending();
+    const { user, sessions } = await codeModePending();
     vi.mocked(sessions.write).mockRejectedValueOnce("gone");
     await user.click(within(strip()!).getByRole("button", { name: labels.allow }));
     await act(async () => {});
@@ -4209,7 +4137,7 @@ describe("Approval (CR-016)", () => {
   });
 
   it("gives the keyboard back to the Composer when the strip it was in goes away", async () => {
-    const { user, adapters } = await bashPending();
+    const { user, adapters } = await codeModePending();
     await user.click(within(strip()!).getByRole("button", { name: labels.allow }));
     act(() => adapters[0].showScreen(claude.idle));
     await vi.waitFor(() => expect(strip()).toBeNull());
@@ -4217,15 +4145,15 @@ describe("Approval (CR-016)", () => {
   });
 
   it("leaves the keyboard in Term when the dialog was answered there", async () => {
-    const { user, adapters } = await bashPending();
+    const { user, adapters } = await codeModePending();
     await user.click(viewItem(pane(), labels.views.term));
     act(() => adapters[0].showScreen(claude.idle));
     await vi.waitFor(() => expect(strip()).toBeNull());
     expect(adapters[0].container).toContainElement(document.activeElement as HTMLElement);
   });
 
-  it("sends nothing and says Yêu cầu đã thay đổi once the request was answered in Term (SC-3, SRS-FR-165)", async () => {
-    const { user, sessions, adapters } = await bashPending();
+  it("sends nothing and says Yêu cầu đã đổi once the request was answered in Term (SC-3, SRS-FR-165)", async () => {
+    const { user, sessions, adapters } = await codeModePending();
     // Answered before any frame could take the strip away.
     vi.mocked(adapters[0].screen).mockReturnValue(claude.idle);
     await user.click(within(strip()!).getByRole("button", { name: labels.allow }));
@@ -4234,7 +4162,7 @@ describe("Approval (CR-016)", () => {
   });
 
   it("sends nothing when another request replaced the one shown (SRS-FR-165)", async () => {
-    const { user, sessions, adapters } = await bashPending();
+    const { user, sessions, adapters } = await codeModePending();
     vi.mocked(adapters[0].screen).mockReturnValue(claude.permissionNo3Box);
     await user.click(within(strip()!).getByRole("button", { name: labels.allow }));
     expect(sessions.write).not.toHaveBeenCalled();
@@ -4242,7 +4170,7 @@ describe("Approval (CR-016)", () => {
   });
 
   it("takes the strip away once the dialog leaves the screen, as after 1 in Term (SC-6, SRS-FR-168)", async () => {
-    const { adapters, stream } = await bashPending();
+    const { adapters, stream } = await codeModePending();
     act(() => adapters[0].showScreen(claude.idle));
     await vi.waitFor(() => expect(strip()).toBeNull());
     act(() => adapters[0].showScreen(claude.permissionNo4));
@@ -4252,7 +4180,7 @@ describe("Approval (CR-016)", () => {
   });
 
   it("shows no permission strip while the session is not Needs Approval", async () => {
-    const { adapters, stream } = await showing(claude.idle, [tool("Bash", "npm install")], { reason: "Bash npm install" });
+    const { adapters, stream } = await showing(claude.idle, codeMode);
     expect(strip()).toBeNull();
     act(() => stream.status({ state: "Done" }));
     act(() => adapters[0].showScreen(claude.permissionNo4));
@@ -4261,31 +4189,20 @@ describe("Approval (CR-016)", () => {
   });
 
   describe("Question Card (SRS-FR-166)", () => {
-    const card = () => within(pane()).queryByRole("group", { name: QUESTION_TEXT });
-
-    it("shows the question, zod and yup, Khác… and Gửi, and answers zod with its digit (SC-4)", async () => {
-      const { user, sessions } = await showing(claude.askQuestion, [askTool()]);
-      const c = card()!;
-      expect(within(c).getAllByRole("radio").map((r) => r.getAttribute("value"))).toEqual(["zod", "yup"]);
-      expect(within(c).getByRole("textbox", { name: labels.other })).toBeInTheDocument();
-      const send = within(c).getByRole("button", { name: labels.send });
-      expect(send).toBeDisabled();
-      await user.click(within(c).getByRole("radio", { name: "zod" }));
-      await user.click(send);
-      expect(sessions.write).toHaveBeenCalledTimes(1);
-      expect(sessions.write).toHaveBeenCalledWith("p1", "1");
-    });
+    // A question read off the screen heads its card with Claude Code hỏi.
+    const card = () => within(pane()).queryByRole("group", { name: labels.questionHeading });
 
     describe("Khác… is typed in steps, each one seen on screen (measured: one chunk answers the first option)", () => {
       const STAGED = "Bạn muốn dùng thư viện validation nào?";
       const typeValibot = async (user: ReturnType<typeof userEvent.setup>) => {
-        const c = within(pane()).getByRole("group", { name: STAGED });
+        const c = within(pane()).getByRole("group", { name: labels.questionHeading });
+        expect(c).toHaveTextContent(STAGED);
         await user.type(within(c).getByRole("textbox", { name: labels.other }), "valibot");
         await user.click(within(c).getByRole("button", { name: labels.send }));
       };
 
       it("writes the digit, then valibot once the cursor is in the field, then Enter once it shows the text (SC-4)", async () => {
-        const { user, sessions, adapters } = await showing(claude.askQuestionStart, [askTool({ text: STAGED })]);
+        const { user, sessions, adapters } = await showing(claude.askQuestionStart, codeMode);
         redraws(sessions, adapters[0], { "3": claude.askQuestionOnOther, valibot: claude.askQuestionTyped, "\r": claude.idle });
         await typeValibot(user);
         await vi.waitFor(() => expect(writes(sessions)).toEqual(["3", "valibot", "\r"]));
@@ -4293,7 +4210,7 @@ describe("Approval (CR-016)", () => {
       });
 
       it("stops after the digit when another dialog takes the screen", async () => {
-        const { user, sessions, adapters } = await showing(claude.askQuestionStart, [askTool({ text: STAGED })]);
+        const { user, sessions, adapters } = await showing(claude.askQuestionStart, codeMode);
         redraws(sessions, adapters[0], { "3": claude.permissionNo4 });
         await typeValibot(user);
         expect(await screen.findByRole("alert")).toHaveTextContent(labels.requestChanged);
@@ -4301,7 +4218,7 @@ describe("Approval (CR-016)", () => {
       });
 
       it("stops before Enter when the field never shows the text", async () => {
-        const { user, sessions, adapters } = await showing(claude.askQuestionStart, [askTool({ text: STAGED })]);
+        const { user, sessions, adapters } = await showing(claude.askQuestionStart, codeMode);
         redraws(sessions, adapters[0], { "3": claude.askQuestionOnOther });
         await typeValibot(user);
         expect(await screen.findByRole("alert", {}, { timeout: 3000 })).toHaveTextContent(labels.requestChanged);
@@ -4309,14 +4226,14 @@ describe("Approval (CR-016)", () => {
       });
 
       it("stops after the digit when the cursor never reaches the field", async () => {
-        const { user, sessions } = await showing(claude.askQuestionStart, [askTool({ text: STAGED })]);
+        const { user, sessions } = await showing(claude.askQuestionStart, codeMode);
         await typeValibot(user);
         expect(await screen.findByRole("alert", {}, { timeout: 3000 })).toHaveTextContent(labels.requestChanged);
         expect(writes(sessions)).toEqual(["3"]);
       });
 
       it("writes nothing more after a stopped answer, even past an unreadable frame", async () => {
-        const { user, sessions, adapters } = await showing(claude.askQuestionStart, [askTool({ text: STAGED })]);
+        const { user, sessions, adapters } = await showing(claude.askQuestionStart, codeMode);
         await typeValibot(user);
         await screen.findByRole("alert", {}, { timeout: 3000 });
         // A dialog with no item a button could answer.
@@ -4324,7 +4241,7 @@ describe("Approval (CR-016)", () => {
         await frame();
         act(() => adapters[0].showScreen(claude.askQuestionStart));
         await frame();
-        const c = within(pane()).getByRole("group", { name: STAGED });
+        const c = within(pane()).getByRole("group", { name: labels.questionHeading });
         await user.click(within(c).getByRole("radio", { name: "zod" }));
         await user.click(within(c).getByRole("button", { name: labels.send }));
         expect(writes(sessions)).toEqual(["3"]);
@@ -4332,7 +4249,7 @@ describe("Approval (CR-016)", () => {
     });
 
     it("moves from the empty Composer into the options with ↓, then ↑/↓ choose among them, and nothing is sent", async () => {
-      const { user, sessions } = await showing(claude.askQuestion, [askTool()]);
+      const { user, sessions } = await showing(claude.askQuestion, codeMode);
       const radio = (name: string) => within(card()!).getByRole("radio", { name });
       expect(composer()).toHaveFocus();
       await user.keyboard("{ArrowDown}");
@@ -4346,7 +4263,7 @@ describe("Approval (CR-016)", () => {
     });
 
     it("leaves ↓ to the Composer while it holds a draft", async () => {
-      const { user } = await showing(claude.askQuestion, [askTool()]);
+      const { user } = await showing(claude.askQuestion, codeMode);
       await user.type(composer(), "nháp");
       await user.keyboard("{ArrowDown}");
       expect(composer()).toHaveFocus();
@@ -4354,25 +4271,17 @@ describe("Approval (CR-016)", () => {
     });
 
     it("shows no card while the cursor already sits in Type something., moved there in Term", async () => {
-      await showing(claude.askQuestionOnOther, [askTool({ text: "Bạn muốn dùng thư viện validation nào?" })]);
+      await showing(claude.askQuestionOnOther, codeMode);
       expect(within(pane()).queryByRole("radiogroup")).toBeNull();
     });
 
     it("sends nothing once the question was answered in Term (SRS-FR-165)", async () => {
-      const { user, sessions, adapters } = await showing(claude.askQuestion, [askTool()]);
+      const { user, sessions, adapters } = await showing(claude.askQuestion, codeMode);
       await user.click(within(card()!).getByRole("radio", { name: "zod" }));
       vi.mocked(adapters[0].screen).mockReturnValue(claude.idle);
       await user.click(within(card()!).getByRole("button", { name: labels.send }));
       expect(sessions.write).not.toHaveBeenCalled();
       expect(await screen.findByRole("alert")).toHaveTextContent(labels.requestChanged);
-    });
-
-    it("shows no card for a question with several answers or several questions", async () => {
-      await showing(claude.askQuestion, [askTool({ multiSelect: true })]);
-      expect(card()).toBeNull();
-      cleanup();
-      await showing(claude.askQuestion, [askTool({ count: 2 })]);
-      expect(card()).toBeNull();
     });
 
     describe("asked from Code Mode, where the transcript shows only REPL or Poll pending", () => {
@@ -4384,6 +4293,7 @@ describe("Approval (CR-016)", () => {
       it.each(["REPL", "Poll"])("reads the question and its options off the screen while %s is pending, and answers zod with its digit", async (name) => {
         const { user, sessions } = await showing(claude.askQuestion, [tool(name, null)]);
         const c = card()!;
+        expect(c).toHaveTextContent(QUESTION_TEXT);
         expect(within(c).getAllByRole("radio").map((r) => r.getAttribute("value"))).toEqual(["zod", "yup"]);
         await user.click(within(c).getByRole("radio", { name: "zod" }));
         await user.click(within(c).getByRole("button", { name: labels.send }));
@@ -4399,19 +4309,17 @@ describe("Approval (CR-016)", () => {
       });
     });
 
-    it("shows no card when the question on screen is not the pending one", async () => {
-      await showing(claude.askQuestion, [askTool(), tool("Bash", "ls")]);
-      expect(card()).toBeNull();
-    });
   });
 
   describe("plan card (SRS-FR-167)", () => {
-    const keep = () => within(pane()).getByRole("button", { name: labels.keepPlanning });
-    const approve = () => within(pane()).getByRole("button", { name: labels.approvePlan });
+    const keep = () => within(pane()).getByRole("button", { name: labels.feedback });
+    const approve = () => within(pane()).getByRole("button", { name: labels.approveManual });
 
     it("shows the plan and approves it with 2 (SC-5)", async () => {
-      const { user, sessions } = await showing(claude.plan, [exitPlan]);
-      expect(within(pane()).getByText(isPlan)).toBeInTheDocument();
+      const { user, sessions } = await showing(claude.plan, codeMode);
+      expect(within(pane()).getByRole("group", { name: labels.planHeading })).toHaveTextContent("Add a file hello.txt containing hi to the working directory.");
+      // The screen's menu has no item the app reads for auto mode.
+      expect(within(pane()).queryByRole("button", { name: labels.approveAuto })).toBeNull();
       expect(keep()).toBeDisabled();
       await user.click(approve());
       expect(sessions.write).toHaveBeenCalledTimes(1);
@@ -4419,7 +4327,7 @@ describe("Approval (CR-016)", () => {
     });
 
     it("keeps planning with 3, then the feedback once the cursor is in the field, then Enter (SC-5)", async () => {
-      const { user, sessions, adapters } = await showing(claude.plan, [exitPlan]);
+      const { user, sessions, adapters } = await showing(claude.plan, codeMode);
       redraws(sessions, adapters[0], { "3": claude.planOnKeep, "thêm bước viết test": claude.planTyped, "\r": claude.idle });
       await user.type(within(pane()).getByRole("textbox", { name: labels.planFeedback }), "thêm bước viết test");
       await user.click(keep());
@@ -4427,7 +4335,7 @@ describe("Approval (CR-016)", () => {
     });
 
     it("stops after the digit when the plan dialog goes", async () => {
-      const { user, sessions, adapters } = await showing(claude.plan, [exitPlan]);
+      const { user, sessions, adapters } = await showing(claude.plan, codeMode);
       redraws(sessions, adapters[0], { "3": claude.askQuestion });
       await user.type(within(pane()).getByRole("textbox", { name: labels.planFeedback }), "thêm bước viết test");
       await user.click(keep());
@@ -4436,29 +4344,29 @@ describe("Approval (CR-016)", () => {
     });
 
     it("shows no card while the cursor already sits in Tell Claude what to change, moved there in Term", async () => {
-      await showing(claude.planOnKeep, [exitPlan]);
-      expect(within(pane()).queryByRole("button", { name: labels.approvePlan })).toBeNull();
+      await showing(claude.planOnKeep, codeMode);
+      expect(within(pane()).queryByRole("button", { name: labels.approveManual })).toBeNull();
       cleanup();
-      await showing(claude.planTyped, [exitPlan]);
-      expect(within(pane()).queryByRole("button", { name: labels.approvePlan })).toBeNull();
+      await showing(claude.planTyped, codeMode);
+      expect(within(pane()).queryByRole("button", { name: labels.approveManual })).toBeNull();
     });
 
     // Measured: after feedback, the second ExitPlanMode's transcript input still held the first plan.
-    it("shows the plan drawn on screen, the one Duyệt kế hoạch approves", async () => {
-      await showing(claude.planRevised, [exitPlan]);
-      expect(within(pane()).getByText((_, el) => el?.tagName === "PRE" && el.textContent!.includes("1. Write a test first"))).toBeInTheDocument();
+    it("shows the plan drawn on screen, the one Duyệt · hỏi từng lần approves", async () => {
+      await showing(claude.planRevised, codeMode);
+      expect(within(pane()).getByRole("group", { name: labels.planHeading })).toHaveTextContent("Write a test first");
     });
 
     it("points to Term when the top of the plan scrolled out of the pane, and still approves with 2", async () => {
-      const { user, sessions } = await showing(claude.planRevisedBelow(" Here is Claude's plan:"), [exitPlan]);
+      const { user, sessions } = await showing(claude.planRevisedBelow(" Here is Claude's plan:"), codeMode);
       expect(within(pane()).getByText(labels.planInTerm)).toBeInTheDocument();
-      expect(within(pane()).queryByText((_, el) => el?.tagName === "PRE")).toBeNull();
+      expect(within(pane()).getByRole("group", { name: labels.planHeading }).querySelector(".md-body")).toBeNull();
       await user.click(approve());
       expect(writes(sessions)).toEqual(["2"]);
     });
 
     it("sends nothing when another plan was drawn after the card", async () => {
-      const { user, sessions, adapters } = await showing(claude.plan, [exitPlan]);
+      const { user, sessions, adapters } = await showing(claude.plan, codeMode);
       vi.mocked(adapters[0].screen).mockReturnValue(claude.planRevised);
       await user.click(approve());
       expect(sessions.write).not.toHaveBeenCalled();
@@ -4466,7 +4374,7 @@ describe("Approval (CR-016)", () => {
     });
 
     it("sends nothing when a plan shown without its text can be read at the click", async () => {
-      const { user, sessions, adapters } = await showing(claude.planRevisedBelow(" Here is Claude's plan:"), [exitPlan]);
+      const { user, sessions, adapters } = await showing(claude.planRevisedBelow(" Here is Claude's plan:"), codeMode);
       vi.mocked(adapters[0].screen).mockReturnValue(claude.planRevised);
       await user.click(approve());
       expect(sessions.write).not.toHaveBeenCalled();
@@ -4497,6 +4405,185 @@ describe("Approval (CR-016)", () => {
       const { user, sessions } = await showing(claude.trust, [], { state: "Done" });
       await user.click(within(strip()!).getByRole("button", { name: labels.trustNo }));
       expect(writes(sessions)).toEqual(["\r"]);
+    });
+  });
+
+  describe("a hook request (CR-027)", () => {
+    const rmDist: PaneRequest = { n: 3, kind: "permission", tool: "Bash", detail: "rm -rf dist" };
+    const button = (name: string) => within(strip()!).getByRole("button", { name });
+    const answers = (sessions: FakeSessions) => vi.mocked(sessions.answerRequest).mock.calls;
+    // Only Date is faked: the 500 ms rule reads the clock, while the app's own timers keep running.
+    beforeEach(() => vi.useFakeTimers({ toFake: ["Date"] }));
+    afterEach(() => vi.useRealTimers());
+    const wait = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+
+    /** The screen shows npm install's dialog, so a strip read off it would show npm install. */
+    async function asking(request: PaneRequest, items: ChatItem[] = [tool("Bash", "rm -rf dist")]) {
+      const ctx = await showing(npmInstall, items);
+      act(() => ctx.stream.request(request));
+      return ctx;
+    }
+
+    it("reads Cần duyệt #3 · Bash with rm -rf dist in monospace above the Composer, from the hook (SC-1, SRS-FR-163)", async () => {
+      await asking(rmDist);
+      const group = strip()!;
+      expect(within(group).getByText("Cần duyệt #3 · Bash")).toBeInTheDocument();
+      expect(within(group).getByText("rm -rf dist")).toHaveClass("font-mono");
+      expect(group).not.toHaveTextContent("npm install");
+      expect(within(group).getAllByRole("button").map((b) => b.textContent)).toEqual([labels.deny, labels.allow]);
+      expect(group.compareDocumentPosition(composer()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(composer()).toHaveFocus();
+    });
+
+    it("shows the file of an edit (SRS-FR-163)", async () => {
+      await asking({ n: 5, kind: "permission", tool: "Edit", detail: "src/main.rs" }, [tool("Edit", "src/main.rs")]);
+      expect(within(strip()!).getByText("Cần duyệt #5 · Edit")).toBeInTheDocument();
+      expect(within(strip()!).getByText("src/main.rs")).toHaveClass("font-mono");
+    });
+
+    it("shows the hook's request over the screen's in Code Mode too", async () => {
+      await asking(rmDist, codeMode);
+      expect(strip()).toHaveTextContent("Cần duyệt #3 · Bash");
+      expect(strip()).not.toHaveTextContent("npm install");
+    });
+
+    it("shows no strip once the request is withdrawn, and none read off the screen for a tool outside Code Mode (SRS-FR-223)", async () => {
+      const { stream } = await asking(rmDist);
+      act(() => stream.request(null));
+      await frame();
+      expect(strip()).toBeNull();
+    });
+
+    it("answers Cho phép and Từ chối through the hook, never with a key, and the strip goes (SC-2, SRS-FR-164)", async () => {
+      const { user, sessions, stream } = await asking(rmDist);
+      wait(600);
+      await user.click(button(labels.allow));
+      expect(answers(sessions)).toEqual([["p1", 3, { decision: "allow" }]]);
+      await vi.waitFor(() => expect(strip()).toBeNull());
+      expect(composer()).toHaveFocus();
+      act(() => stream.request({ ...rmDist, n: 4 }));
+      wait(600);
+      await user.click(button(labels.deny));
+      expect(answers(sessions)[1]).toEqual(["p1", 4, { decision: "deny" }]);
+      expect(sessions.write).not.toHaveBeenCalled();
+    });
+
+    it("takes no click in the 500 ms after a new number shows (SC-6, SRS-FR-224)", async () => {
+      const { user, sessions, stream } = await asking({ ...rmDist, n: 2 });
+      wait(600);
+      act(() => stream.request(rmDist));
+      wait(200);
+      await user.click(button(labels.allow));
+      expect(sessions.answerRequest).not.toHaveBeenCalled();
+      wait(400);
+      await user.click(button(labels.allow));
+      expect(answers(sessions)).toEqual([["p1", 3, { decision: "allow" }]]);
+    });
+
+    it("disables both buttons while the answer is on its way, and sends it once", async () => {
+      let land: (outcome: AnswerOutcome) => void = () => {};
+      const { user, sessions } = await asking(rmDist);
+      vi.mocked(sessions.answerRequest).mockImplementation(() => new Promise((resolve) => (land = resolve)));
+      wait(600);
+      await user.click(button(labels.allow));
+      expect(button(labels.allow)).toBeDisabled();
+      expect(button(labels.deny)).toBeDisabled();
+      fireEvent.click(button(labels.allow));
+      expect(sessions.answerRequest).toHaveBeenCalledTimes(1);
+      await act(async () => land("ok"));
+      expect(strip()).toBeNull();
+    });
+
+    it("says Yêu cầu đã đổi when the hook no longer waits on that number (SC-3, SRS-FR-165)", async () => {
+      const { user, sessions } = await asking(rmDist);
+      vi.mocked(sessions.answerRequest).mockResolvedValueOnce("request_changed");
+      wait(600);
+      await user.click(button(labels.allow));
+      expect(await screen.findByRole("alert")).toHaveTextContent(labels.requestChanged);
+      expect(sessions.write).not.toHaveBeenCalled();
+    });
+
+    describe("a question (SRS-FR-166)", () => {
+      const asked: PaneRequest = {
+        n: 6,
+        kind: "question",
+        tool: "AskUserQuestion",
+        detail: null,
+        questions: [
+          { question: "Dùng thư viện nào?", header: "Thư viện", multiSelect: false, options: [{ label: "zod", description: "" }, { label: "yup", description: "" }] },
+          { question: "Chạy test ở đâu?", header: "Test", multiSelect: true, options: [{ label: "local", description: "" }, { label: "ci", description: "" }] },
+        ],
+      };
+      const card = () => within(pane()).getByRole("group", { name: labels.questionNumber(6) });
+      const pick = (question: string, name: string) => within(within(card()).getByRole("group", { name: question })).getByLabelText(name, { selector: "input" });
+
+      it("shows one card with both questions and answers them through the hook (SC-5)", async () => {
+        const { user, sessions } = await asking(asked, [tool("AskUserQuestion", null)]);
+        wait(600);
+        await user.click(pick("Dùng thư viện nào?", "zod"));
+        await user.click(pick("Chạy test ở đâu?", "local"));
+        await user.click(pick("Chạy test ở đâu?", "ci"));
+        await user.click(within(card()).getByRole("button", { name: labels.send }));
+        expect(answers(sessions)).toEqual([["p1", 6, { answers: { "Dùng thư viện nào?": "zod", "Chạy test ở đâu?": "local, ci" } }]]);
+        expect(sessions.write).not.toHaveBeenCalled();
+        await vi.waitFor(() => expect(within(pane()).queryByRole("group", { name: labels.questionNumber(6) })).toBeNull());
+      });
+
+      it("gives Claude Code no answer with Bỏ qua (SC-5)", async () => {
+        const { user, sessions } = await asking(asked, [tool("AskUserQuestion", null)]);
+        wait(600);
+        await user.click(within(card()).getByRole("button", { name: labels.skip }));
+        expect(answers(sessions)).toEqual([["p1", 6, { skip: true }]]);
+      });
+
+      it("moves from the empty Composer into the options with ↓, and nothing is sent", async () => {
+        const { user, sessions } = await asking(asked, [tool("AskUserQuestion", null)]);
+        expect(composer()).toHaveFocus();
+        await user.keyboard("{ArrowDown}");
+        expect(pick("Dùng thư viện nào?", "zod")).toHaveFocus();
+        await user.keyboard("{ArrowDown}");
+        expect(pick("Dùng thư viện nào?", "yup")).toBeChecked();
+        expect(sessions.answerRequest).not.toHaveBeenCalled();
+      });
+    });
+
+    describe("a plan (SRS-FR-167)", () => {
+      const planned: PaneRequest = { n: 7, kind: "plan", tool: "ExitPlanMode", detail: null, plan: "# Kế hoạch\n\n1. Thêm test" };
+      const card = () => within(pane()).getByRole("group", { name: labels.planHeading });
+
+      it("shows the plan as markdown and approves it in auto mode through the hook (SC-7)", async () => {
+        const { user, sessions } = await asking(planned, [tool("ExitPlanMode", null)]);
+        expect(within(card()).getByRole("heading", { name: "Kế hoạch" })).toBeInTheDocument();
+        wait(600);
+        await user.click(within(card()).getByRole("button", { name: labels.approveAuto }));
+        expect(answers(sessions)).toEqual([["p1", 7, { plan: "auto" }]]);
+        expect(sessions.write).not.toHaveBeenCalled();
+      });
+
+      it("approves asking each time, or sends the feedback typed (SC-7)", async () => {
+        const { user, sessions, stream } = await asking(planned, [tool("ExitPlanMode", null)]);
+        wait(600);
+        await user.click(within(card()).getByRole("button", { name: labels.approveManual }));
+        act(() => stream.request({ ...planned, n: 8 }));
+        wait(600);
+        await user.type(within(card()).getByRole("textbox", { name: labels.planFeedback }), "thêm test");
+        await user.click(within(card()).getByRole("button", { name: labels.feedback }));
+        expect(answers(sessions)).toEqual([
+          ["p1", 7, { plan: "manual" }],
+          ["p1", 8, { plan: "feedback", message: "thêm test" }],
+        ]);
+      });
+    });
+
+    it("says the answer did not go, and lets it be sent again", async () => {
+      const { user, sessions } = await asking(rmDist);
+      vi.mocked(sessions.answerRequest).mockResolvedValueOnce("failed");
+      wait(600);
+      await user.click(button(labels.allow));
+      expect(await screen.findByRole("alert")).toHaveTextContent(labels.answerFailed);
+      expect(button(labels.allow)).toBeEnabled();
+      await user.click(button(labels.allow));
+      expect(sessions.answerRequest).toHaveBeenCalledTimes(2);
     });
   });
 

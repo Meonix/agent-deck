@@ -89,6 +89,31 @@ export type UpdateResult =
   | { kind: "failed"; reason: string }
   | { kind: "busy" };
 
+/** A question of an AskUserQuestion request, as Claude Code asks it. */
+export type RequestQuestion = {
+  question: string;
+  header: string;
+  multiSelect: boolean;
+  options: { label: string; description: string }[];
+};
+
+/** The request a session waits on through its held `PermissionRequest` hook (SRS-FR-163, RULE-13). */
+export type PaneRequest =
+  | { n: number; kind: "permission"; tool: string; detail: string | null }
+  | { n: number; kind: "question"; tool: string; detail: string | null; questions: RequestQuestion[] }
+  | { n: number; kind: "plan"; tool: string; detail: string | null; plan: string };
+
+/** `answers`: each question's text to its answer, several choices joined with ", ". */
+export type RequestAnswer =
+  | { decision: "allow" | "deny" }
+  | { answers: Record<string, string> }
+  | { skip: true }
+  | { plan: "auto" | "manual" }
+  | { plan: "feedback"; message: string };
+
+/** "request_changed": the number is not the waiting request, or the answer does not fit its kind (SRS-FR-165). */
+export type AnswerOutcome = "ok" | "request_changed" | "bad_answer" | "not_found" | "failed";
+
 export interface PaneStream {
   onOutput(cb: (bytes: Uint8Array) => void): void;
   onExit(cb: (code: number | null) => void): void;
@@ -99,11 +124,13 @@ export interface PaneStream {
   onActivity(cb: (activity: Activity) => void): void;
   /** Whether the Composer may send, each time the backend's reading changes. */
   onInput(cb: (readiness: Readiness) => void): void;
+  /** The waiting hook request, null once none waits. */
+  onRequest(cb: (request: PaneRequest | null) => void): void;
   dispose(): void;
 }
 
 /** A shell sends output and its exit, never a status, a session, a chat or an activity. */
-export type ShellStream = Omit<PaneStream, "onStatus" | "onSession" | "onChat" | "onActivity" | "onInput">;
+export type ShellStream = Omit<PaneStream, "onStatus" | "onSession" | "onChat" | "onActivity" | "onInput" | "onRequest">;
 
 /** The Home Terminal's shell id; pane ids are UUIDs, so it never names a pane (design D1). */
 export const HOME_SHELL_ID = "home";
@@ -185,6 +212,8 @@ export interface SessionsClient {
   shellActivity(paneId: string): Promise<ShellActivity>;
   /** The `index`-th image of the result of call `toolUseId` in the pane's transcript (SRS-FR-222). */
   chatImage(paneId: string, toolUseId: string, index: number): Promise<ChatImage>;
+  /** Answers request `n` through its held hook; never writes to the terminal (SRS-FR-164). */
+  answerRequest(paneId: string, n: number, answer: RequestAnswer): Promise<AnswerOutcome>;
 }
 
 type ExitMessage = { exited: number | null };
@@ -262,6 +291,37 @@ function asActivity(value: unknown): Activity | null {
   return valid ? (a as Activity) : null;
 }
 
+const isText = (v: unknown) => typeof v === "string";
+
+function isQuestion(value: unknown): value is RequestQuestion {
+  if (value === null || typeof value !== "object") return false;
+  const { question, header, multiSelect, options } = value as Record<string, unknown>;
+  return (
+    isText(question) &&
+    isText(header) &&
+    typeof multiSelect === "boolean" &&
+    Array.isArray(options) &&
+    options.every((o) => o !== null && typeof o === "object" && isText(o.label) && isText(o.description))
+  );
+}
+
+/** `{request}` when the message is a request message of the right shape, else undefined. */
+function asRequest(value: unknown): { request: PaneRequest | null } | undefined {
+  if (value === null || typeof value !== "object" || !("request" in value)) return undefined;
+  const r = (value as { request: unknown }).request;
+  if (r === null) return { request: null };
+  if (typeof r !== "object") return undefined;
+  const { n, kind, tool, detail, questions, plan } = r as Record<string, unknown>;
+  if (!Number.isInteger(n) || (n as number) < 1 || !isText(tool) || !orNull(detail, "string")) return undefined;
+  const valid =
+    kind === "permission" ||
+    (kind === "question" && Array.isArray(questions) && questions.length > 0 && questions.every(isQuestion)) ||
+    (kind === "plan" && isText(plan));
+  return valid ? { request: r as PaneRequest } : undefined;
+}
+
+const ANSWER_REFUSALS: readonly string[] = ["request_changed", "bad_answer", "not_found"] satisfies AnswerOutcome[];
+
 const LOCKS: readonly string[] = ["approval", "unrecognized", "ended"] satisfies LockReason[];
 
 function asInput(value: unknown): Readiness | null {
@@ -317,6 +377,7 @@ function createStream(channel: Channel<unknown>): PaneStream {
   const chats = queued<ChatMessage>();
   const activities = queued<Activity>();
   const inputs = queued<Readiness>();
+  const requests = queued<PaneRequest | null>();
 
   // The exit waits for queued statuses once a status listener exists: the final status precedes it.
   const deliverExit = () => {
@@ -349,6 +410,8 @@ function createStream(channel: Channel<unknown>): PaneStream {
     if (activity) return activities.push(activity);
     const input = asInput(value);
     if (input) return inputs.push(input);
+    const request = asRequest(value);
+    if (request) return requests.push(request.request);
     const exit = asExit(value);
     if (exit) {
       pendingExit = exit;
@@ -379,8 +442,10 @@ function createStream(channel: Channel<unknown>): PaneStream {
     onChat: chats.on,
     onActivity: activities.on,
     onInput: inputs.on,
+    onRequest: requests.on,
     dispose() {
       inputs.clear();
+      requests.clear();
       channel.onmessage = () => {};
       chats.clear();
       activities.clear();
@@ -451,5 +516,10 @@ export const tauriSessionsClient: SessionsClient = {
     invoke<string>("chat_image", { paneId, toolUseId, index }).then(
       (url): ChatImage => ({ ok: true, url }),
       (e): ChatImage => ({ ok: false, reason: e === "too_large" || e === "not_found" ? e : "failed" }),
+    ),
+  answerRequest: (paneId, n, answer) =>
+    invoke<void>("answer_request", { paneId, n, answer }).then(
+      (): AnswerOutcome => "ok",
+      (e): AnswerOutcome => (typeof e === "string" && ANSWER_REFUSALS.includes(e) ? (e as AnswerOutcome) : "failed"),
     ),
 };

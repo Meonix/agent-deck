@@ -24,6 +24,7 @@ function entry(adapter: FakeAdapter | null, over: Partial<PaneEntry> = {}): Pane
     input: { ready: true },
     chat: initialChat,
     activity: null,
+    request: null,
     shell: null,
     shellFailed: false,
     prompted: false,

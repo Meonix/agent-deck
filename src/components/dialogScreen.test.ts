@@ -538,7 +538,6 @@ describe("dialogScreen", () => {
       expect(dialogScreen(screens.agentPermission349)).toMatchObject({
         kind: "permission",
         title: "Bash command",
-        fromAgent: true,
         subject: "curl -s http://127.0.0.1:9/sub",
       });
       const write = screens.write349.map((l) => (l.text === " Create file" ? rows(" Create file · from the general-purpose agent")[0] : l));

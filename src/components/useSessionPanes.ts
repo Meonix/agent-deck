@@ -74,6 +74,7 @@ const freshRun = () => ({
   input: { ready: false, reason: "unrecognized" } as Readiness,
   chat: initialChat,
   activity: null,
+  request: null,
   graceOver: false,
 });
 
@@ -107,6 +108,7 @@ const SILENT: PaneStream = {
   onChat() {},
   onActivity() {},
   onInput() {},
+  onRequest() {},
   dispose() {},
 };
 
@@ -238,6 +240,7 @@ export function useSessionPanes(
       stream.onChat((message) => update(pane.paneId, (e) => ({ chat: applyChat(e.chat, message) })));
       stream.onActivity((activity) => update(pane.paneId, () => ({ activity })));
       stream.onInput((input) => update(pane.paneId, () => ({ input })));
+      stream.onRequest((request) => update(pane.paneId, () => ({ request })));
       // After `/clear` the pane holds a new session, with no prompt yet.
       stream.onSession((sessionId) =>
         update(pane.paneId, (e) => (e.pane.sessionId === sessionId ? {} : { pane: { ...e.pane, sessionId }, prompted: false })),

@@ -1,12 +1,11 @@
-import { useEffect, useRef, useState } from "react";
-import type { PaneStatus, SessionsClient } from "../api/sessions";
+import { useLayoutEffect, useEffect, useRef, useState } from "react";
+import type { PaneRequest, PaneStatus, RequestAnswer, RequestQuestion, SessionsClient } from "../api/sessions";
 import { labels } from "../labels";
 import type { Strip } from "./ApprovalStrip";
 import type { ChatEntry, ChatState } from "./chatState";
 import { CODE_MODE_TOOLS, TOOL_OF_TITLE } from "./claudeScreenText";
 import { answerSteps, type Choice, type Steps } from "./dialogAnswer";
 import { type Dialog, dialogScreen, type Field } from "./dialogScreen";
-import type { Question } from "./QuestionCard";
 import { knownState } from "./statusHighlight";
 import type { TerminalAdapter } from "./TerminalPane";
 import { useToast } from "./Toast";
@@ -16,7 +15,7 @@ export type PaneChoice = Exclude<Choice, { kind: "option" }> | { kind: "option";
 
 type View = {
   strip: Strip | null;
-  question: Question | null;
+  question: RequestQuestion | null;
   plan: { text: string | null } | null;
   /** The dialog the strip or card was built from; `none` while nothing shows. */
   dialog: Dialog;
@@ -24,11 +23,11 @@ type View = {
 
 const NOTHING: View = { strip: null, question: null, plan: null, dialog: { kind: "none" } };
 
-/** How much of the transcript's question must begin the one on screen for the card to stand for it. */
-const QUESTION_PREFIX_CHARS = 40;
-
 /** How long each step of a typed answer waits for the screen to show the step before it landed. */
 const STEP_WAIT_MS = 2000;
+
+/** SRS-FR-224: a click this soon after a new request number shows is ignored. */
+const NEW_NUMBER_GUARD_MS = 500;
 
 type Options = {
   paneId: string;
@@ -38,13 +37,16 @@ type Options = {
   ended: boolean;
   chat: ChatState;
   client: SessionsClient;
+  /** The request the session's held hook waits on. */
+  request: PaneRequest | null;
 };
 
 /**
  * The Approval Strip, Question Card or plan card of one pane, and the answer they give
- * (SRS-FR-163 to SRS-FR-168). What shows is read from the session terminal's screen.
+ * (SRS-FR-163 to SRS-FR-168, SRS-FR-224). A hook request is answered through its hook; the screen is read
+ * only for the folder trust dialog and for a tool called from a Code Mode script (A-18).
  */
-export function useDialog({ paneId, adapter, status, ended, chat, client }: Options) {
+export function useDialog({ paneId, adapter, status, ended, chat, client, request }: Options) {
   const showToast = useToast();
   const [view, setView] = useState<View>(() => viewOf(readDialog(adapter), status, ended, chat.items));
   const shown = useRef(view);
@@ -172,7 +174,58 @@ export function useDialog({ paneId, adapter, status, ended, chat, client }: Opti
     deliver(adapter, now.dialog, steps).finally(() => (writing.current = false));
   };
 
-  return { strip: view.strip, question: view.question, plan: view.plan, answer };
+  const hook = useHookAnswer(paneId, ended ? null : request, client, showToast, alive);
+  const onScreen = ended || request === null ? view : NOTHING;
+  return {
+    strip: onScreen.strip,
+    question: onScreen.question,
+    plan: onScreen.plan,
+    answer,
+    /** The Question Card's one answer to a question read off the screen: an option's label, or a typed one. */
+    answerQuestion: (text: string) =>
+      answer(onScreen.question?.options.some((o) => o.label === text) ? { kind: "option", label: text } : { kind: "other", text }),
+    request: hook.request,
+    busy: hook.busy,
+    send: hook.send,
+  };
+}
+
+/** Sends the answer of the shown hook request: one at a time, none in the first 500 ms of a new number. */
+function useHookAnswer(
+  paneId: string,
+  request: PaneRequest | null,
+  client: SessionsClient,
+  notify: (text: string) => void,
+  alive: { current: boolean },
+) {
+  const [answered, setAnswered] = useState<number | null>(null);
+  const [sending, setSending] = useState<number | null>(null);
+  const sendingRef = useRef<number | null>(null);
+  const n = request?.n ?? null;
+  const armed = useRef({ n, at: Date.now() });
+  const arm = () => {
+    if (armed.current.n !== n) armed.current = { n, at: Date.now() };
+  };
+  useLayoutEffect(arm, [n]);
+
+  const send = async (answer: RequestAnswer) => {
+    if (n === null) return;
+    // A click can land after the commit of a new number and before its effects run.
+    arm();
+    if (sendingRef.current !== null || Date.now() - armed.current.at < NEW_NUMBER_GUARD_MS) return;
+    sendingRef.current = n;
+    setSending(n);
+    const outcome = await client.answerRequest(paneId, n, answer);
+    sendingRef.current = null;
+    if (!alive.current) return;
+    setSending(null);
+    // The backend sends {"request": null} once the hook has its answer; the strip goes before that.
+    if (outcome === "ok") setAnswered(n);
+    else notify(outcome === "request_changed" ? labels.requestChanged : labels.answerFailed);
+  };
+
+  const shown = request !== null && request.n !== answered ? request : null;
+  return { request: shown, busy: shown !== null && sending === shown.n, send };
 }
 
 /** A dialog with a field for a typed answer. */
@@ -236,16 +289,6 @@ const readDialog = (adapter: TerminalAdapter | null): Dialog => (adapter ? dialo
 
 function viewOf(dialog: Dialog, status: PaneStatus, ended: boolean, items: ChatEntry[]): View {
   if (ended) return NOTHING;
-  const pending = newestPending(items);
-
-  if (dialog.kind === "permission") {
-    if (knownState(status) !== "Needs Approval") return NOTHING;
-    // The hook's reason and the transcript's arg keep only a command's first line; the screen shows all of it.
-    // The transcript can lag the screen, and in Code Mode it holds the script, not the tool asking, so the
-    // dialog's own title names the tool then.
-    const asking = pending && !isCodeModeTool(pending) && !dialog.fromAgent ? pending.name : null;
-    return { ...NOTHING, dialog, strip: { tool: asking ?? TOOL_OF_TITLE[dialog.title] ?? null, detail: dialog.subject } };
-  }
   if (dialog.kind === "trust") {
     // Claude Code asks before any hook runs, so no status stands for it: the screen alone says it is there.
     return {
@@ -254,11 +297,21 @@ function viewOf(dialog: Dialog, status: PaneStatus, ended: boolean, items: ChatE
       strip: { tool: labels.trustTitle, detail: dialog.folder, allowLabel: labels.trustYes, denyLabel: labels.trustNo },
     };
   }
+  // A-18 is not measured: a tool called from a Code Mode script may raise no hook, so its dialog is read off the screen.
+  const pending = newestPending(items);
+  if (!pending || !isCodeModeTool(pending)) return NOTHING;
+
+  if (dialog.kind === "permission") {
+    if (knownState(status) !== "Needs Approval") return NOTHING;
+    // The transcript holds the script, not the tool asking, so the dialog's own title names the tool.
+    return { ...NOTHING, dialog, strip: { tool: TOOL_OF_TITLE[dialog.title] ?? null, detail: dialog.subject } };
+  }
   if (dialog.kind === "question") {
     // With the cursor already in the field (moved there in Term), a digit would be typed into it.
-    if (dialog.cursor === dialog.field.key) return NOTHING;
-    const question = askedQuestion(dialog, pending);
-    return question ? { ...NOTHING, dialog, question } : NOTHING;
+    // Several questions or answers are answered in Term.
+    if (dialog.cursor === dialog.field.key || dialog.several) return NOTHING;
+    const options = dialog.options.map((o) => ({ label: o.label, description: "" }));
+    return { ...NOTHING, dialog, question: { question: dialog.question, header: "", multiSelect: false, options } };
   }
   if (dialog.kind === "plan") {
     // With the cursor already in the feedback field (moved there in Term), a digit would be typed into it.
@@ -273,22 +326,6 @@ type ToolEntry = Extract<ChatEntry, { kind: "tool" }>;
 
 /** A Code Mode call whose script runs the tools that ask, so it never names them itself. */
 const isCodeModeTool = (tool: ToolEntry) => CODE_MODE_TOOLS.includes(tool.name);
-
-/** What the Question Card asks; null when the question must be answered in Term. Several questions or answers are. */
-function askedQuestion(dialog: Extract<Dialog, { kind: "question" }>, pending: ToolEntry | null): Question | null {
-  if (pending?.name === "AskUserQuestion") {
-    const asked = pending.detail?.question ?? null;
-    if (!asked || asked.count !== 1 || asked.multiSelect) return null;
-    // The text check keeps an older question's card off a new dialog.
-    if (!collapse(dialog.question).startsWith(collapse(asked.text).slice(0, QUESTION_PREFIX_CHARS))) return null;
-    return { text: asked.text, options: asked.options };
-  }
-  // Code Mode calls AskUserQuestion inside a script, so the transcript has no call of it: the screen is the only source.
-  if (pending && isCodeModeTool(pending) && !dialog.several) {
-    return { text: dialog.question, options: dialog.options.map((o) => o.label) };
-  }
-  return null;
-}
 
 function newestPending(items: ChatEntry[]): ToolEntry | null {
   for (let i = items.length - 1; i >= 0; i--) {

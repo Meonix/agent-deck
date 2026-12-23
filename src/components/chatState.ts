@@ -5,12 +5,10 @@ export type ChatItem =
   | { kind: "prompt"; key: string; text: string; time?: string }
   | { kind: "reply"; key: string; text: string; time?: string }
   | { kind: "thinking"; key: string; durationMs?: number }
-  | { kind: "tool"; key: string; id: string; name: string; arg: string | null; detail?: ToolDetail; time?: string }
+  | { kind: "tool"; key: string; id: string; name: string; arg: string | null; time?: string }
   /** `images`: how many supported image blocks the result holds, read with `chatImage`. */
   | { kind: "result"; key: string; toolId: string; text: string; isError: boolean; images: number }
   | { kind: "turnEnd"; key: string; durationMs: number; time?: string };
-
-export type ToolDetail = { question: { text: string; multiSelect: boolean; count: number; options: string[] } };
 
 export type ToolResult = { text: string; isError: boolean; images: number };
 

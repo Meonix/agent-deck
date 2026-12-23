@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import { type BookEntry, type ChatImage, HOME_SHELL_ID, type RememberedPane, type OpenedPane, type PaneStatus, type PaneStream, type Readiness, type SessionsClient } from "../api/sessions";
+import { type AnswerOutcome, type BookEntry, type ChatImage, HOME_SHELL_ID, type RememberedPane, type OpenedPane, type PaneRequest, type PaneStatus, type PaneStream, type Readiness, type SessionsClient } from "../api/sessions";
 import type { Activity, ChatMessage } from "../components/chatState";
 import type { ScreenLine } from "../components/TerminalPane";
 import type { TerminalAdapter, TerminalSize } from "../components/TerminalPane";
@@ -78,6 +78,7 @@ export type FakeStream = PaneStream & {
   chat(message: ChatMessage): void;
   activity(activity: Activity): void;
   input(readiness: Readiness): void;
+  request(request: PaneRequest | null): void;
 };
 
 export function fakeStream(): FakeStream {
@@ -88,6 +89,7 @@ export function fakeStream(): FakeStream {
   let chatCb: ((message: ChatMessage) => void) | null = null;
   let activityCb: ((activity: Activity) => void) | null = null;
   let inputCb: ((readiness: Readiness) => void) | null = null;
+  let requestCb: ((request: PaneRequest | null) => void) | null = null;
   return {
     onOutput: (cb) => void (outputCb = cb),
     onExit: (cb) => void (exitCb = cb),
@@ -96,8 +98,10 @@ export function fakeStream(): FakeStream {
     onChat: (cb) => void (chatCb = cb),
     onActivity: (cb) => void (activityCb = cb),
     onInput: (cb) => void (inputCb = cb),
+    onRequest: (cb) => void (requestCb = cb),
     dispose: vi.fn(() => {
       inputCb = null;
+      requestCb = null;
       sessionCb = null;
       outputCb = null;
       exitCb = null;
@@ -111,6 +115,7 @@ export function fakeStream(): FakeStream {
     chat: (message) => chatCb?.(message),
     activity: (activity) => activityCb?.(activity),
     input: (readiness) => inputCb?.(readiness),
+    request: (request) => requestCb?.(request),
     status: (status) => statusCb?.({ since: Date.now(), reason: null, tracked: true, ...status }),
   };
 }
@@ -228,6 +233,7 @@ export function fakeSessions(over: Partial<SessionsClient> & FakeOptions = {}) {
     shellResize: vi.fn(async () => {}),
     shellActivity: vi.fn(async () => ({ busy: false, command: null })),
     chatImage: vi.fn(async (): Promise<ChatImage> => ({ ok: false, reason: "not_found" })),
+    answerRequest: vi.fn(async (): Promise<AnswerOutcome> => "ok"),
     ...methods,
   };
   return client;

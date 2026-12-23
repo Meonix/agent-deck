@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
@@ -10,6 +10,7 @@ use crate::dialog_watch::DIALOG_GONE_MS;
 use crate::dialog_watch::CONFIRM_MS;
 use crate::dialog_watch::DialogWatch;
 use crate::pane_screen::PaneScreen;
+use crate::permission::PermissionDesk;
 use crate::pane_screen::InputBox;
 use crate::prompt_gate::{Readiness, Refusal, Session, gate, hook_may_open_dialog, readiness};
 use crate::status::{HookSignal, Signal, State, StatusChange, StatusMachine, signal_of};
@@ -65,6 +66,8 @@ struct Tracked {
     stop_watch: Option<u64>,
     /// Since when the input box is back during that watch.
     stop_back_at: Option<u64>,
+    /// The pane's hook requests, told when their dialog leaves the screen and when the pane ends.
+    desk: Option<Arc<PermissionDesk>>,
 }
 
 impl Tracked {
@@ -94,11 +97,29 @@ impl Tracked {
     }
 
     fn look_for_dialog(&mut self, now: u64) -> bool {
-        self.dialogs.look_for_dialog(&self.screen, &mut self.machine, now)
+        let changed = self.dialogs.look_for_dialog(&self.screen, &mut self.machine, now);
+        self.tell_desk();
+        changed
     }
 
     fn look(&mut self, now: u64) -> bool {
-        self.dialogs.look(&self.screen, &mut self.machine, now)
+        let changed = self.dialogs.look(&self.screen, &mut self.machine, now);
+        self.tell_desk();
+        changed
+    }
+
+    /// SRS-FR-223: a dialog that left was answered in Term, the "No" option included.
+    fn tell_desk(&mut self) {
+        let Some(desk) = &self.desk else { return };
+        if let Some(shown_until) = self.dialogs.take_left() {
+            desk.dialog_left(shown_until);
+        }
+    }
+
+    fn close_desk(&self) {
+        if let Some(desk) = &self.desk {
+            desk.close();
+        }
     }
 
     /// Ends the turn once the input box has been back for `STOP_SETTLE_MS` after an Esc typed in Term: a turn
@@ -166,6 +187,7 @@ impl StatusTracker {
                 esc_answered: false,
                 stop_watch: None,
                 stop_back_at: None,
+                desk: None,
             }),
             workspace,
             out,
@@ -251,6 +273,7 @@ impl StatusTracker {
             return;
         }
         inner.finished = true;
+        inner.close_desk();
         if !inner.closed {
             inner.tracked = true;
             if inner.machine.apply(Signal::Exited(code), now) {
@@ -357,7 +380,17 @@ impl StatusTracker {
     }
 
     pub fn close_by_user(&self) {
-        self.inner.lock().unwrap().closed = true;
+        let mut inner = self.inner.lock().unwrap();
+        inner.closed = true;
+        inner.close_desk();
+    }
+
+    pub fn watch_desk(&self, desk: Arc<PermissionDesk>) {
+        self.inner.lock().unwrap().desk = Some(desk);
+    }
+
+    pub fn desk(&self) -> Option<Arc<PermissionDesk>> {
+        self.inner.lock().unwrap().desk.clone()
     }
 
     fn send_input(&self, inner: &mut Tracked) {
@@ -633,6 +666,61 @@ mod tests {
         assert_eq!(p.states(), ["Done"]);
         p.t.turn_interrupted(3000);
         assert_eq!(p.states(), NOTHING);
+    }
+
+    /// SRS-FR-223: a hook request is withdrawn when its own dialog leaves the screen.
+    mod desk {
+        use super::*;
+        use crate::permission::PermissionDesk;
+        use crate::permission::test_support::Sent;
+
+        fn watched(p: &Pane) -> Arc<PermissionDesk> {
+            let desk = Arc::new(PermissionDesk::new(std::path::Path::new("/work/proj"), Arc::new(Sent::default())));
+            p.t.watch_desk(desk.clone());
+            desk
+        }
+
+        /// Opens a Bash request on the desk and tells the tracker, as the pane's hook sink does.
+        fn request(p: &Pane, desk: &PermissionDesk, command: &str) -> crate::permission::Waiter {
+            let event = json!({"hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": {"command": command}});
+            let waiter = desk.open(&event, p.now.get()).unwrap();
+            p.hook(event);
+            waiter
+        }
+
+        fn n_of(desk: &PermissionDesk) -> Option<u64> {
+            desk.current().map(|v| v.n)
+        }
+
+        #[test]
+        fn the_previous_calls_dialog_leaving_leaves_the_request_that_replaced_it() {
+            let p = Pane::running();
+            let desk = watched(&p);
+            let _first = request(&p, &desk, "a");
+            p.shows(PERMISSION);
+            p.wait(50);
+            let _second = request(&p, &desk, "b");
+
+            p.wait(DIALOG_GONE_MS - 1);
+            p.answered();
+            assert_eq!(n_of(&desk), Some(2), "the old dialog left before the new one could show");
+
+            p.shows(PERMISSION);
+            p.answered();
+            assert_eq!(n_of(&desk), None);
+        }
+
+        #[test]
+        fn a_dialog_drawn_at_once_and_answered_later_withdraws_its_request() {
+            let p = Pane::running();
+            let desk = watched(&p);
+            let _waiter = request(&p, &desk, "a");
+            p.wait(50);
+            p.shows(PERMISSION);
+            p.wait(5_000);
+            p.answered();
+            assert_eq!(n_of(&desk), None);
+        }
     }
 
     mod approval {

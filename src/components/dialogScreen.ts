@@ -37,8 +37,6 @@ export type Dialog =
       kind: "permission";
       /** The header row: "Bash command", "Create file", "Edit file"… */
       title: string;
-      /** Set when a subagent asks, so the main turn's pending tool is not the one to approve. */
-      fromAgent?: true;
       /** What is being approved, as the user must see it: a command with its lines, or a file's path. */
       subject: string;
       /** The fenced text on one line, the identity of the request. */
@@ -196,7 +194,7 @@ function permission(rows: string[], width: number): Dialog {
         .filter((row) => row !== "")
         .join("\n");
   if (!subject) return OTHER;
-  return { kind: "permission", title, ...(title === heading ? {} : { fromAgent: true }), subject, command, yes: yes.key, no: no.key };
+  return { kind: "permission", title, subject, command, yes: yes.key, no: no.key };
 }
 
 /**

@@ -1,7 +1,7 @@
 import { Stash, Maximize, Minimize, Close } from "./icons";
 import { isSideCommand } from "./inputReady";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { OpenedPane, PaneStatus, PaneStream, Readiness, SessionsClient, ShellActivity, ShellStream } from "../api/sessions";
+import type { OpenedPane, PaneRequest, PaneStatus, PaneStream, Readiness, SessionsClient, ShellActivity, ShellStream } from "../api/sessions";
 import { labels } from "../labels";
 import type { Activity, ChatState } from "./chatState";
 import { ActivityBar } from "./ActivityBar";
@@ -96,6 +96,8 @@ export type PaneEntry = {
   input: Readiness;
   chat: ChatState;
   activity: Activity | null;
+  /** The hook request the session waits on (SRS-FR-163). */
+  request: PaneRequest | null;
   /** The session name; Claude Code's own title never replaces it (RULE-01). */
   name: string;
   /** The wait for a first status is over; set once, never cleared. */
@@ -165,7 +167,7 @@ export function TerminalPane({
   onReopen,
   onDrop,
 }: Props) {
-  const { pane, workspaceName, adapter, openedSize, stopped, status, input, name, graceOver, shell, shellFailed, view, chat, activity, sentPrompts } = entry;
+  const { pane, workspaceName, adapter, openedSize, stopped, status, input, name, graceOver, shell, shellFailed, view, chat, activity, request, sentPrompts } = entry;
   const ended = stopped !== null;
   const paneId = pane.paneId;
   const body = useRef<HTMLDivElement>(null);
@@ -279,7 +281,8 @@ export function TerminalPane({
     return null;
   }, [chat.items, sentPrompts]);
   const composerState = useComposer({ paneId, adapter, state, input, client, sentPrompts, onSent: (prompt) => onSent(paneId, prompt), inputRef: composer, lastPrompt });
-  const dialog = useDialog({ paneId, adapter, status, ended, chat, client });
+  const dialog = useDialog({ paneId, adapter, status, ended, chat, client, request });
+  const asked = dialog.request?.kind === "question" ? dialog.request : null;
   const panel = usePanel(adapter, ended);
   const loadImage = useCallback((toolUseId: string, index: number) => client.chatImage(paneId, toolUseId, index), [client, paneId]);
 
@@ -299,7 +302,7 @@ export function TerminalPane({
   );
 
   // An answered strip or card goes away with the keyboard in it; the keyboard then goes back to the Composer.
-  const shownDialog = dialog.strip ? "strip" : dialog.question ? "question" : dialog.plan ? "plan" : null;
+  const shownDialog = dialog.request ? dialog.request.kind : dialog.strip ? "strip" : dialog.question ? "question" : dialog.plan ? "plan" : null;
   const focusInDialog = useRef(false);
   const lastDialog = useRef(shownDialog);
   useEffect(() => {
@@ -443,6 +446,14 @@ export function TerminalPane({
                   if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) focusInDialog.current = false;
                 }}
               >
+                {dialog.request?.kind === "permission" && (
+                  <ApprovalStrip
+                    strip={{ n: dialog.request.n, tool: dialog.request.tool, detail: dialog.request.detail }}
+                    busy={dialog.busy}
+                    onAllow={() => void dialog.send({ decision: "allow" })}
+                    onDeny={() => void dialog.send({ decision: "deny" })}
+                  />
+                )}
                 {dialog.strip && (
                   <ApprovalStrip
                     strip={dialog.strip}
@@ -451,13 +462,29 @@ export function TerminalPane({
                   />
                 )}
                 {/* Keyed by the question, so a choice made for one question is not carried to the next. */}
-                {dialog.question && <QuestionCard key={dialog.question.text} question={dialog.question} onAnswer={dialog.answer} keysRef={questionKeys} />}
+                {dialog.question && (
+                  <QuestionCard key={dialog.question.question} n={null} questions={[dialog.question]} onSend={([text]) => dialog.answerQuestion(text)} keysRef={questionKeys} />
+                )}
+                {asked && (
+                  <QuestionCard
+                    key={asked.n}
+                    n={asked.n}
+                    questions={asked.questions}
+                    busy={dialog.busy}
+                    onSend={(texts) => void dialog.send({ answers: Object.fromEntries(asked.questions.map((q, i) => [q.question, texts[i]])) })}
+                    onSkip={() => void dialog.send({ skip: true })}
+                    keysRef={questionKeys}
+                  />
+                )}
                 {dialog.plan && (
                   <PlanCard
-                    plan={dialog.plan}
-                    onApprove={() => dialog.answer({ kind: "approvePlan" })}
-                    onKeepPlanning={(feedback) => dialog.answer({ kind: "keepPlanning", feedback })}
+                    plan={dialog.plan.text}
+                    offerAuto={false}
+                    onAnswer={(a) => dialog.answer(a.plan === "feedback" ? { kind: "keepPlanning", feedback: a.message } : { kind: "approvePlan" })}
                   />
+                )}
+                {dialog.request?.kind === "plan" && (
+                  <PlanCard key={dialog.request.n} plan={dialog.request.plan} busy={dialog.busy} onAnswer={(a) => void dialog.send(a)} />
                 )}
               </div>
               {panel !== null && <PanelCard text={panel} paneId={paneId} client={client} />}
@@ -465,7 +492,7 @@ export function TerminalPane({
                 paneId={paneId}
                 inputRef={composer}
                 textSize={textSize}
-                onEnterQuestion={dialog.question ? () => questionKeys.current?.enter() : undefined}
+                onEnterQuestion={dialog.question || asked ? () => questionKeys.current?.enter() : undefined}
                 context={activity?.context ?? null}
                 {...composerState}
               />

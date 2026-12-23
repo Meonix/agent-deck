@@ -25,6 +25,7 @@ function e(id: string, workspaceId: string, status: Partial<PaneStatus>, session
     input: { ready: true },
     chat: initialChat,
     activity: null,
+    request: null,
     shell: null,
     shellFailed: false,
     prompted: false,
