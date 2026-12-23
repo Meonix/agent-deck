@@ -25,6 +25,7 @@ function entry(adapter: FakeAdapter | null, over: Partial<PaneEntry> = {}): Pane
     chat: initialChat,
     activity: null,
     request: null,
+    panel: null,
     shell: null,
     shellFailed: false,
     prompted: false,
@@ -253,6 +254,29 @@ describe("TerminalPane (5.3)", () => {
     expect(at("Ready", false)).not.toContain("pane-focus");
     expect(at("Needs Approval", true)).toEqual(expect.arrayContaining(["pane-app", "pane-focus"]));
     expect(at("Error", false)).not.toContain("pane-focus");
+  });
+});
+
+describe("Command panel (SRS-FR-221)", () => {
+  const MODEL = "Select model\n❯ 1. Default\n  2. Opus\nEnter to confirm · Esc to exit";
+  const card = () => screen.queryByRole("group", { name: labels.panelGroup });
+
+  it("shows the pane's panel above the Composer and presses its keys through the client", async () => {
+    const user = userEvent.setup();
+    const { client } = renderPane(entry(fakeAdapter(), { view: "chat", panel: { text: MODEL, keys: ["up", "down", "enter", "close"] } }));
+    await flush();
+    expect(card()).toHaveTextContent("2. Opus");
+    const composer = screen.getByRole("textbox", { name: labels.composerLabel });
+    expect(card()!.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await user.click(within(card()!).getByRole("button", { name: "Enter" }));
+    expect(client.pressPanel).toHaveBeenCalledWith("p1", "enter", MODEL);
+    expect(client.write).not.toHaveBeenCalled();
+  });
+
+  it("shows no card without a panel", async () => {
+    renderPane(entry(fakeAdapter(), { view: "chat", panel: null }));
+    await flush();
+    expect(card()).toBeNull();
   });
 });
 

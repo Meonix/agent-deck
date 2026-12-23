@@ -498,29 +498,6 @@ export const afterEscRestored = toScreen([
   "  ⏸ manual mode on",
 ]);
 
-// `/btw` and `/usage` draw a panel over the input bar, under a `▔` border (agent-deck-remote fixtures, 2.1.332).
-const PANEL_BORDER = "▔".repeat(120);
-
-export const panelBtw = toScreen([
-  " ▐▛███▛█   Claude Code v2.1.332",
-  "",
-  PANEL_BORDER,
-  "  /btw what is 2+2? answer in one word",
-  "",
-  "    Bốn",
-  "",
-  "  c to copy · f to fork · Esc to close",
-]);
-
-export const panelUsage = toScreen([
-  PANEL_BORDER,
-  "  Settings  Status   Config   Usage   Stats",
-  "",
-  "  Session",
-  "  Total cost:            $0.0041",
-  "  ↑/↓ to scroll · Esc to close",
-]);
-
 // Stopped before any output, a long pasted prompt comes back folded (agent-deck-remote collapsed_paste_2.1.322).
 export const afterEscFolded = toScreen([
   " ▐▛███▛█   Claude Code v2.1.332",
@@ -530,88 +507,6 @@ export const afterEscFolded = toScreen([
   RULE,
   "  Haiku 5.5 | 0/1M tokens (0%)",
   "  paste again to expand",
-]);
-
-// Measured on 2.1.332 at 120×40 (no `▔` border): `/btw` below the prompt echo, and `/usage` taller than the screen.
-export const panelBtwLive = toScreen([
-  " ▐▛███▛█   Claude Code v2.1.332",
-  "▝▜██████▀  Haiku 5.5 · Claude Team",
-  " ▝▝   ▝▝   /Users/me/ws",
-  "",
-  "",
-  "❯ /btw what is 2+2? one word                                                                                            ",
-  "",
-  "  /btw what is 2+2? one word",
-  "",
-  "    Bốn",
-  "",
-  "  c to copy · f to fork · Esc to close",
-  "",
-  "",
-]);
-
-export const panelUsageTall = toScreen([
-  "",
-  "  Current session",
-  "  ████                                               8% used",
-  "  Resets 6pm (Asia/Saigon)",
-  "",
-  "  Skills                  % of usage",
-  "  /dev-feature                    2%",
-  "",
-  "  ←/→ to switch · f to fix 2 of 3 · d to show day · w to show week · Esc to close",
-]);
-
-// The same /usage panel read with the scrollback rows right over the screen: its top under the rule (2.1.332).
-export const panelUsageWithScrollback = [
-  ...toScreen([
-    "  ⎿  Interrupted · What should Claude do instead?",
-    "",
-    "❯ /usage",
-    "",
-    RULE,
-    "  Settings  Status   Config   Usage   Stats",
-    "",
-    "  Session",
-    "  Estimated cost:         $0.0123",
-  ]),
-  ...panelUsageTall,
-];
-
-// A pane narrowed while /usage shows (Text Size up, measured in the app): Claude Code redraws the panel narrower but
-// leaves cells of the wider draw at the right edge, so rows end in stray characters.
-export const panelUsageNarrowed = toScreen([
-  "  per request",
-  "",
-  "  Skills                  %",
-  "  /superpowers:syste…   6%",
-  "  /auto-pilot            5% o",
-  "  /dev-feature           2% f",
-  "",
-  "  Plugins                 %",
-  "  superpowers            6%",
-  "                            o",
-  "  f to fix 2 of 3 · d to    f",
-  "  show day · w to show",
-  "  week · Esc to close       u",
-]);
-
-// /usage at Text Size 150% in a three-column window (about 22 columns, dumped from the app): the footer wraps
-// over four rows and the last one holds only "close".
-export const panelUsageFooterWrapped = toScreen([
-  "",
-  "  Skills",
-  "  /auto-pilot      13%",
-  "  /superpowers:sy…  5%",
-  "  /dev-feature      2%",
-  "",
-  "  Plugins",
-  "  superpowers       6%",
-  "",
-  "  f to fix 2 of 3 · d",
-  "  to show day · w to",
-  "  show week · Esc to",
-  "  close",
 ]);
 
 // Claude Code 2.1.349 at 120×40 on Windows, runs of blank rows joined into one. Its footers are in lower case, and a
@@ -866,32 +761,4 @@ export const plan349 = toScreen([
   "      shift+tab to approve with this feedback",
   "",
   " ctrl+g to edit in Notepad · ~/.claude/plans/planfile-go-expressive-sonnet.md · esc to cancel",
-]);
-
-export const btw349 = toScreen([
-  ...HEADER_349,
-  "❯ /btw what is this",
-  "",
-  "  /btw what is this",
-  "",
-  "    All done.",
-  "",
-  "  c to copy · f to fork · esc to close",
-]);
-
-export const usage349 = toScreen([
-  ...HEADER_349,
-  "❯ /usage",
-  "",
-  RULE,
-  "  Settings  Status   Config   Usage   Stats",
-  "",
-  "  Session",
-  "  Estimated cost:         $0.0000",
-  "  Total duration (API):   0s",
-  "  Total duration (wall):  5s",
-  "  Total code changes:     0 lines added, 0 lines removed",
-  "  Usage:                  0 input, 0 output, 0 cache read, 0 cache write",
-  "",
-  "  ←/→ to switch · esc to close",
 ]);

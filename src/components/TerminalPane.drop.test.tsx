@@ -27,6 +27,7 @@ function entry(): PaneEntry {
     chat: initialChat,
     activity: null,
     request: null,
+    panel: null,
     shell: null,
     shellFailed: false,
     prompted: false,

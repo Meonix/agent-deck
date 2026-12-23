@@ -158,6 +158,23 @@ describe("Approval labels (CR-016)", () => {
   });
 });
 
+describe("Command panel labels (SRS-FR-221)", () => {
+  it("names the panel keys and says why a key did not go", () => {
+    expect(labels.panelGroup).toBe("Bảng của Claude Code");
+    expect(labels.panelKeys).toEqual({
+      up: "Cuộn lên",
+      down: "Cuộn xuống",
+      left: "Sang trái",
+      right: "Sang phải",
+      space: "Space",
+      enter: "Enter",
+      close: "Đóng",
+    });
+    expect(labels.panelChanged).toBe("Bảng vừa đổi, bấm lại.");
+    expect(labels.panelFailed).toBe("Không gửi được phím.");
+  });
+});
+
 describe("Settings Page labels (CR-024)", () => {
   it("uses the SRS wording", () => {
     expect(labels.settings).toBe("Cài đặt");

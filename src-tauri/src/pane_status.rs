@@ -10,15 +10,18 @@ use crate::dialog_watch::DIALOG_GONE_MS;
 use crate::dialog_watch::CONFIRM_MS;
 use crate::dialog_watch::DialogWatch;
 use crate::pane_screen::PaneScreen;
+use crate::panel::{PanelArea, PanelKey, PanelRefusal, PanelTop, holds_tab_key, panel_keys, shows_asking_box};
 use crate::permission::PermissionDesk;
 use crate::pane_screen::InputBox;
-use crate::prompt_gate::{Readiness, Refusal, Session, gate, hook_may_open_dialog, readiness};
+use crate::prompt_gate::{REQUEST_WINDOW_MS, Readiness, Refusal, Session, gate, hook_may_open_dialog, readiness};
 use crate::status::{HookSignal, Signal, State, StatusChange, StatusMachine, signal_of};
 
 /// How long after an Esc the input box coming back means the turn stopped.
 pub const STOP_WATCH_MS: u64 = 3000;
 /// How long the box must stay back: one redraw can arrive in pieces.
 pub const STOP_SETTLE_MS: u64 = 150;
+/// How long a key may take to show in the panel's text.
+pub const PANEL_KEY_SETTLE_MS: u64 = 1000;
 const PASTE_START: &[u8] = b"\x1b[200~";
 const PASTE_END: &[u8] = b"\x1b[201~";
 const ESC: &[u8] = b"\x1b";
@@ -68,6 +71,23 @@ struct Tracked {
     stop_back_at: Option<u64>,
     /// The pane's hook requests, told when their dialog leaves the screen and when the pane ends.
     desk: Option<Arc<PermissionDesk>>,
+    /// The command panel the window was told last (SRS-FR-221).
+    panel_sent: Option<Option<String>>,
+    /// The input box has shown once; before that a box on screen belongs to the start of Claude Code.
+    bar_seen: bool,
+    panel_key: Option<SentPanelKey>,
+    panel_top: PanelTop,
+    /// Set by an Esc to the panel until the next output: the screen may still show a panel that is gone.
+    panel_closing: bool,
+    /// When a panel above a live input box was last sent its Esc.
+    panel_closed_at: Option<u64>,
+}
+
+/// The last key written while a panel showed, and the panel as it was then.
+struct SentPanelKey {
+    shown: String,
+    at: u64,
+    enter: bool,
 }
 
 impl Tracked {
@@ -163,6 +183,26 @@ impl Tracked {
     fn readiness(&self) -> Readiness {
         readiness(&self.session(None))
     }
+
+    fn panel_area(&self) -> PanelArea {
+        PanelArea::of(&self.screen.text(), self.screen.cursor_hidden())
+    }
+
+    /// The panel on screen, none before the first input box.
+    fn panel(&self, area: &PanelArea) -> Option<String> {
+        if !self.bar_seen {
+            return None;
+        }
+        area.panel(self.panel_top.rows())
+    }
+
+    /// Above a live box the next tab leaves rows of this one in the history.
+    fn forget_top_of_tab(&mut self, area: &PanelArea) {
+        if area.is_above_bar() {
+            let history = self.screen.scrolled_rows();
+            self.panel_top.forget(history);
+        }
+    }
 }
 
 impl StatusTracker {
@@ -188,6 +228,12 @@ impl StatusTracker {
                 stop_watch: None,
                 stop_back_at: None,
                 desk: None,
+                panel_sent: None,
+                bar_seen: false,
+                panel_key: None,
+                panel_top: PanelTop::default(),
+                panel_closing: false,
+                panel_closed_at: None,
             }),
             workspace,
             out,
@@ -227,12 +273,14 @@ impl StatusTracker {
         }
         inner.screen.feed(bytes);
         inner.esc_answered = true;
+        inner.panel_closing = false;
         let was_gone = inner.dialogs.leaving();
         let (stopped, settle) = inner.watch_stop(now);
         if inner.look(now) | stopped {
             self.send(&inner);
         }
         self.send_input(&mut inner);
+        self.send_panel(&mut inner);
         let dialog = (!was_gone && inner.dialogs.leaving()).then_some(DIALOG_GONE_MS);
         dialog.into_iter().chain(settle).min()
     }
@@ -260,7 +308,13 @@ impl StatusTracker {
 
     pub fn resize(&self, cols: u16, rows: u16) {
         let mut inner = self.inner.lock().unwrap();
+        let changed = inner.screen.size() != (cols, rows);
         inner.screen.resize(cols, rows);
+        if changed {
+            // Claude Code draws a panel again only as far as the resized screen shows.
+            let history = inner.screen.scrolled_rows();
+            inner.panel_top.forget(history);
+        }
         if !inner.silent() {
             self.send_input(&mut inner);
         }
@@ -379,6 +433,68 @@ impl StatusTracker {
         self.send_input(&mut inner);
     }
 
+    /// Writes `key` only while a panel shows and no tool dialog is announced. Enter and Space need the panel the
+    /// user saw, with every earlier key shown in it. A second Esc would stop a running turn: after one the panel counts
+    /// as gone until the next output, and while a turn runs or above a live box, where output never stops, for
+    /// `PANEL_KEY_SETTLE_MS`.
+    pub fn press_panel(&self, key: &PanelKey, keys: &dyn Keys, now: u64) -> Result<(), PanelRefusal> {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.silent() {
+            return Err(PanelRefusal::NoPanel);
+        }
+        let closing = inner.panel_closing || inner.panel_closed_at.is_some_and(|at| now.saturating_sub(at) < PANEL_KEY_SETTLE_MS);
+        if !inner.bar_seen || closing {
+            return Err(PanelRefusal::NoPanel);
+        }
+        // Checked before the panel, which a box that asks never is.
+        if shows_asking_box(&inner.screen.text()) {
+            return Err(PanelRefusal::PanelChanged);
+        }
+        let area = inner.panel_area();
+        let Some(shown) = inner.panel(&area) else { return Err(PanelRefusal::NoPanel) };
+        let request = inner.desk.as_ref().is_some_and(|desk| desk.current().is_some())
+            || inner.request_at.is_some_and(|at| now.saturating_sub(at) < REQUEST_WINDOW_MS);
+        let pending = inner.panel_key.as_ref().filter(|sent| sent.shown == shown && now.saturating_sub(sent.at) < PANEL_KEY_SETTLE_MS);
+        let refused = match key {
+            PanelKey::Enter { seen } | PanelKey::Space { seen } => *seen != shown || pending.is_some(),
+            _ => pending.is_some_and(|sent| sent.enter),
+        };
+        if request || refused {
+            return Err(PanelRefusal::PanelChanged);
+        }
+        keys.write(key.bytes()).map_err(|_| PanelRefusal::Failed)?;
+        if matches!(key, PanelKey::Left | PanelKey::Right) {
+            inner.forget_top_of_tab(&area);
+        }
+        inner.panel_key = Some(SentPanelKey { shown, at: now, enter: matches!(key, PanelKey::Enter { .. }) });
+        if *key == PanelKey::Close {
+            inner.panel_closing = true;
+            let running = inner.machine.current().state == State::Running;
+            inner.panel_closed_at = (running || area.is_above_bar()).then_some(now);
+        }
+        Ok(())
+    }
+
+    /// Keys typed in Term, so a key from Chat waits for them to show as it waits for its own.
+    pub fn keys_typed(&self, data: &[u8], now: u64) {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.silent() {
+            return;
+        }
+        let tab = holds_tab_key(data);
+        if tab || data == ESC {
+            let area = inner.panel_area();
+            if tab {
+                inner.forget_top_of_tab(&area);
+            } else if area.is_above_bar() {
+                inner.panel_closed_at = Some(now);
+            }
+        }
+        if let Some(Some(shown)) = inner.panel_sent.clone() {
+            inner.panel_key = Some(SentPanelKey { shown, at: now, enter: data.contains(&b'\r') });
+        }
+    }
+
     pub fn close_by_user(&self) {
         let mut inner = self.inner.lock().unwrap();
         inner.closed = true;
@@ -398,6 +514,24 @@ impl StatusTracker {
         if inner.input_sent != Some(now) {
             inner.input_sent = Some(now);
             self.out.send_json(input_json(now));
+        }
+    }
+
+    /// The panel the window shows; a box that asks is never one.
+    fn send_panel(&self, inner: &mut Tracked) {
+        if !inner.bar_seen && inner.screen.input_box() != InputBox::Missing {
+            inner.bar_seen = true;
+        }
+        let area = inner.panel_area();
+        if area.is_cut() {
+            let history = inner.screen.scrolled_rows();
+            inner.panel_top.follow(history, &area);
+        }
+        let text = inner.screen.text();
+        let now = inner.panel(&area).filter(|_| !shows_asking_box(&text));
+        if inner.panel_sent.as_ref() != Some(&now) {
+            self.out.send_json(panel_json(now.as_deref()));
+            inner.panel_sent = Some(now);
         }
     }
 
@@ -434,6 +568,11 @@ fn input_json(readiness: Readiness) -> String {
         }
     };
     serde_json::json!({ "input": input }).to_string()
+}
+
+fn panel_json(text: Option<&str>) -> String {
+    let panel = text.map(|text| serde_json::json!({ "text": text, "keys": panel_keys(text) }));
+    serde_json::json!({ "panel": panel }).to_string()
 }
 
 pub fn exit_json(code: Option<i32>) -> String {
@@ -474,6 +613,7 @@ mod tests {
         now: Cell<u64>,
         background: Cell<bool>,
         inputs: std::cell::RefCell<Vec<Value>>,
+        panels: std::cell::RefCell<Vec<Value>>,
     }
 
     impl Pane {
@@ -485,6 +625,7 @@ mod tests {
                 now: Cell::new(1000),
                 background: Cell::new(false),
                 inputs: Default::default(),
+                panels: Default::default(),
             }
         }
 
@@ -549,12 +690,19 @@ mod tests {
             self.t.look_again(self.now.get());
         }
 
-        /// The status and exit messages; the input messages are kept for `inputs`.
+        /// The status and exit messages; the input and panel messages are kept for `inputs` and `panels`.
         fn take(&self) -> Vec<Value> {
             let sent: Vec<Value> = self.out.0.lock().unwrap().drain(..).map(|s| serde_json::from_str(&s).unwrap()).collect();
-            let (inputs, rest) = sent.into_iter().partition(|m: &Value| m.get("input").is_some());
+            let (inputs, rest): (Vec<Value>, Vec<Value>) = sent.into_iter().partition(|m: &Value| m.get("input").is_some());
+            let (panels, rest) = rest.into_iter().partition(|m: &Value| m.get("panel").is_some());
             self.inputs.borrow_mut().extend::<Vec<Value>>(inputs);
+            self.panels.borrow_mut().extend::<Vec<Value>>(panels);
             rest
+        }
+
+        fn panels(&self) -> Vec<Value> {
+            self.take();
+            self.panels.borrow_mut().drain(..).map(|m| m["panel"].clone()).collect()
         }
 
         fn inputs(&self) -> Vec<Value> {
@@ -1256,6 +1404,277 @@ mod tests {
             p.t.exited(Some(0), 2000);
             p.feed(IDLE);
             assert_eq!(p.inputs(), Vec::<Value>::new());
+        }
+    }
+
+
+    /// SRS-FR-221: the command panel on the pane channel, and its keys checked against the screen.
+    mod panel {
+        use super::*;
+        use crate::panel::{PanelKey, PanelRefusal};
+        use crate::permission::test_support;
+
+        const IDLE: &[u8] = include_bytes!("fixtures/claude-2.1.352/idle.bin");
+        const USAGE: &[u8] = include_bytes!("fixtures/claude-2.1.357/panel-usage.bin");
+        const MODEL: &[u8] = include_bytes!("fixtures/claude-2.1.357/panel-model-classic.bin");
+        const BTW_RUNNING: &[u8] = include_bytes!("fixtures/claude-2.1.357/panel-btw-running.bin");
+        const BTW: &[u8] = include_bytes!("fixtures/claude-2.1.357/panel-btw.bin");
+        const ESC: &[u8] = b"\x1b";
+        const LIST: &str = "────────────\r\n  Pick one\r\n  ❯ a\r\n    b\r\n  Enter to confirm · Esc to cancel";
+
+        #[derive(Default)]
+        struct Written {
+            bytes: Mutex<Vec<Vec<u8>>>,
+            broken: bool,
+        }
+
+        impl Keys for Written {
+            fn write(&self, bytes: &[u8]) -> std::io::Result<()> {
+                if self.broken {
+                    return Err(std::io::ErrorKind::BrokenPipe.into());
+                }
+                self.bytes.lock().unwrap().push(bytes.to_vec());
+                Ok(())
+            }
+        }
+
+        impl Written {
+            fn take(&self) -> Vec<Vec<u8>> {
+                std::mem::take(&mut *self.bytes.lock().unwrap())
+            }
+        }
+
+        /// A pane that showed `recorded` and the text of the panel it sent last.
+        fn open(recorded: &[u8]) -> (Pane, String) {
+            let p = Pane::new();
+            p.feed(recorded);
+            let text = p.panels().last().and_then(|panel| panel["text"].as_str().map(str::to_string));
+            (p, text.expect("a panel was sent"))
+        }
+
+        fn press(p: &Pane, keys: &Written, key: &str, seen: Option<&str>) -> Result<(), PanelRefusal> {
+            let key = PanelKey::parse(key, seen.map(str::to_string)).expect("a key");
+            p.t.press_panel(&key, keys, p.now.get())
+        }
+
+        fn redraw(p: &Pane) {
+            p.t.output(b"\x1b[?25l", p.now.get());
+        }
+
+        #[test]
+        fn the_panel_is_sent_first_and_then_on_each_change_only() {
+            let p = Pane::new();
+            p.feed(USAGE);
+            let sent = p.panels();
+            assert_eq!(sent.first(), Some(&Value::Null), "first of all");
+            let last = sent.last().expect("the usage panel");
+            assert!(last["text"].as_str().unwrap().starts_with("Settings  Status   Config   Usage   Stats\n"), "{last}");
+            assert_eq!(last["keys"], json!(["left", "right", "close"]));
+            redraw(&p);
+            assert_eq!(p.panels(), Vec::<Value>::new());
+            p.shows(WORKING);
+            assert_eq!(p.panels(), [Value::Null]);
+        }
+
+        #[test]
+        fn no_panel_before_the_first_input_box() {
+            let p = Pane::new();
+            p.shows(LIST);
+            assert_eq!(p.panels(), [Value::Null]);
+            assert_eq!(press(&p, &Written::default(), "close", None), Err(PanelRefusal::NoPanel));
+            p.feed(IDLE);
+            p.shows(LIST);
+            assert_eq!(p.panels().last(), Some(&json!({"text": "Pick one\n❯ a\n  b\nEnter to confirm · Esc to cancel", "keys": ["up", "down", "enter", "close"]})));
+        }
+
+        #[test]
+        fn each_key_writes_its_bytes() {
+            for (key, bytes) in [("up", b"\x1b[A".as_slice()), ("down", b"\x1b[B"), ("left", b"\x1b[D"), ("right", b"\x1b[C"), ("space", b" "), ("enter", b"\r"), ("close", ESC)] {
+                let (p, text) = open(MODEL);
+                let keys = Written::default();
+                assert_eq!(press(&p, &keys, key, Some(&text)), Ok(()), "{key}");
+                assert_eq!(keys.take(), [bytes], "{key}");
+            }
+        }
+
+        #[test]
+        fn a_key_without_a_panel_writes_nothing() {
+            let p = Pane::new();
+            p.feed(IDLE);
+            let keys = Written::default();
+            assert_eq!(press(&p, &keys, "close", None), Err(PanelRefusal::NoPanel));
+            assert_eq!(press(&p, &keys, "enter", Some("Pick one")), Err(PanelRefusal::NoPanel));
+            assert!(keys.take().is_empty());
+        }
+
+        #[test]
+        fn enter_or_space_on_another_panel_than_the_one_seen_is_refused() {
+            let (p, text) = open(MODEL);
+            let keys = Written::default();
+            for key in ["enter", "space"] {
+                assert_eq!(press(&p, &keys, key, Some(&format!("{text}\nmore"))), Err(PanelRefusal::PanelChanged), "{key}");
+            }
+            assert!(keys.take().is_empty());
+        }
+
+        #[test]
+        fn a_second_enter_before_the_first_shows_is_refused() {
+            let (p, text) = open(MODEL);
+            let keys = Written::default();
+            assert_eq!(press(&p, &keys, "enter", Some(&text)), Ok(()));
+            assert_eq!(press(&p, &keys, "enter", Some(&text)), Err(PanelRefusal::PanelChanged));
+            p.wait(PANEL_KEY_SETTLE_MS - 1);
+            assert_eq!(press(&p, &keys, "down", None), Err(PanelRefusal::PanelChanged));
+            p.wait(1);
+            assert_eq!(press(&p, &keys, "enter", Some(&text)), Ok(()));
+            assert_eq!(keys.take(), [b"\r", b"\r"]);
+        }
+
+        #[test]
+        fn enter_waits_for_an_arrow_to_show_but_arrows_do_not() {
+            let (p, text) = open(MODEL);
+            let keys = Written::default();
+            assert_eq!(press(&p, &keys, "down", None), Ok(()));
+            assert_eq!(press(&p, &keys, "down", None), Ok(()));
+            assert_eq!(press(&p, &keys, "enter", Some(&text)), Err(PanelRefusal::PanelChanged));
+            assert_eq!(keys.take(), [b"\x1b[B", b"\x1b[B"]);
+        }
+
+        #[test]
+        fn no_key_goes_while_a_request_waits_or_was_just_asked_for() {
+            let (p, text) = open(MODEL);
+            let (desk, _) = test_support::desk();
+            let desk = Arc::new(desk);
+            p.t.watch_desk(desk.clone());
+            let waiter = desk.open(&test_support::bash("ls"), p.now.get());
+            let keys = Written::default();
+            assert_eq!(press(&p, &keys, "close", None), Err(PanelRefusal::PanelChanged));
+            drop(waiter);
+            desk.withdraw();
+            assert_eq!(press(&p, &keys, "down", None), Ok(()));
+            p.wait(PANEL_KEY_SETTLE_MS);
+            p.tool("PermissionRequest", None, "Bash", json!({"command": "ls"}));
+            assert_eq!(press(&p, &keys, "enter", Some(&text)), Err(PanelRefusal::PanelChanged));
+            p.wait(crate::prompt_gate::REQUEST_WINDOW_MS);
+            assert_eq!(press(&p, &keys, "enter", Some(&text)), Ok(()));
+            assert_eq!(keys.take(), [b"\x1b[B".as_slice(), b"\r"]);
+        }
+
+        #[test]
+        fn an_asking_box_is_never_sent_and_takes_no_key() {
+            let p = Pane::new();
+            p.feed(IDLE);
+            p.panels();
+            p.shows("────────────\r\n  Do you want to proceed?\r\n  ❯ 1. Yes\r\n    2. No\r\n  Esc to cancel");
+            assert_eq!(p.panels(), Vec::<Value>::new());
+            assert_eq!(press(&p, &Written::default(), "close", None), Err(PanelRefusal::PanelChanged));
+        }
+
+        #[test]
+        fn after_a_close_the_panel_counts_as_gone_until_the_next_output() {
+            let (p, _) = open(USAGE);
+            let keys = Written::default();
+            assert_eq!(press(&p, &keys, "close", None), Ok(()));
+            assert_eq!(press(&p, &keys, "close", None), Err(PanelRefusal::NoPanel));
+            redraw(&p);
+            assert_eq!(press(&p, &keys, "close", None), Ok(()));
+            assert_eq!(keys.take(), [ESC, ESC]);
+        }
+
+        /// The spinner of a running turn draws before Claude Code has read the Esc, and a second Esc stops the turn.
+        #[test]
+        fn above_a_live_bar_a_second_close_waits_a_second() {
+            let (p, _) = open(BTW_RUNNING);
+            let keys = Written::default();
+            assert_eq!(press(&p, &keys, "close", None), Ok(()));
+            redraw(&p);
+            p.wait(PANEL_KEY_SETTLE_MS - 1);
+            for key in ["close", "down"] {
+                assert_eq!(press(&p, &keys, key, None), Err(PanelRefusal::NoPanel), "{key}");
+            }
+            p.wait(1);
+            assert_eq!(press(&p, &keys, "close", None), Ok(()));
+            assert_eq!(keys.take(), [ESC, ESC]);
+        }
+
+        /// The fullscreen renderer borders the panel, and the spinner still draws before the Esc is read.
+        #[test]
+        fn in_a_running_turn_a_second_close_waits_a_second_under_a_border_too() {
+            let p = Pane::running();
+            p.feed(BTW);
+            assert!(p.panels().last().is_some_and(|panel| !panel.is_null()), "a panel was sent");
+            let keys = Written::default();
+            assert_eq!(press(&p, &keys, "close", None), Ok(()));
+            redraw(&p);
+            p.wait(PANEL_KEY_SETTLE_MS - 1);
+            assert_eq!(press(&p, &keys, "close", None), Err(PanelRefusal::NoPanel));
+            p.wait(1);
+            assert_eq!(press(&p, &keys, "close", None), Ok(()));
+            assert_eq!(keys.take(), [ESC, ESC]);
+        }
+
+        #[test]
+        fn a_key_that_cannot_be_written_failed() {
+            let (p, _) = open(USAGE);
+            let keys = Written { broken: true, ..Default::default() };
+            assert_eq!(press(&p, &keys, "close", None), Err(PanelRefusal::Failed));
+        }
+
+        #[test]
+        fn keys_typed_in_term_count_as_pressed() {
+            let (p, text) = open(MODEL);
+            p.t.keys_typed(b"\r", p.now.get());
+            let keys = Written::default();
+            assert_eq!(press(&p, &keys, "enter", Some(&text)), Err(PanelRefusal::PanelChanged));
+            assert_eq!(press(&p, &keys, "down", None), Err(PanelRefusal::PanelChanged));
+            let (p, _) = open(BTW_RUNNING);
+            p.t.keys_typed(ESC, p.now.get());
+            redraw(&p);
+            assert_eq!(press(&p, &keys, "close", None), Err(PanelRefusal::NoPanel));
+            assert!(keys.take().is_empty());
+        }
+
+        #[test]
+        fn an_ended_pane_takes_no_key() {
+            let (p, _) = open(USAGE);
+            p.t.exited(Some(0), p.now.get());
+            assert_eq!(press(&p, &Written::default(), "close", None), Err(PanelRefusal::NoPanel));
+        }
+
+        /// Above a live box Claude Code leaves rows of the tab before in the history.
+        #[test]
+        fn another_tab_above_a_live_box_drops_the_rows_of_the_tab_before() {
+            let typed: [Option<&[u8]>; 3] = [None, Some(b"\x1b[C"), Some(b"\x1bOC")];
+            for keys_typed in typed {
+                let p = Pane::new();
+                p.t.resize(60, 7);
+                let rule = "─".repeat(60);
+                p.shows(&format!("\x1b[?25l{rule}\r\n  Tab A\r\n  one\r\n  two\r\n  ←/→ to switch · esc to close\r\n{rule}\r\n❯\r\n{rule}\r\n  ⏸ manual mode on"));
+                let text = |p: &Pane| p.panels().last().map(|panel| panel["text"].clone());
+                assert_eq!(text(&p), Some(json!("Tab A\none\ntwo\n←/→ to switch · esc to close")));
+                match keys_typed {
+                    None => assert_eq!(press(&p, &Written::default(), "right", None), Ok(())),
+                    Some(bytes) => p.t.keys_typed(bytes, p.now.get()),
+                }
+                redraw(&p);
+                assert_eq!(text(&p), Some(json!("one\ntwo\n←/→ to switch · esc to close")), "{keys_typed:?}");
+            }
+        }
+
+        #[test]
+        fn a_resize_drops_the_rows_of_a_tall_panel_that_scrolled_off() {
+            let p = Pane::new();
+            p.feed(IDLE);
+            p.t.resize(60, 6);
+            p.shows("────────────\r\n  Title\r\n  a\r\n  b\r\n  c\r\n  d\r\n  e\r\n  Enter to confirm · Esc to cancel");
+            let text = |p: &Pane| p.panels().last().map(|panel| panel["text"].clone());
+            assert_eq!(text(&p), Some(json!("Title\na\nb\nc\nd\ne\nEnter to confirm · Esc to cancel")));
+            p.t.resize(60, 6);
+            redraw(&p);
+            assert_eq!(text(&p), None, "the same size again");
+            p.t.resize(61, 6);
+            redraw(&p);
+            assert_eq!(text(&p), Some(json!("a\nb\nc\nd\ne\nEnter to confirm · Esc to cancel")));
         }
     }
 

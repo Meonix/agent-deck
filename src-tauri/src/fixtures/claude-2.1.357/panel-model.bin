@@ -1,0 +1,44 @@
+[6n[?9001h[?1004h[m]0;C:\work\xxxxxxxxxxxxxxxxxxxxxxxxxxxxx[?25h]0;claude[?2004h[?2031h[?1004h[<u[>5u[>4;2m]0;Claude Code[?1049h[2J[<u[>5u[>4;2m[?1000h[?1002h[?1003h[?1006h[?2026h[?2026l[K[38;2;215;119;87m
+ ▐[48;2;0;0;0m▛███▛█[m   [1mClaude Code[22m [38;2;168;168;168mv2.1.357[K[38;2;215;119;87m
+▝▜[48;2;0;0;0m█████[49m█▀  [38;2;168;168;168mOpus 5.6 · API Usage Billing[K[38;2;215;119;87m
+ ▝▝   ▝▝   [38;2;168;168;168m~\workxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[K[m
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[100X[38;2;168;168;168m[100C◐ medium · /effort  [38;2;136;136;136m
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[m❯ [7m [27m[K[38;2;136;136;136m
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[m  [38;2;168;168;168m⏸ manual mode on · ? for shortcuts · ← for agents[K[?25l[69C[m]0;✳ Claude Code[>0q[?u]7501;?[?2026h[?2026l[2;1H        [38;2;215;119;87m
+ ▐[38;2;0;0;0m[48;2;215;119;87m▂[3C▂[38;2;215;119;87m[48;2;0;0;0m█[m [38;2;168;168;168m
+·[38;2;215;119;87m▜[48;2;0;0;0m█████[49m█[38;2;168;168;168m·[m[?2026h[?2026l[38;2;168;168;168m~[7C~[m[?2026h[?2026l[38;2;215;119;87m[2;1H ▐[48;2;0;0;0m▟███▟█[49m
+▝▜[48;2;0;0;0m█[3C█[49m█▀
+ ▝▝   ▝▝ [m[?2026h[?2026l[38;2;215;119;87m[48;2;0;0;0m[2;3H▛[3C▛[m[?2026h[?2026l[38;2;0;0;0m[48;2;215;119;87m[2;3H▂[3C▂[m[?2026h[?2026l[38;2;215;119;87m[48;2;0;0;0m[2;3H▛[3C▛[m[?2026h[?2026l[38;2;177;185;249m[32;3H❯ /[1mmodel[22m                      Switch [1mmodel[22m (currently Opus 5.6)[38;2;168;168;168m[33;3H  /auto-mode-setup            Teach auto mode about your environment[34;3H  /effort                     Set the [m[1mmodel[38;2;168;168;168m[22m's effort level[35;3H  /update-config              Change settings: hooks, permissions, environment variables[36;3H  /code-review                Review the current diff or a PR for bugs[m[28C[K[38;2;177;185;249m[38;3H/model[m[7m [27m[40;19H[K[102C[?2026h[?2026l[27;1H▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔[1m[28;3HSelect model[38;2;168;168;168m[22m[29;3HYour pick is the default for new sessions. For other models, use --model.[38;2;177;185;249m[31;3H❯[38;2;168;168;168m[1C1. [38;2;78;186;101mDefault (recommended)[1C✔[38;2;168;168;168m[2CUse the default model (currently [38;2;215;119;87mOpus 5.6[38;2;168;168;168m) · $4/$20 per Mtok[m[32;3H  [38;2;168;168;168m2. [mOpus[21X[38;2;215;119;87m[21COpus 5.6 [38;2;168;168;168m· For complex work and everyday tasks · $4/$20 per Mtok[m[33;3H  [38;2;168;168;168m3. [mFable[20X[38;2;168;168;168m[20CFable[1C5.2 · For[1Cyour toughest chall[2Cges · $8/$40 per Mtok[m[34;3H  [38;2;168;168;168m4. [mSonnet[19X[38;2;168;168;168m[20Connet 5.6 · Most effici[1Cnt for simpler tasks · $2/$10 per Mtok[m[35;3H  [38;2;168;168;168m5. [mHaiku[20X[38;2;168;168;168m[20CHaiku 5.5 · Fa[1Ctest for[1Cquick answers · $0.10/$0.50 per Mtok ($0.50/$2.50 for prompts [m[36;3H[30X[38;2;168;168;168m[30Cover 100k)[K[m
+                                                                                                                          [38;2;215;119;87m◐ [38;2;168;168;168mMedium effort (default) ←/→ to adjust[m
+                                                                                                                        [38;2;168;168;168m[40;3H↑/↓ to navigate · s to use this session only · enter to save · esc to cancel[m

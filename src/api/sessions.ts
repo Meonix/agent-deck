@@ -114,6 +114,13 @@ export type RequestAnswer =
 /** "request_changed": the number is not the waiting request, or the answer does not fit its kind (SRS-FR-165). */
 export type AnswerOutcome = "ok" | "request_changed" | "bad_answer" | "not_found" | "failed";
 
+export const PANEL_KEYS = ["up", "down", "left", "right", "space", "enter", "close"] as const;
+export type PanelKey = (typeof PANEL_KEYS)[number];
+/** The command panel Claude Code draws over its input bar, and the keys it takes in PANEL_KEYS order (SRS-FR-221). */
+export type Panel = { text: string; keys: PanelKey[] };
+/** "changed": another panel than the one seen, or a dialog may be open; "gone": no panel shows. */
+export type PanelOutcome = "taken" | "changed" | "gone" | "failed";
+
 export interface PaneStream {
   onOutput(cb: (bytes: Uint8Array) => void): void;
   onExit(cb: (code: number | null) => void): void;
@@ -126,11 +133,13 @@ export interface PaneStream {
   onInput(cb: (readiness: Readiness) => void): void;
   /** The waiting hook request, null once none waits. */
   onRequest(cb: (request: PaneRequest | null) => void): void;
+  /** The command panel on screen, null once none shows. */
+  onPanel(cb: (panel: Panel | null) => void): void;
   dispose(): void;
 }
 
 /** A shell sends output and its exit, never a status, a session, a chat or an activity. */
-export type ShellStream = Omit<PaneStream, "onStatus" | "onSession" | "onChat" | "onActivity" | "onInput" | "onRequest">;
+export type ShellStream = Omit<PaneStream, "onStatus" | "onSession" | "onChat" | "onActivity" | "onInput" | "onRequest" | "onPanel">;
 
 /** The Home Terminal's shell id; pane ids are UUIDs, so it never names a pane (design D1). */
 export const HOME_SHELL_ID = "home";
@@ -214,6 +223,8 @@ export interface SessionsClient {
   chatImage(paneId: string, toolUseId: string, index: number): Promise<ChatImage>;
   /** Answers request `n` through its held hook; never writes to the terminal (SRS-FR-164). */
   answerRequest(paneId: string, n: number, answer: RequestAnswer): Promise<AnswerOutcome>;
+  /** Presses a key of the command panel; `seen` is the panel text shown, checked for Enter and Space (SRS-FR-221). */
+  pressPanel(paneId: string, key: PanelKey, seen: string): Promise<PanelOutcome>;
 }
 
 type ExitMessage = { exited: number | null };
@@ -322,6 +333,19 @@ function asRequest(value: unknown): { request: PaneRequest | null } | undefined 
 
 const ANSWER_REFUSALS: readonly string[] = ["request_changed", "bad_answer", "not_found"] satisfies AnswerOutcome[];
 
+/** `{panel}` when the message is a panel message of the right shape, else undefined. */
+function asPanel(value: unknown): { panel: Panel | null } | undefined {
+  if (value === null || typeof value !== "object" || !("panel" in value)) return undefined;
+  const p = (value as { panel: unknown }).panel;
+  if (p === null) return { panel: null };
+  if (typeof p !== "object") return undefined;
+  const { text, keys } = p as Record<string, unknown>;
+  const valid = isText(text) && Array.isArray(keys) && keys.every((k) => (PANEL_KEYS as readonly unknown[]).includes(k));
+  return valid ? { panel: { text, keys } as Panel } : undefined;
+}
+
+const PANEL_REFUSALS: Record<string, PanelOutcome> = { no_panel: "gone", panel_changed: "changed" };
+
 const LOCKS: readonly string[] = ["approval", "unrecognized", "ended"] satisfies LockReason[];
 
 function asInput(value: unknown): Readiness | null {
@@ -378,6 +402,7 @@ function createStream(channel: Channel<unknown>): PaneStream {
   const activities = queued<Activity>();
   const inputs = queued<Readiness>();
   const requests = queued<PaneRequest | null>();
+  const panels = queued<Panel | null>();
 
   // The exit waits for queued statuses once a status listener exists: the final status precedes it.
   const deliverExit = () => {
@@ -412,6 +437,8 @@ function createStream(channel: Channel<unknown>): PaneStream {
     if (input) return inputs.push(input);
     const request = asRequest(value);
     if (request) return requests.push(request.request);
+    const panel = asPanel(value);
+    if (panel) return panels.push(panel.panel);
     const exit = asExit(value);
     if (exit) {
       pendingExit = exit;
@@ -443,9 +470,11 @@ function createStream(channel: Channel<unknown>): PaneStream {
     onActivity: activities.on,
     onInput: inputs.on,
     onRequest: requests.on,
+    onPanel: panels.on,
     dispose() {
       inputs.clear();
       requests.clear();
+      panels.clear();
       channel.onmessage = () => {};
       chats.clear();
       activities.clear();
@@ -521,5 +550,10 @@ export const tauriSessionsClient: SessionsClient = {
     invoke<void>("answer_request", { paneId, n, answer }).then(
       (): AnswerOutcome => "ok",
       (e): AnswerOutcome => (typeof e === "string" && ANSWER_REFUSALS.includes(e) ? (e as AnswerOutcome) : "failed"),
+    ),
+  pressPanel: (paneId, key, seen) =>
+    invoke<void>("press_panel", { paneId, key, seen }).then(
+      (): PanelOutcome => "taken",
+      (e): PanelOutcome => (typeof e === "string" ? PANEL_REFUSALS[e] : undefined) ?? "failed",
     ),
 };

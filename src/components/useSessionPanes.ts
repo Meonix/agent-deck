@@ -75,6 +75,7 @@ const freshRun = () => ({
   chat: initialChat,
   activity: null,
   request: null,
+  panel: null,
   graceOver: false,
 });
 
@@ -109,6 +110,7 @@ const SILENT: PaneStream = {
   onActivity() {},
   onInput() {},
   onRequest() {},
+  onPanel() {},
   dispose() {},
 };
 
@@ -241,6 +243,7 @@ export function useSessionPanes(
       stream.onActivity((activity) => update(pane.paneId, () => ({ activity })));
       stream.onInput((input) => update(pane.paneId, () => ({ input })));
       stream.onRequest((request) => update(pane.paneId, () => ({ request })));
+      stream.onPanel((panel) => update(pane.paneId, () => ({ panel })));
       // After `/clear` the pane holds a new session, with no prompt yet.
       stream.onSession((sessionId) =>
         update(pane.paneId, (e) => (e.pane.sessionId === sessionId ? {} : { pane: { ...e.pane, sessionId }, prompted: false })),
@@ -248,7 +251,7 @@ export function useSessionPanes(
       // SRS-FR-083: a normal exit takes its pane along; any other exit, or a failed close, leaves the
       // Stopped Card (SRS-FR-028). It shows in Chat, so a pane on Term goes there, and one on Shell will.
       const stop = (stopped: Partial<Stopped>) =>
-        update(pane.paneId, (e) => ({ stopped: stoppedWith(stopped), view: e.view === "term" ? "chat" : e.view, returnView: "chat" }));
+        update(pane.paneId, (e) => ({ stopped: stoppedWith(stopped), panel: null, view: e.view === "term" ? "chat" : e.view, returnView: "chat" }));
       stream.onExit((code) => {
         if (code !== 0) stop({ at: Date.now(), code });
         else void closePane(pane.paneId).then((closed) => closed || stop({}));

@@ -4,6 +4,8 @@ use std::num::NonZero;
 
 /// Words that only a dialog waiting for the user holds, in lower case: 2.1.332 writes "Esc to cancel".
 const DIALOG_WORDS: [&str; 2] = ["esc to cancel", "would you like to proceed?"];
+/// Enough for the top of a panel taller than the screen.
+const PANEL_HISTORY_ROWS: usize = 200;
 
 pub struct PaneScreen {
     parser: vt100::Parser,
@@ -12,7 +14,7 @@ pub struct PaneScreen {
 impl PaneScreen {
     pub fn new(cols: u16, rows: u16) -> Self {
         PaneScreen {
-            parser: vt100::Parser::new(size(rows), size(cols), 0),
+            parser: vt100::Parser::new(size(rows), size(cols), PANEL_HISTORY_ROWS),
         }
     }
 
@@ -20,8 +22,42 @@ impl PaneScreen {
         self.parser.process(bytes);
     }
 
+    pub fn size(&self) -> (u16, u16) {
+        let (rows, cols) = self.parser.screen().size();
+        (cols.get(), rows.get())
+    }
+
     pub fn resize(&mut self, cols: u16, rows: u16) {
         self.parser.screen_mut().set_size(size(rows), size(cols));
+    }
+
+    /// The rows as drawn, one line each: a wrapped row is not joined to the next.
+    pub fn text(&self) -> String {
+        let rows: Vec<String> = self.rows().into_iter().map(|row| row.text).collect();
+        rows.join("\n").trim_end_matches('\n').to_string()
+    }
+
+    /// Claude Code hides the cursor while a panel or a box has the keys and shows it in its input bar.
+    pub fn cursor_hidden(&self) -> bool {
+        self.parser.screen().hide_cursor()
+    }
+
+    /// The rows that scrolled off the top, oldest first.
+    pub fn scrolled_rows(&mut self) -> Vec<String> {
+        let cols = self.parser.screen().size().1.get();
+        let screen = self.parser.screen_mut();
+        // vt100 clamps the offset to the rows it kept.
+        screen.set_scrollback(usize::MAX);
+        let kept = screen.scrollback();
+        let rows = (1..=kept)
+            .rev()
+            .map(|back| {
+                screen.set_scrollback(back);
+                screen.rows(0, cols).next().unwrap_or_default()
+            })
+            .collect();
+        screen.set_scrollback(0);
+        rows
     }
 
     /// Whether a dialog that waits for the user is on the screen. A narrow pane wraps its words.
@@ -463,6 +499,41 @@ fn recorded(name: &str, cols: u16) -> PaneScreen {
         assert!(!s.bracketed_paste());
         s.feed(b"\x1b[?2004h");
         assert!(s.bracketed_paste());
+    }
+
+    #[test]
+    fn the_cursor_is_hidden_only_between_hide_and_show() {
+        let mut s = PaneScreen::new(20, 5);
+        assert!(!s.cursor_hidden());
+        s.feed(b"\x1b[?25l");
+        assert!(s.cursor_hidden());
+        s.feed(b"\x1b[?25h");
+        assert!(!s.cursor_hidden());
+    }
+
+    #[test]
+    fn rows_that_scrolled_off_are_read_back_and_leave_the_screen_alone() {
+        let mut s = screen(40, 2, "one\n\n  three\nfour\nfive");
+        assert_eq!(s.scrolled_rows(), ["one", "", "  three"]);
+        assert_eq!(s.text(), "four\nfive");
+        assert_eq!(text(&s), "four\nfive");
+    }
+
+    /// In the recorded 2.1.357 fullscreen screens a blank row wraps into the next and pushed its text a row's width right.
+    #[test]
+    fn the_text_keeps_each_row_on_its_own_line() {
+        let s = screen(10, 4, &format!("{}  x\nnext", " ".repeat(10)));
+        assert_eq!(s.text(), "\n  x\nnext");
+    }
+
+    #[test]
+    fn only_the_last_200_scrolled_rows_are_kept() {
+        let mut s = PaneScreen::new(10, 1);
+        for n in 0..=205 {
+            s.feed(format!("\r\n{n}").as_bytes());
+        }
+        let rows = s.scrolled_rows();
+        assert_eq!((rows.len(), rows.last().unwrap().as_str()), (PANEL_HISTORY_ROWS, "204"));
     }
 
     /// A release build aborts on a panic, so no output and no size may cause one.

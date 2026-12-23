@@ -13,6 +13,7 @@ pub mod pane_input;
 mod prompt_file_commands;
 pub mod pane_screen;
 pub mod pane_status;
+pub mod panel;
 pub mod panes;
 pub mod permission;
 pub mod prompt_files;
@@ -126,6 +127,7 @@ pub fn run() {
             pane_commands::pane_interrupt,
             pane_commands::chat_image,
             pane_commands::answer_request,
+            pane_commands::press_panel,
             pane_commands::pane_resize,
             pane_commands::list_commands,
             pane_commands::list_files,

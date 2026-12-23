@@ -520,3 +520,70 @@ describe("answerRequest (SRS-FR-164, SRS-FR-165)", () => {
     await expect(tauriSessionsClient.answerRequest("p1", 3, { plan: "auto" })).resolves.toBe("failed");
   });
 });
+
+describe("panel messages (SRS-FR-221)", () => {
+  const model = { text: "Select model\n❯ 1. Default\n  2. Opus\nEnter to confirm · Esc to exit", keys: ["up", "down", "enter", "close"] };
+  const btw = { text: "/btw 2+2\n  Four\nEsc to close", keys: ["close"] };
+
+  it("queues the panel sent before a listener exists, then delivers later ones and null live", async () => {
+    tauri.invoke.mockImplementation(async () => {
+      send(JSON.stringify({ panel: model }));
+      return opened;
+    });
+    const { stream } = await tauriSessionsClient.open("w1", "Sửa login", 80, 24);
+    const seen: unknown[] = [];
+    stream.onPanel((p) => seen.push(p));
+    expect(seen).toEqual([model]);
+    send({ panel: btw });
+    send({ panel: null });
+    expect(seen).toEqual([model, btw, null]);
+  });
+
+  it("ignores a panel of the wrong shape", async () => {
+    tauri.invoke.mockResolvedValue(opened);
+    const { stream } = await tauriSessionsClient.open("w1", "Sửa login", 80, 24);
+    const seen = vi.fn();
+    stream.onPanel(seen);
+    send({ panel: "x" });
+    send({ panel: { ...model, text: 1 } });
+    send({ panel: { ...model, keys: "close" } });
+    send({ panel: { ...model, keys: ["close", "tab"] } });
+    expect(seen).not.toHaveBeenCalled();
+  });
+
+  it("stops delivering once disposed", async () => {
+    tauri.invoke.mockResolvedValue(opened);
+    const { stream } = await tauriSessionsClient.open("w1", "Sửa login", 80, 24);
+    const seen = vi.fn();
+    stream.onPanel(seen);
+    stream.dispose();
+    send({ panel: model });
+    expect(seen).not.toHaveBeenCalled();
+  });
+});
+
+describe("pressPanel (SRS-FR-221)", () => {
+  it("sends the panel text seen with every key", async () => {
+    tauri.invoke.mockResolvedValue(null);
+    await expect(tauriSessionsClient.pressPanel("p1", "enter", "Select model")).resolves.toBe("taken");
+    await tauriSessionsClient.pressPanel("p1", "space", "Select model");
+    await tauriSessionsClient.pressPanel("p1", "down", "Select model");
+    await tauriSessionsClient.pressPanel("p1", "close", "Select model");
+    expect(tauri.invoke.mock.calls).toEqual([
+      ["press_panel", { paneId: "p1", key: "enter", seen: "Select model" }],
+      ["press_panel", { paneId: "p1", key: "space", seen: "Select model" }],
+      ["press_panel", { paneId: "p1", key: "down", seen: "Select model" }],
+      ["press_panel", { paneId: "p1", key: "close", seen: "Select model" }],
+    ]);
+  });
+
+  it("reads no_panel as gone, panel_changed as changed, and anything else as failed", async () => {
+    tauri.invoke.mockRejectedValueOnce("no_panel").mockRejectedValueOnce("panel_changed");
+    await expect(tauriSessionsClient.pressPanel("p1", "close", "x")).resolves.toBe("gone");
+    await expect(tauriSessionsClient.pressPanel("p1", "enter", "x")).resolves.toBe("changed");
+    for (const code of ["failed", "not_found", "bad_key", new Error("x")]) {
+      tauri.invoke.mockRejectedValueOnce(code);
+      await expect(tauriSessionsClient.pressPanel("p1", "up", "x")).resolves.toBe("failed");
+    }
+  });
+});

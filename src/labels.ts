@@ -1,4 +1,4 @@
-import type { SessionState } from "./api/sessions";
+import type { PanelKey, SessionState } from "./api/sessions";
 import type { CountTone, PillState } from "./components/statusHighlight";
 
 /** RULE-01's title for a session with no prompt yet; a data value the backend also sends. */
@@ -200,9 +200,10 @@ export const labels = {
   trustYes: "Tin cậy",
   trustNo: "Thoát",
   panelGroup: "Bảng của Claude Code",
-  panelUp: "Cuộn lên",
-  panelDown: "Cuộn xuống",
-  panelClose: "Đóng",
+  /** The command panel's keys and why one did not go (SRS-FR-221). */
+  panelKeys: { up: "Cuộn lên", down: "Cuộn xuống", left: "Sang trái", right: "Sang phải", space: "Space", enter: "Enter", close: "Đóng" } satisfies Record<PanelKey, string>,
+  panelChanged: "Bảng vừa đổi, bấm lại.",
+  panelFailed: "Không gửi được phím.",
   requestChanged: "Yêu cầu đã đổi",
   /** The Approval Strip and the cards of a hook request (SRS-FR-163, SRS-FR-166, SRS-FR-167). */
   needsApproval: (n: number, tool: string) => `Cần duyệt #${n} · ${tool}`,

@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import { type AnswerOutcome, type BookEntry, type ChatImage, HOME_SHELL_ID, type RememberedPane, type OpenedPane, type PaneRequest, type PaneStatus, type PaneStream, type Readiness, type SessionsClient } from "../api/sessions";
+import { type AnswerOutcome, type BookEntry, type ChatImage, HOME_SHELL_ID, type Panel, type PanelOutcome, type RememberedPane, type OpenedPane, type PaneRequest, type PaneStatus, type PaneStream, type Readiness, type SessionsClient } from "../api/sessions";
 import type { Activity, ChatMessage } from "../components/chatState";
 import type { ScreenLine } from "../components/TerminalPane";
 import type { TerminalAdapter, TerminalSize } from "../components/TerminalPane";
@@ -79,6 +79,7 @@ export type FakeStream = PaneStream & {
   activity(activity: Activity): void;
   input(readiness: Readiness): void;
   request(request: PaneRequest | null): void;
+  panel(panel: Panel | null): void;
 };
 
 export function fakeStream(): FakeStream {
@@ -90,6 +91,7 @@ export function fakeStream(): FakeStream {
   let activityCb: ((activity: Activity) => void) | null = null;
   let inputCb: ((readiness: Readiness) => void) | null = null;
   let requestCb: ((request: PaneRequest | null) => void) | null = null;
+  let panelCb: ((panel: Panel | null) => void) | null = null;
   return {
     onOutput: (cb) => void (outputCb = cb),
     onExit: (cb) => void (exitCb = cb),
@@ -99,9 +101,11 @@ export function fakeStream(): FakeStream {
     onActivity: (cb) => void (activityCb = cb),
     onInput: (cb) => void (inputCb = cb),
     onRequest: (cb) => void (requestCb = cb),
+    onPanel: (cb) => void (panelCb = cb),
     dispose: vi.fn(() => {
       inputCb = null;
       requestCb = null;
+      panelCb = null;
       sessionCb = null;
       outputCb = null;
       exitCb = null;
@@ -116,6 +120,7 @@ export function fakeStream(): FakeStream {
     activity: (activity) => activityCb?.(activity),
     input: (readiness) => inputCb?.(readiness),
     request: (request) => requestCb?.(request),
+    panel: (panel) => panelCb?.(panel),
     status: (status) => statusCb?.({ since: Date.now(), reason: null, tracked: true, ...status }),
   };
 }
@@ -234,6 +239,7 @@ export function fakeSessions(over: Partial<SessionsClient> & FakeOptions = {}) {
     shellActivity: vi.fn(async () => ({ busy: false, command: null })),
     chatImage: vi.fn(async (): Promise<ChatImage> => ({ ok: false, reason: "not_found" })),
     answerRequest: vi.fn(async (): Promise<AnswerOutcome> => "ok"),
+    pressPanel: vi.fn(async (): Promise<PanelOutcome> => "taken"),
     ...methods,
   };
   return client;

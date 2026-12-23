@@ -20,6 +20,7 @@ use crate::pane_chat::{PaneChat, reported_session, send_unreadable};
 use crate::pane_input::{PaneInput, SystemClock};
 use crate::prompt_gate::Refusal;
 use crate::pane_status::{Keys, StatusOut, StatusTracker, exit_json, now_ms};
+use crate::panel::PanelKey;
 use crate::permission::{Answer, PermissionDesk};
 use crate::panes::{OpenError, PaneId, SessionId, Spawner, Start, close_in_parallel, new_id, resume_id};
 use crate::settings::{Settings, SettingsStore};
@@ -169,19 +170,35 @@ pub async fn answer_request(pane_id: String, n: u64, answer: Value, state: State
         .map_err(|e| e.to_string())?
 }
 
+fn press_panel_on(input: Option<&PaneInput>, key: &str, seen: Option<String>) -> Result<(), String> {
+    let input = input.ok_or("not_found")?;
+    let key = PanelKey::parse(key, seen).ok_or("bad_key")?;
+    input.press_panel(&key).map_err(wire_code)
+}
+
+/// Presses a key of the command panel on the pane's screen; rejects with a code (SRS-FR-221).
+#[tauri::command]
+pub async fn press_panel(pane_id: String, key: String, seen: Option<String>, state: State<'_, AppState>) -> Result<(), String> {
+    let input = state.panes.lock().unwrap().input(&PaneId(pane_id));
+    tauri::async_runtime::spawn_blocking(move || press_panel_on(input.as_deref(), &key, seen))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 fn pane_input(state: &AppState, pane_id: String) -> Result<Arc<PaneInput>, String> {
     let mut panes = state.panes.lock().unwrap();
-    panes.input(&PaneId(pane_id)).ok_or_else(|| refusal_code(Refusal::Ended))
+    panes.input(&PaneId(pane_id)).ok_or_else(|| wire_code(Refusal::Ended))
 }
 
 async fn run_blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T, Refusal> + Send + 'static) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(work)
         .await
         .map_err(|e| e.to_string())?
-        .map_err(refusal_code)
+        .map_err(wire_code)
 }
 
-fn refusal_code(refusal: Refusal) -> String {
+/// The name a refusal goes to the window by.
+fn wire_code(refusal: impl serde::Serialize) -> String {
     serde_json::to_value(refusal).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
 }
 
@@ -1194,6 +1211,7 @@ impl PaneProcess for TrackedProcess {
         if data == b"\x1b" {
             self.tracker.esc_typed(now_ms());
         }
+        self.tracker.keys_typed(data, now_ms());
         self.inner.write(data)
     }
 
@@ -2796,6 +2814,52 @@ mod tests {
             }
             assert_eq!(states(&out).last().unwrap(), "Ready", "round {round}");
         }
+    }
+
+    /// A tracker at the size the usage panel was recorded at, showing it, and the panel's text.
+    fn showing_usage() -> (Arc<StatusTracker>, String) {
+        let out = Outbox::default();
+        let shown = Arc::new(StatusTracker::new("/w".into(), Box::new(out.clone()), (120, 40), 1));
+        for chunk in include_bytes!("fixtures/claude-2.1.357/panel-usage.bin").chunks(256) {
+            shown.output(chunk, now_ms());
+        }
+        let sent = out.0.lock().unwrap().clone();
+        let text = sent.iter().rev().find_map(|json| serde_json::from_str::<Value>(json).ok()?["panel"]["text"].as_str().map(str::to_string));
+        (shown, text.expect("the usage panel"))
+    }
+
+    struct BrokenKeys;
+
+    impl Keys for BrokenKeys {
+        fn write(&self, _bytes: &[u8]) -> io::Result<()> {
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+    }
+
+    #[test]
+    fn press_panel_refuses_with_a_code() {
+        assert_eq!(press_panel_on(None, "close", None), Err("not_found".into()));
+        let (shown, _) = showing_usage();
+        let input = PaneInput::new(shown, Box::new(BrokenKeys), Box::new(SystemClock));
+        assert_eq!(press_panel_on(Some(&input), "tab", None), Err("bad_key".into()));
+        assert_eq!(press_panel_on(Some(&input), "enter", None), Err("bad_key".into()));
+        assert_eq!(press_panel_on(Some(&input), "enter", Some("another panel".into())), Err("panel_changed".into()));
+        assert_eq!(press_panel_on(Some(&input), "close", None), Err("failed".into()));
+        let idle = PaneInput::new(tracker(&Outbox::default()), Box::new(BrokenKeys), Box::new(SystemClock));
+        assert_eq!(press_panel_on(Some(&idle), "close", None), Err("no_panel".into()));
+    }
+
+    #[test]
+    fn an_enter_typed_in_term_holds_back_the_enter_from_chat() {
+        let (shown, text) = showing_usage();
+        let calls: Arc<Mutex<Vec<Call>>> = Arc::default();
+        let mut process = tracked(calls.clone(), shown);
+        process.write(b"\r").unwrap();
+        let input = process.input().unwrap();
+        assert_eq!(press_panel_on(Some(&input), "enter", Some(text)), Err("panel_changed".into()));
+        wait_for(&calls, 1);
+        assert_eq!(*calls.lock().unwrap(), [Call::Write(b"\r".to_vec())]);
+        process.close();
     }
 
     fn tracked(calls: Arc<Mutex<Vec<Call>>>, tracker: Arc<StatusTracker>) -> TrackedProcess {

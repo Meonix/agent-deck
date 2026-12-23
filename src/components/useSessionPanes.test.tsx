@@ -18,6 +18,27 @@ describe("useSessionPanes new panes (SRS-FR-147)", () => {
   });
 });
 
+describe("useSessionPanes command panel (SRS-FR-221)", () => {
+  it("keeps the panel each pane's channel sends, and drops it when the session ends", async () => {
+    const sessions = fakeSessions();
+    const paneArea = { current: null };
+    const { result } = renderHook(() => useSessionPanes(sessions, () => fakeAdapter(), vi.fn(), paneArea));
+    const workspace = { id: "a", name: "a", path: "/a", missing: false };
+    await act(async () => void (await result.current.newSession(workspace, "Sửa login")));
+    await act(async () => void (await result.current.newSession(workspace, "Viết test")));
+    const panel = { text: "/btw 2+2\n  Four\nEsc to close", keys: ["close" as const] };
+
+    act(() => sessions.opened[1].stream.panel(panel));
+    expect(result.current.entries.map((e) => e.panel)).toEqual([null, panel]);
+    act(() => sessions.opened[1].stream.panel(null));
+    expect(result.current.entries[1].panel).toBeNull();
+
+    act(() => sessions.opened[0].stream.panel(panel));
+    act(() => sessions.opened[0].stream.exit(1));
+    expect(result.current.entries[0].panel).toBeNull();
+  });
+});
+
 describe("useSessionPanes chooseView", () => {
   it("cancels a pending shell start on any view other than Shell", async () => {
     let finish: () => void = () => {};

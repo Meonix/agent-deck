@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Workspace, WorkspacesClient } from "./api/workspaces";
 import type { ZoomClient } from "./api/zoom";
 import App from "./App";
-import type { AnswerOutcome, PaneRequest, PaneStatus } from "./api/sessions";
+import type { AnswerOutcome, PaneRequest, PaneStatus, PanelKey } from "./api/sessions";
 import type { ChatItem } from "./components/chatState";
 import type { ScreenLine, TerminalSize } from "./components/TerminalPane";
 import * as claude from "./components/fixtures/claude-screens";
@@ -4587,38 +4587,48 @@ describe("Approval (CR-016)", () => {
     });
   });
 
-  describe("/btw and /usage panel", () => {
+  describe("Command panel (SRS-FR-221)", () => {
     const panel = () => within(pane()).queryByRole("group", { name: labels.panelGroup });
+    const MODEL = { text: "Select model\n❯ 1. Default\n  2. Opus\nEnter to confirm · Esc to exit", keys: ["up", "down", "enter", "close"] as PanelKey[] };
+    const BTW = { text: "/btw 2+2 bằng mấy\n  Bốn\nc to copy · f to fork · Esc to close", keys: ["close"] as PanelKey[] };
+    const presses = (sessions: FakeSessions) => vi.mocked(sessions.pressPanel).mock.calls;
 
-    it("shows the panel Claude Code draws over its box, and closes it with Esc", async () => {
-      const { user, sessions } = await showing(claude.panelBtw, [], { state: "Done" });
-      expect(panel()).toHaveTextContent("Bốn");
+    it("Pick a model: shows the panel the pane channel sends and presses its keys, writing nothing raw (SC-1)", async () => {
+      const { user, sessions, stream } = await showing(claude.idle, [], { state: "Done" });
+      expect(panel()).toBeNull();
+      act(() => stream.panel(MODEL));
+      expect(panel()).toHaveTextContent("2. Opus");
       expect(panel()).toHaveClass("strip");
-      await user.click(within(panel()!).getByRole("button", { name: labels.panelDown }));
-      await user.click(within(panel()!).getByRole("button", { name: labels.panelClose }));
-      expect(writes(sessions)).toEqual(["\x1b[B", "\x1b"]);
+      await user.click(within(panel()!).getByRole("button", { name: labels.panelKeys.down }));
+      await user.click(within(panel()!).getByRole("button", { name: labels.panelKeys.enter }));
+      expect(presses(sessions)).toEqual([
+        ["p1", "down", MODEL.text],
+        ["p1", "enter", MODEL.text],
+      ]);
+      expect(writes(sessions)).toEqual([]);
     });
 
-    it("shows the /btw panel 2.1.332 draws with no border, and a /usage panel taller than the pane", async () => {
-      const { adapters } = await showing(claude.panelBtwLive, [], { state: "Done" });
+    it("Panel while a turn runs: Đóng presses close (SC-2)", async () => {
+      const { user, sessions, stream } = await showing(claude.running, [], { state: "Running" });
+      act(() => stream.panel(BTW));
       expect(panel()).toHaveTextContent("Bốn");
-      act(() => adapters[0].showScreen(claude.panelUsageTall));
-      await frame();
-      expect(panel()).toHaveTextContent("Current session");
-      // A panel taller than the pane starts in the scrollback right over the screen.
-      expect(adapters[0].screen).toHaveBeenCalledWith(200);
+      await user.click(within(panel()!).getByRole("button", { name: labels.panelKeys.close }));
+      expect(presses(sessions)).toEqual([["p1", "close", BTW.text]]);
     });
 
-    it("shows the /btw panel of 2.1.349", async () => {
-      await showing(claude.btw349, [], { state: "Done" });
-      expect(panel()).toHaveTextContent("All done.");
+    it("The panel changed: says so in the card (SC-3)", async () => {
+      const { user, sessions, stream } = await showing(claude.idle, [], { state: "Done" });
+      vi.mocked(sessions.pressPanel).mockResolvedValueOnce("changed");
+      act(() => stream.panel(MODEL));
+      await user.click(within(panel()!).getByRole("button", { name: labels.panelKeys.enter }));
+      expect(await within(panel()!).findByRole("alert")).toHaveTextContent(labels.panelChanged);
     });
 
-    it("goes once the panel leaves the screen", async () => {
-      const { adapters } = await showing(claude.panelUsage, [], { state: "Done" });
-      expect(panel()).toHaveTextContent("Total cost:");
-      act(() => adapters[0].showScreen(claude.idle));
-      await frame();
+    it("goes once the channel says no panel shows", async () => {
+      const { stream } = await showing(claude.idle, [], { state: "Done" });
+      act(() => stream.panel(MODEL));
+      expect(panel()).not.toBeNull();
+      act(() => stream.panel(null));
       expect(panel()).toBeNull();
     });
   });

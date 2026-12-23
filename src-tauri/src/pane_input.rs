@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::pane_screen::InputBox;
+use crate::panel::{PanelKey, PanelRefusal};
 use crate::pane_status::{Keys, STOP_SETTLE_MS, STOP_WATCH_MS, StatusTracker};
 use crate::prompt_gate::{Refusal, normalise};
 
@@ -72,6 +73,11 @@ impl PaneInput {
             }
             self.clock.sleep(ENTER_POLL_MS);
         }
+    }
+
+    /// A key of the command panel, checked against the screen (SRS-FR-221).
+    pub fn press_panel(&self, key: &PanelKey) -> Result<(), PanelRefusal> {
+        self.tracker.press_panel(key, &*self.keys, self.clock.now())
     }
 
     /// Esc to a running turn. The text Claude Code put back into its box, `""` for an empty box, or `None`
