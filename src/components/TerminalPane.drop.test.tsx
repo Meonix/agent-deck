@@ -5,6 +5,7 @@ import { labels } from "../labels";
 import { fakeAdapter, fakeSessions, fakeStream } from "../test/fakes";
 import { initialChat } from "./chatState";
 import { routeDrop } from "./dropTargets";
+import { MAX_ATTACH_MB } from "./attachments";
 import { TerminalPane, type PaneEntry } from "./TerminalPane";
 
 const flush = () => act(async () => {});
@@ -28,6 +29,7 @@ function entry(): PaneEntry {
     activity: null,
     request: null,
     panel: null,
+    suggestion: null,
     shell: null,
     shellFailed: false,
     prompted: false,
@@ -54,7 +56,7 @@ const chips = () => within(screen.getByRole("list", { name: labels.attachments }
 describe("TerminalPane drop target", () => {
   it("copies each dropped path in order: a chip for the saved file, an error chip for too_large", async () => {
     const client = fakeSessions({
-      copyPromptFile: vi.fn((p: string) =>
+      copyPromptFile: vi.fn((_id: string, p: string) =>
         p.endsWith("big.mov") ? Promise.reject("too_large") : Promise.resolve({ path: `/prompt-files/1-0/${p.split("/").pop()}`, name: p.split("/").pop()!, size: 3 }),
       ),
     });
@@ -62,14 +64,14 @@ describe("TerminalPane drop target", () => {
     await flush();
     dropOnPane(["/home/u/a.png", "C:\\v\\big.mov"]);
     await flush();
-    expect(client.copyPromptFile).toHaveBeenNthCalledWith(1, "/home/u/a.png", "p1");
-    expect(client.copyPromptFile).toHaveBeenNthCalledWith(2, "C:\\v\\big.mov", "p1");
-    expect(chips()).toEqual(["a.png · 3 B", `big.mov · ${labels.attachTooLarge}`]);
+    expect(client.copyPromptFile).toHaveBeenNthCalledWith(1, expect.any(String), "/home/u/a.png", "p1", expect.any(Function));
+    expect(client.copyPromptFile).toHaveBeenNthCalledWith(2, expect.any(String), "C:\\v\\big.mov", "p1", expect.any(Function));
+    expect(chips()).toEqual(["a.png · 3 B", `big.mov · ${labels.attachTooLarge(MAX_ATTACH_MB)}`]);
     expect(screen.getByRole("textbox")).toHaveValue("/prompt-files/1-0/a.png ");
   });
 
   it("skips a folder and a vanished file", async () => {
-    const client = fakeSessions({ copyPromptFile: vi.fn((p: string) => Promise.reject(p === "/d" ? "not_a_file" : "not_found")) });
+    const client = fakeSessions({ copyPromptFile: vi.fn((_id: string, p: string) => Promise.reject(p === "/d" ? "not_a_file" : "not_found")) });
     renderRouted(client);
     await flush();
     dropOnPane(["/d", "/gone"]);

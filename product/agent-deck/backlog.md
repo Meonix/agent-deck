@@ -64,7 +64,7 @@ Nguồn: `SRS.md` Baselined v1.26 (2026-12-17), CR-001 thêm mục 9, 10, 11; CR
 | 54 | Chat theo lượt | update-chat-turns | SRS-FR-149, SRS-FR-152, SRS-FR-216, SRS-FR-217, SRS-FR-218, SRS-FR-219, SRS-FR-220, SRS-FR-222 | 48 | Must; CR-027; → /dev-update | archived |
 | 55 | Duyệt quyền và câu hỏi qua hook | update-chat-approval | SRS-FR-163, SRS-FR-164, SRS-FR-165, SRS-FR-166, SRS-FR-167, SRS-FR-168, SRS-FR-223, SRS-FR-224 | 54 | Must; CR-027; → /dev-update; bước đầu là spike A-18 trên Windows và macOS | archived |
 | 56 | Panel lệnh trong Chat | add-command-panels | SRS-FR-221 | 54 | Should; CR-027; → /dev-feature | archived |
-| 57 | Composer: gợi ý, đính kèm, Tab, trích đoạn | update-composer-tools | SRS-FR-158, SRS-FR-159, SRS-FR-160, SRS-FR-161, SRS-FR-210, SRS-FR-211, SRS-FR-212, SRS-FR-213, SRS-FR-214, SRS-FR-215, SRS-FR-253 | 54 | Should; CR-027; → /dev-update | todo |
+| 57 | Composer: gợi ý, đính kèm, Tab, trích đoạn | update-composer-tools | SRS-FR-158, SRS-FR-159, SRS-FR-160, SRS-FR-161, SRS-FR-210, SRS-FR-211, SRS-FR-212, SRS-FR-213, SRS-FR-214, SRS-FR-215, SRS-FR-253 | 54 | Should; CR-027; → /dev-update | archived |
 | 58 | Nháp, lệnh nhanh, nút bước tiếp theo | add-prompt-helpers | SRS-FR-206, SRS-FR-207, SRS-FR-208, SRS-FR-209 | 54 | Should; CR-027; → /dev-feature | todo |
 | 59 | Ghim Claude Code và Cài đặt theo remote | update-settings | SRS-FR-177, SRS-FR-178, SRS-FR-183, SRS-FR-184, SRS-FR-185, SRS-FR-186, SRS-FR-187, SRS-FR-232 | 45 | Should; CR-027; → /dev-update | todo |
 | 60 | Profile Claude | add-claude-profiles | SRS-FR-234, SRS-FR-235, SRS-FR-236, SRS-FR-237, SRS-FR-238, SRS-FR-239, SRS-FR-240, SRS-NFR-015 | 59 | Should; CR-027; → /dev-feature | todo |

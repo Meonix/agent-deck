@@ -7,6 +7,7 @@ import type { Stopped } from "./StoppedCard";
 import { TerminalPane, type PaneEntry } from "./TerminalPane";
 import { labels } from "../labels";
 import { initialChat } from "./chatState";
+import { stubLayout } from "../test/layout";
 
 function entry(adapter: FakeAdapter | null, over: Partial<PaneEntry> = {}): PaneEntry {
   return {
@@ -26,6 +27,7 @@ function entry(adapter: FakeAdapter | null, over: Partial<PaneEntry> = {}): Pane
     activity: null,
     request: null,
     panel: null,
+    suggestion: null,
     shell: null,
     shellFailed: false,
     prompted: false,
@@ -566,5 +568,29 @@ describe("Pane body on the card (CR-020)", () => {
 
   it("exposes the terminal token as bg-term", () => {
     expect(css).toMatch(/--color-term:\s*var\(--oneui-term\)/);
+  });
+});
+
+describe("Trích vào prompt in the pane (SRS-FR-211)", () => {
+  it("adds a selected line of Claude's answer to the Composer after its text, sending nothing", async () => {
+    stubLayout();
+    const chat = { loading: false, unreadable: false, held: {}, items: [
+      { kind: "prompt" as const, key: "u1", text: "sửa lỗi" },
+      { kind: "reply" as const, key: "a1", text: "dùng junction" },
+    ] };
+    const { client } = renderPane(entry(fakeAdapter(), { view: "chat", chat }));
+    const box = screen.getByRole("textbox", { name: labels.composerLabel });
+    const user = userEvent.setup();
+    await user.type(box, "xem lại");
+    const text = screen.getByText("dùng junction").firstChild!;
+    act(() => {
+      document.getSelection()!.setBaseAndExtent(text, 0, text, "dùng junction".length);
+      document.dispatchEvent(new Event("selectionchange"));
+    });
+    await user.click(screen.getByRole("button", { name: labels.quoteSelection }));
+    expect(box).toHaveValue("xem lại\n> dùng junction\n");
+    expect(box).toHaveFocus();
+    expect((box as HTMLTextAreaElement).selectionStart).toBe("xem lại\n> dùng junction\n".length);
+    expect(client.sendPrompt).not.toHaveBeenCalled();
   });
 });

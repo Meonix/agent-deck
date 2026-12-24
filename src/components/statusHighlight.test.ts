@@ -27,6 +27,7 @@ function e(id: string, workspaceId: string, status: Partial<PaneStatus>, session
     activity: null,
     request: null,
     panel: null,
+    suggestion: null,
     shell: null,
     shellFailed: false,
     prompted: false,

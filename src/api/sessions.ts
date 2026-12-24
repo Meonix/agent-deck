@@ -1,4 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { open } from "@tauri-apps/plugin-dialog";
 import type { Activity, ActivityAgent, ChatMessage } from "../components/chatState";
 
 export type OpenedPane = {
@@ -135,11 +136,13 @@ export interface PaneStream {
   onRequest(cb: (request: PaneRequest | null) => void): void;
   /** The command panel on screen, null once none shows. */
   onPanel(cb: (panel: Panel | null) => void): void;
+  /** Claude Code's prompt suggestion in its empty box, null once none shows (SRS-FR-210). */
+  onSuggestion(cb: (text: string | null) => void): void;
   dispose(): void;
 }
 
 /** A shell sends output and its exit, never a status, a session, a chat or an activity. */
-export type ShellStream = Omit<PaneStream, "onStatus" | "onSession" | "onChat" | "onActivity" | "onInput" | "onRequest" | "onPanel">;
+export type ShellStream = Omit<PaneStream, "onStatus" | "onSession" | "onChat" | "onActivity" | "onInput" | "onRequest" | "onPanel" | "onSuggestion">;
 
 /** The Home Terminal's shell id; pane ids are UUIDs, so it never names a pane (design D1). */
 export const HOME_SHELL_ID = "home";
@@ -182,10 +185,18 @@ export interface SessionsClient {
   listCommands(paneId: string): Promise<CommandItem[]>;
   /** The workspace's files for "@"; rejects with "not_found" or "folder_missing". */
   listFiles(paneId: string): Promise<FileList>;
-  /** Stores pasted bytes as a Prompt File; rejects with "too_large" or an io message. */
-  savePromptFile(name: string, bytes: Uint8Array, paneId: string): Promise<SavedFile>;
-  /** Copies a dropped file as a Prompt File; rejects with "too_large", "not_a_file", "not_found" or an io message. */
-  copyPromptFile(path: string, paneId: string): Promise<SavedFile>;
+  /** Starts storing pasted bytes as a Prompt File under the window's `id`; rejects with "too_large" or an io message. */
+  beginPromptFile(id: string, name: string, size: number, paneId: string): Promise<void>;
+  /** Adds one step of the bytes; resolves with the bytes stored so far (SRS-FR-214). */
+  appendPromptFile(id: string, bytes: Uint8Array): Promise<number>;
+  finishPromptFile(id: string): Promise<SavedFile>;
+  /** Copies a dropped or picked file as a Prompt File, telling its progress; rejects with "too_large", "not_a_file",
+   * "not_found", "cancelled" or an io message. */
+  copyPromptFile(id: string, path: string, paneId: string, onProgress: (done: number, total: number) => void): Promise<SavedFile>;
+  /** Stops the attach under `id` and removes what it stored. */
+  cancelPromptFile(id: string): Promise<void>;
+  /** The paths picked in the system file picker, none when it was closed (SRS-FR-161). */
+  pickFiles(): Promise<string[]>;
   /** What clearing would remove: old Prompt Files no open pane uses (SRS-FR-179). */
   promptFilesSummary(): Promise<{ count: number; bytes: number }>;
   /** Deletes them and resolves with the bytes freed (SRS-FR-179, SRS-FR-180). */
@@ -344,6 +355,12 @@ function asPanel(value: unknown): { panel: Panel | null } | undefined {
   return valid ? { panel: { text, keys } as Panel } : undefined;
 }
 
+function asSuggestion(value: unknown): { suggestion: string | null } | undefined {
+  if (value === null || typeof value !== "object" || !("suggestion" in value)) return undefined;
+  const s = (value as { suggestion: unknown }).suggestion;
+  return s === null || typeof s === "string" ? { suggestion: s } : undefined;
+}
+
 const PANEL_REFUSALS: Record<string, PanelOutcome> = { no_panel: "gone", panel_changed: "changed" };
 
 const LOCKS: readonly string[] = ["approval", "unrecognized", "ended"] satisfies LockReason[];
@@ -403,6 +420,7 @@ function createStream(channel: Channel<unknown>): PaneStream {
   const inputs = queued<Readiness>();
   const requests = queued<PaneRequest | null>();
   const panels = queued<Panel | null>();
+  const suggestions = queued<string | null>();
 
   // The exit waits for queued statuses once a status listener exists: the final status precedes it.
   const deliverExit = () => {
@@ -439,6 +457,8 @@ function createStream(channel: Channel<unknown>): PaneStream {
     if (request) return requests.push(request.request);
     const panel = asPanel(value);
     if (panel) return panels.push(panel.panel);
+    const suggestion = asSuggestion(value);
+    if (suggestion) return suggestions.push(suggestion.suggestion);
     const exit = asExit(value);
     if (exit) {
       pendingExit = exit;
@@ -471,10 +491,12 @@ function createStream(channel: Channel<unknown>): PaneStream {
     onInput: inputs.on,
     onRequest: requests.on,
     onPanel: panels.on,
+    onSuggestion: suggestions.on,
     dispose() {
       inputs.clear();
       requests.clear();
       panels.clear();
+      suggestions.clear();
       channel.onmessage = () => {};
       chats.clear();
       activities.clear();
@@ -521,11 +543,19 @@ export const tauriSessionsClient: SessionsClient = {
   reopenPane: (paneId, cols, rows) => startPane("reopen_pane", { paneId, cols, rows }),
   listCommands: (paneId) => invoke<CommandItem[]>("list_commands", { paneId }),
   listFiles: (paneId) => invoke<FileList>("list_files", { paneId }),
-  savePromptFile: (name, bytes, paneId) =>
-    invoke<SavedFile>("save_prompt_file", bytes, {
-      headers: { "x-file-name": encodeURIComponent(name), "x-pane-id": encodeURIComponent(paneId) },
-    }),
-  copyPromptFile: (path, paneId) => invoke<SavedFile>("copy_prompt_file", { path, paneId }),
+  beginPromptFile: (id, name, size, paneId) => invoke<void>("begin_prompt_file", { id, name, size, paneId }),
+  appendPromptFile: (id, bytes) => invoke<number>("append_prompt_file", bytes, { headers: { "x-upload-id": encodeURIComponent(id) } }),
+  finishPromptFile: (id) => invoke<SavedFile>("finish_prompt_file", { id }),
+  copyPromptFile: (id, path, paneId, onProgress) => {
+    const progress = new Channel<{ done: number; total: number }>();
+    progress.onmessage = (p) => onProgress(p.done, p.total);
+    return invoke<SavedFile>("copy_prompt_file", { id, path, paneId, onProgress: progress });
+  },
+  cancelPromptFile: (id) => invoke<void>("cancel_prompt_file", { id }),
+  pickFiles: async () => {
+    const picked = await open({ multiple: true, directory: false });
+    return picked === null ? [] : Array.isArray(picked) ? picked : [picked];
+  },
   promptFilesSummary: () => invoke<{ count: number; bytes: number }>("prompt_files_summary"),
   clearPromptFiles: () => invoke<number>("clear_prompt_files"),
   getSettings: () => invoke<Settings>("get_settings"),

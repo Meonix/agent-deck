@@ -80,9 +80,18 @@ describe("mergeCommands / matchCommands", () => {
     expect(matchCommands([item], "brain")).toEqual([item]);
   });
 
-  it("puts prefix matches before after-colon matches, each sorted", () => {
-    const items = [mk("z:review"), mk("a:review"), mk("review-x"), mk("review")];
-    expect(matchCommands(items, "rev").map((c) => c.name)).toEqual(["review", "review-x", "a:review", "z:review"]);
+  it("puts names starting with the text before names holding it, each sorted (SRS-FR-159)", () => {
+    const items = [mk("z:review"), mk("pr-review"), mk("review-x"), mk("review"), mk("commit")];
+    expect(matchCommands(items, "rev").map((c) => c.name)).toEqual(["review", "review-x", "pr-review", "z:review"]);
+  });
+
+  it("shows at most 8 commands (SRS-FR-159)", () => {
+    const items = Array.from({ length: 20 }, (_, i) => mk(`dev-${String(i).padStart(2, "0")}`));
+    expect(matchCommands(items, "dev")).toHaveLength(8);
+  });
+
+  it("shows nothing when no name holds the text", () => {
+    expect(matchCommands(mergeCommands(BUILTIN_COMMANDS, [commit]), "zzz")).toEqual([]);
   });
 
   it("is case-insensitive", () => {
@@ -90,7 +99,7 @@ describe("mergeCommands / matchCommands", () => {
     expect(matchCommands(items, "COM")).toEqual(items);
   });
 
-  it("returns everything sorted for an empty query", () => {
+  it("returns the first names sorted for an empty query", () => {
     expect(matchCommands([mk("b"), mk("a")], "").map((c) => c.name)).toEqual(["a", "b"]);
   });
 });
@@ -173,6 +182,21 @@ describe("apply", () => {
     const out = apply("Xem lại @src/comp", t, file("src/components/"));
     expect(out.text).toBe("Xem lại @src/components/");
     expect(out.caret).toBe(out.text.length);
+  });
+
+  it("quotes a file whose path holds a space (SRS-FR-160)", () => {
+    const t = { kind: "file" as const, query: "docs/báo", start: 4, end: 13 };
+    const out = apply("xem @docs/báo", t, file("docs/báo cáo.md"));
+    expect(out.text).toBe('xem @"docs/báo cáo.md" ');
+    expect(out.caret).toBe(out.text.length);
+  });
+
+  it("quotes a folder whose path holds a space and ends the word (SRS-FR-160)", () => {
+    const t = { kind: "file" as const, query: "docs/báo", start: 0, end: 9 };
+    const out = apply("@docs/báo", t, file("docs/báo cáo/"));
+    expect(out.text).toBe('@"docs/báo cáo/" ');
+    expect(out.caret).toBe(out.text.length);
+    expect(trigger(out.text, out.caret)).toBeNull();
   });
 
   it("replaces the rest of the word and keeps existing whitespace", () => {

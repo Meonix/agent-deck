@@ -73,6 +73,8 @@ struct Tracked {
     desk: Option<Arc<PermissionDesk>>,
     /// The command panel the window was told last (SRS-FR-221).
     panel_sent: Option<Option<String>>,
+    /// The prompt suggestion the window was told last (SRS-FR-210).
+    suggestion_sent: Option<Option<String>>,
     /// The input box has shown once; before that a box on screen belongs to the start of Claude Code.
     bar_seen: bool,
     panel_key: Option<SentPanelKey>,
@@ -229,6 +231,7 @@ impl StatusTracker {
                 stop_back_at: None,
                 desk: None,
                 panel_sent: None,
+                suggestion_sent: None,
                 bar_seen: false,
                 panel_key: None,
                 panel_top: PanelTop::default(),
@@ -281,6 +284,7 @@ impl StatusTracker {
         }
         self.send_input(&mut inner);
         self.send_panel(&mut inner);
+        self.send_suggestion(&mut inner);
         let dialog = (!was_gone && inner.dialogs.leaving()).then_some(DIALOG_GONE_MS);
         dialog.into_iter().chain(settle).min()
     }
@@ -535,6 +539,14 @@ impl StatusTracker {
         }
     }
 
+    fn send_suggestion(&self, inner: &mut Tracked) {
+        let now = inner.screen.suggestion();
+        if inner.suggestion_sent.as_ref() != Some(&now) {
+            self.out.send_json(serde_json::json!({ "suggestion": now }).to_string());
+            inner.suggestion_sent = Some(now);
+        }
+    }
+
     fn send(&self, inner: &Tracked) {
         self.out
             .send_json(status_json(inner.machine.current(), inner.tracked));
@@ -614,6 +626,7 @@ mod tests {
         background: Cell<bool>,
         inputs: std::cell::RefCell<Vec<Value>>,
         panels: std::cell::RefCell<Vec<Value>>,
+        suggestions: std::cell::RefCell<Vec<Value>>,
     }
 
     impl Pane {
@@ -626,6 +639,7 @@ mod tests {
                 background: Cell::new(false),
                 inputs: Default::default(),
                 panels: Default::default(),
+                suggestions: Default::default(),
             }
         }
 
@@ -694,10 +708,17 @@ mod tests {
         fn take(&self) -> Vec<Value> {
             let sent: Vec<Value> = self.out.0.lock().unwrap().drain(..).map(|s| serde_json::from_str(&s).unwrap()).collect();
             let (inputs, rest): (Vec<Value>, Vec<Value>) = sent.into_iter().partition(|m: &Value| m.get("input").is_some());
-            let (panels, rest) = rest.into_iter().partition(|m: &Value| m.get("panel").is_some());
+            let (panels, rest): (Vec<Value>, Vec<Value>) = rest.into_iter().partition(|m: &Value| m.get("panel").is_some());
+            let (suggestions, rest) = rest.into_iter().partition(|m: &Value| m.get("suggestion").is_some());
             self.inputs.borrow_mut().extend::<Vec<Value>>(inputs);
             self.panels.borrow_mut().extend::<Vec<Value>>(panels);
+            self.suggestions.borrow_mut().extend::<Vec<Value>>(suggestions);
             rest
+        }
+
+        fn suggestions(&self) -> Vec<Value> {
+            self.take();
+            self.suggestions.borrow_mut().drain(..).map(|m| m["suggestion"].clone()).collect()
         }
 
         fn panels(&self) -> Vec<Value> {
@@ -728,6 +749,19 @@ mod tests {
 
     fn edit_main() -> Value {
         json!({"file_path": "/work/proj/src/main.rs", "old_string": "a", "new_string": "b"})
+    }
+
+    #[test]
+    fn the_suggestion_is_sent_on_each_change_only() {
+        let rule = "─".repeat(120);
+        let screen = |input: &str| format!("● Done.\r\n{rule}\r\n{input}\r\n{rule}\r\n  ⏸ manual mode on");
+        let p = Pane::new();
+        p.shows(&screen("❯ \x1b[2mrun the tests\x1b[0m"));
+        assert_eq!(p.suggestions(), [json!("run the tests")]);
+        p.shows(&screen("❯ \x1b[2mrun the tests\x1b[0m"));
+        assert_eq!(p.suggestions(), Vec::<Value>::new());
+        p.shows(&screen("❯ \x1b[2mTry \"fix lint errors\"\x1b[0m"));
+        assert_eq!(p.suggestions(), [Value::Null]);
     }
 
     #[test]

@@ -183,8 +183,19 @@ export const labels = {
   composerTooLong: "Prompt quá 64 KB",
   composerControlCharacter: "Prompt có ký tự điều khiển — xoá đi rồi gửi lại",
   attachments: "File đính kèm",
-  attachTooLarge: "File lớn hơn 50 MB",
+  attachTooLarge: (mb: number) => `File lớn hơn ${mb} MB`,
   removeAttachment: (name: string) => `Bỏ ${name}`,
+  /** Opens the system file picker (SRS-FR-161). */
+  attachFile: "Đính kèm file",
+  /** Stops an attach in progress (SRS-FR-214). */
+  cancelAttach: "Huỷ",
+  cancelAttachOf: (name: string) => `Huỷ đính kèm ${name}`,
+  /** Puts Claude Code's prompt suggestion in the Composer (SRS-FR-210). */
+  takeSuggestion: "Lấy gợi ý (Tab)",
+  /** Empties the Composer and drops its files (SRS-FR-212). */
+  clearPrompt: "Xoá prompt",
+  /** Adds the selected text of Claude's answer to the Composer as a quote (SRS-FR-211). */
+  quoteSelection: "Trích vào prompt",
   menuCommands: "Lệnh",
   menuFiles: (folder: string) => `File trong ${folder}`,
   tagSkill: "skill",

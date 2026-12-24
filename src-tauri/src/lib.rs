@@ -99,7 +99,9 @@ pub fn run() {
                 watchdog: Mutex::new(watchdog::Watchdog::new()),
                 prompt_owners: Mutex::new(Default::default()),
             });
+            app.manage(prompt_file_commands::Uploads::default());
             diag_commands::start_sampler(app.handle().clone());
+            prompt_file_commands::start_expiry(app.handle().clone());
             Ok(())
         })
         .on_page_load(|webview, payload| {
@@ -131,8 +133,11 @@ pub fn run() {
             pane_commands::pane_resize,
             pane_commands::list_commands,
             pane_commands::list_files,
-            prompt_file_commands::save_prompt_file,
+            prompt_file_commands::begin_prompt_file,
+            prompt_file_commands::append_prompt_file,
+            prompt_file_commands::finish_prompt_file,
             prompt_file_commands::copy_prompt_file,
+            prompt_file_commands::cancel_prompt_file,
             prompt_file_commands::prompt_files_summary,
             prompt_file_commands::clear_prompt_files,
             pane_commands::close_pane,

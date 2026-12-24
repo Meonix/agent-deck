@@ -13,6 +13,7 @@ import { PlanCard } from "./PlanCard";
 import { QuestionCard, type QuestionKeys } from "./QuestionCard";
 import { useDialog } from "./useDialog";
 import { PanelCard } from "./PanelCard";
+import { QuoteButton } from "./QuoteButton";
 import { ICON } from "./icon";
 import { mayTakeFocus } from "./paneFocus";
 import { ShellArea, ShellFailure } from "./PaneShell";
@@ -20,8 +21,8 @@ import { hasHistory, hasSession, type MaximizedBadge, needsUser, shownState } fr
 import { type Mark, RoundMark, tone } from "./statusTone";
 import { type Stopped, StoppedCard } from "./StoppedCard";
 import { registerDropTarget } from "./dropTargets";
-import { type AttachResult, rejectedAttach } from "./attachments";
 import { useComposer } from "./useComposer";
+import { promptHistory } from "./composerLogic";
 import { ViewLayer } from "./ViewLayer";
 import { type PaneView, ViewSwitch } from "./ViewSwitch";
 
@@ -40,14 +41,6 @@ function headerLayout(width: number): HeaderLayout {
   // A width of 0 means not laid out yet, not narrow.
   if (width <= 0 || width >= TWO_LINE_HEADER_PX) return "one-line";
   return width < COMPACT_HEADER_PX ? "compact" : "two-lines";
-}
-
-async function copyDropped(client: SessionsClient, paneId: string, path: string): Promise<AttachResult | null> {
-  try {
-    return await client.copyPromptFile(path, paneId);
-  } catch (reason) {
-    return rejectedAttach(path.split(/[/\\]/).pop() ?? path, reason);
-  }
 }
 
 export type TerminalSize = { cols: number; rows: number };
@@ -100,6 +93,8 @@ export type PaneEntry = {
   request: PaneRequest | null;
   /** The command panel on the session's screen (SRS-FR-221). */
   panel: Panel | null;
+  /** Claude Code's prompt suggestion in its empty box (SRS-FR-210). */
+  suggestion: string | null;
   /** The session name; Claude Code's own title never replaces it (RULE-01). */
   name: string;
   /** The wait for a first status is over; set once, never cleared. */
@@ -169,7 +164,7 @@ export function TerminalPane({
   onReopen,
   onDrop,
 }: Props) {
-  const { pane, workspaceName, adapter, openedSize, stopped, status, input, name, graceOver, shell, shellFailed, view, chat, activity, request, panel, sentPrompts } = entry;
+  const { pane, workspaceName, adapter, openedSize, stopped, status, input, name, graceOver, shell, shellFailed, view, chat, activity, request, panel, suggestion, sentPrompts } = entry;
   const ended = stopped !== null;
   const paneId = pane.paneId;
   const body = useRef<HTMLDivElement>(null);
@@ -282,14 +277,15 @@ export function TerminalPane({
     for (let i = sentPrompts.length - 1; i >= 0; i--) if (!isSideCommand(sentPrompts[i])) return sentPrompts[i];
     return null;
   }, [chat.items, sentPrompts]);
-  const composerState = useComposer({ paneId, adapter, state, input, client, sentPrompts, onSent: (prompt) => onSent(paneId, prompt), inputRef: composer, lastPrompt });
+  const history = useMemo(() => promptHistory(chat.items), [chat.items]);
+  const composerState = useComposer({ paneId, adapter, state, input, client, history, onSent: (prompt) => onSent(paneId, prompt), inputRef: composer, lastPrompt });
   const dialog = useDialog({ paneId, adapter, status, ended, chat, client, request });
   const asked = dialog.request?.kind === "question" ? dialog.request : null;
   const loadImage = useCallback((toolUseId: string, index: number) => client.chatImage(paneId, toolUseId, index), [client, paneId]);
 
-  // attach is a new function each render; the registration reads the latest through a ref.
-  const attachRef = useRef(composerState.attach);
-  attachRef.current = composerState.attach;
+  // attachPaths is a new function each render; the registration reads the latest through a ref.
+  const attachRef = useRef(composerState.attachPaths);
+  attachRef.current = composerState.attachPaths;
   const chooseViewRef = useRef(onChooseView);
   chooseViewRef.current = onChooseView;
   useEffect(
@@ -297,7 +293,7 @@ export function TerminalPane({
       registerDropTarget(paneId, (paths) => {
         // The Composer sits in the Chat layer, inert while hidden; the switch is queued before any copy settles.
         chooseViewRef.current(paneId, "chat");
-        void Promise.all(paths.map((path) => copyDropped(client, paneId, path))).then((results) => attachRef.current(results.filter((r) => r !== null)));
+        attachRef.current(paths);
       }),
     [paneId, client],
   );
@@ -489,9 +485,11 @@ export function TerminalPane({
                 )}
               </div>
               {panel && <PanelCard panel={panel} paneId={paneId} client={client} />}
+              <QuoteButton onQuote={composerState.onQuote} />
               <Composer
                 paneId={paneId}
                 inputRef={composer}
+                suggestion={suggestion}
                 textSize={textSize}
                 onEnterQuestion={dialog.question || asked ? () => questionKeys.current?.enter() : undefined}
                 context={activity?.context ?? null}

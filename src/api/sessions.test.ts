@@ -13,6 +13,8 @@ const tauri = vi.hoisted(() => {
 });
 
 vi.mock("@tauri-apps/api/core", () => ({ Channel: tauri.FakeChannel, invoke: tauri.invoke }));
+const dialog = vi.hoisted(() => ({ open: vi.fn() }));
+vi.mock("@tauri-apps/plugin-dialog", () => dialog);
 
 import { tauriSessionsClient } from "./sessions";
 
@@ -202,20 +204,43 @@ describe("tauriSessionsClient (5.1)", () => {
     ]);
   });
 
-  it("sends pasted bytes raw with the encoded name in a header, and maps copyPromptFile", async () => {
+  it("stores pasted bytes in steps under the window's id (SRS-FR-214)", async () => {
     const saved = { path: "/s/1-0/a.png", name: "a.png", size: 3 };
     tauri.invoke.mockResolvedValue(saved);
     const data = new Uint8Array([1, 2, 3]);
-    await expect(tauriSessionsClient.savePromptFile("ảnh chụp.png", data, "p1")).resolves.toEqual(saved);
-    await tauriSessionsClient.copyPromptFile("/Users/me/a.png", "p1");
+    await tauriSessionsClient.beginPromptFile("u 1", "ảnh chụp.png", 3, "p1");
+    await tauriSessionsClient.appendPromptFile("u 1", data);
+    await expect(tauriSessionsClient.finishPromptFile("u 1")).resolves.toEqual(saved);
+    await tauriSessionsClient.cancelPromptFile("u 1");
     await tauriSessionsClient.promptFilesSummary();
     await tauriSessionsClient.clearPromptFiles();
     expect(tauri.invoke.mock.calls).toEqual([
-      ["save_prompt_file", data, { headers: { "x-file-name": "%E1%BA%A3nh%20ch%E1%BB%A5p.png", "x-pane-id": "p1" } }],
-      ["copy_prompt_file", { path: "/Users/me/a.png", paneId: "p1" }],
+      ["begin_prompt_file", { id: "u 1", name: "ảnh chụp.png", size: 3, paneId: "p1" }],
+      ["append_prompt_file", data, { headers: { "x-upload-id": "u%201" } }],
+      ["finish_prompt_file", { id: "u 1" }],
+      ["cancel_prompt_file", { id: "u 1" }],
       ["prompt_files_summary"],
       ["clear_prompt_files"],
     ]);
+  });
+
+  it("copies a path with its progress on a channel (SRS-FR-214)", async () => {
+    const seen: [number, number][] = [];
+    tauri.invoke.mockImplementation(async (_cmd: string, args: { onProgress: unknown }) => {
+      expect(args.onProgress).toBe(tauri.FakeChannel.last);
+      send({ done: 4, total: 10 });
+      return { path: "/s/1-0/a.png", name: "a.png", size: 10 };
+    });
+    await tauriSessionsClient.copyPromptFile("c1", "/Users/me/a.png", "p1", (done, total) => seen.push([done, total]));
+    expect(tauri.invoke).toHaveBeenCalledWith("copy_prompt_file", { id: "c1", path: "/Users/me/a.png", paneId: "p1", onProgress: tauri.FakeChannel.last });
+    expect(seen).toEqual([[4, 10]]);
+  });
+
+  it("picks files through the system dialog, none when it is closed (SRS-FR-161)", async () => {
+    dialog.open.mockResolvedValueOnce(["/a.txt", "/b.png"]).mockResolvedValueOnce(null);
+    await expect(tauriSessionsClient.pickFiles()).resolves.toEqual(["/a.txt", "/b.png"]);
+    await expect(tauriSessionsClient.pickFiles()).resolves.toEqual([]);
+    expect(dialog.open).toHaveBeenCalledWith({ multiple: true, directory: false });
   });
 
   it("maps the settings and Claude Code version calls to their commands", async () => {
@@ -559,6 +584,21 @@ describe("panel messages (SRS-FR-221)", () => {
     stream.dispose();
     send({ panel: model });
     expect(seen).not.toHaveBeenCalled();
+  });
+});
+
+describe("onSuggestion (SRS-FR-210)", () => {
+  it("queues the suggestion sent before a listener exists, then delivers later ones and null", async () => {
+    tauri.invoke.mockImplementation(async () => {
+      send(JSON.stringify({ suggestion: "run the tests" }));
+      return opened;
+    });
+    const { stream } = await tauriSessionsClient.open("w1", "Sửa login", 80, 24);
+    const seen: unknown[] = [];
+    stream.onSuggestion((s) => seen.push(s));
+    send({ suggestion: null });
+    send({ suggestion: 3 });
+    expect(seen).toEqual(["run the tests", null]);
   });
 });
 

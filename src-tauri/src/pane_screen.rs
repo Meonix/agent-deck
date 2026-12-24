@@ -105,19 +105,10 @@ impl PaneScreen {
     /// Claude Code's input box: the last `❯` row right under a `─` rule, its continuation rows indented two
     /// spaces, closed by a second rule.
     pub fn input_box(&self) -> InputBox {
-        let rows = self.rows();
-        let cols = self.parser.screen().size().1.get();
-        let is_rule = |row: &Row| is_rule(&row.text, cols);
-        let Some(prompt) = (1..rows.len()).rev().find(|&at| is_prompt_row(&rows[at].text) && is_rule(&rows[at - 1])) else {
+        let Some(lines) = self.box_rows() else {
             return InputBox::Missing;
         };
-        let close = (prompt + 1..rows.len()).find(|&at| !(rows[at].text.is_empty() || rows[at].text.starts_with("  ")));
-        if !close.is_some_and(|at| is_rule(&rows[at])) {
-            return InputBox::Missing;
-        }
-        let lines = &rows[prompt..close.unwrap_or(rows.len())];
-        let typed = |row: &Row, skip: usize| row.text.chars().zip(&row.dim).skip(skip).any(|(c, &dim)| !c.is_whitespace() && !dim);
-        if !typed(&lines[0], 1) && !lines[1..].iter().any(|row| typed(row, 0)) {
+        if is_empty_box(&lines) {
             return InputBox::Empty;
         }
         let first = lines[0].text.trim_start_matches('❯');
@@ -125,6 +116,31 @@ impl PaneScreen {
         let rest = lines[1..].iter().map(|row| row.text.strip_prefix("  ").unwrap_or(&row.text));
         let text = std::iter::once(first).chain(rest).map(str::trim_end).collect::<Vec<_>>().join("\n");
         InputBox::Text(text.trim_end_matches('\n').to_string())
+    }
+
+    /// The prompt suggestion Claude Code draws dim in its empty one-row box (SRS-FR-210). The `Try "…"`
+    /// placeholder is drawn the same way, so it is told apart by its wording.
+    pub fn suggestion(&self) -> Option<String> {
+        let lines = self.box_rows()?;
+        if lines.len() != 1 || !is_empty_box(&lines) {
+            return None;
+        }
+        let text = lines[0].text.trim_start_matches('❯').trim();
+        (!text.is_empty() && !text.starts_with("Try \"")).then(|| text.to_string())
+    }
+
+    /// The rows of the input box, from its `❯` row to the row above its closing rule.
+    fn box_rows(&self) -> Option<Vec<Row>> {
+        let mut rows = self.rows();
+        let cols = self.parser.screen().size().1.get();
+        let is_rule = |row: &Row| is_rule(&row.text, cols);
+        let prompt = (1..rows.len()).rev().find(|&at| is_prompt_row(&rows[at].text) && is_rule(&rows[at - 1]))?;
+        let close = (prompt + 1..rows.len()).find(|&at| !(rows[at].text.is_empty() || rows[at].text.starts_with("  ")))?;
+        if !is_rule(&rows[close]) {
+            return None;
+        }
+        rows.truncate(close);
+        Some(rows.split_off(prompt))
     }
 
     /// A turn runs: its footer offers to interrupt it, or its progress line sits above the input box.
@@ -184,6 +200,12 @@ impl PaneScreen {
             })
             .collect()
     }
+}
+
+/// Nothing but dim text or blanks after the `❯`.
+fn is_empty_box(lines: &[Row]) -> bool {
+    let typed = |row: &Row, skip: usize| row.text.chars().zip(&row.dim).skip(skip).any(|(c, &dim)| !c.is_whitespace() && !dim);
+    !typed(&lines[0], 1) && !lines[1..].iter().any(|row| typed(row, 0))
 }
 
 /// A rule at least half the screen wide: the input box spans it.
@@ -426,6 +448,30 @@ fn recorded(name: &str, cols: u16) -> PaneScreen {
         assert_eq!(s.input_box(), InputBox::Empty);
         let s = boxed("● Done.", "❯ \x1b[2mTry\x1b[0m fix");
         assert_eq!(s.input_box(), text_box("Try fix"));
+    }
+
+    #[test]
+    fn a_dim_suggestion_in_an_empty_box_is_read() {
+        let s = boxed("● Done.", "❯ \x1b[2mrun the tests\x1b[0m");
+        assert_eq!(s.suggestion(), Some("run the tests".to_string()));
+        let s = boxed("● Done.", "❯\u{a0}\x1b[2m/dev-bug sửa phía app\x1b[0m");
+        assert_eq!(s.suggestion(), Some("/dev-bug sửa phía app".to_string()));
+    }
+
+    #[test]
+    fn placeholder_typed_text_and_tall_boxes_hold_no_suggestion() {
+        for input in [
+            "❯ \x1b[2mTry \"fix lint errors\"\x1b[0m",
+            "❯ hello",
+            "❯ \x1b[2mrun\x1b[0m the tests",
+            "❯ ",
+            "❯ \x1b[2m2. run the tests\x1b[0m",
+            "❯ \x1b[2mrun\x1b[0m\n  \x1b[2mthe tests\x1b[0m",
+        ] {
+            assert_eq!(boxed("● Done.", input).suggestion(), None, "{input:?}");
+        }
+        assert_eq!(recorded("permission", 120).suggestion(), None);
+        assert_eq!(recorded("typed", 120).suggestion(), None);
     }
 
     #[test]

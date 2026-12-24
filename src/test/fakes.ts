@@ -80,6 +80,7 @@ export type FakeStream = PaneStream & {
   input(readiness: Readiness): void;
   request(request: PaneRequest | null): void;
   panel(panel: Panel | null): void;
+  suggestion(text: string | null): void;
 };
 
 export function fakeStream(): FakeStream {
@@ -92,6 +93,7 @@ export function fakeStream(): FakeStream {
   let inputCb: ((readiness: Readiness) => void) | null = null;
   let requestCb: ((request: PaneRequest | null) => void) | null = null;
   let panelCb: ((panel: Panel | null) => void) | null = null;
+  let suggestionCb: ((text: string | null) => void) | null = null;
   return {
     onOutput: (cb) => void (outputCb = cb),
     onExit: (cb) => void (exitCb = cb),
@@ -102,7 +104,9 @@ export function fakeStream(): FakeStream {
     onInput: (cb) => void (inputCb = cb),
     onRequest: (cb) => void (requestCb = cb),
     onPanel: (cb) => void (panelCb = cb),
+    onSuggestion: (cb) => void (suggestionCb = cb),
     dispose: vi.fn(() => {
+      suggestionCb = null;
       inputCb = null;
       requestCb = null;
       panelCb = null;
@@ -121,6 +125,7 @@ export function fakeStream(): FakeStream {
     input: (readiness) => inputCb?.(readiness),
     request: (request) => requestCb?.(request),
     panel: (panel) => panelCb?.(panel),
+    suggestion: (text) => suggestionCb?.(text),
     status: (status) => statusCb?.({ since: Date.now(), reason: null, tracked: true, ...status }),
   };
 }
@@ -149,6 +154,7 @@ export function bookEntry(id: string, over: Partial<BookEntry> = {}): BookEntry 
 }
 
 export function fakeSessions(over: Partial<SessionsClient> & FakeOptions = {}) {
+  const staged = new Map<string, { name: string; size: number }>();
   const { started = true, names = ["Fix login"], book = [], codeMode = true, ...methods } = over;
   let next = book.length;
   /** A stream whose exits, prompts and session changes reach the book, as they do in the backend. */
@@ -213,8 +219,23 @@ export function fakeSessions(over: Partial<SessionsClient> & FakeOptions = {}) {
     close: vi.fn(async (paneId: string) => void (client.book = client.book.filter((e) => e.id !== paneId))),
     listCommands: vi.fn(async () => []),
     listFiles: vi.fn(async () => ({ folder: "", entries: [] })),
-    savePromptFile: vi.fn(async (name: string, bytes: Uint8Array) => ({ path: `/prompt-files/1-0/${name}`, name, size: bytes.length })),
-    copyPromptFile: vi.fn(async (path: string) => ({ path: `/prompt-files/1-0/${path.split("/").pop()}`, name: path.split("/").pop() ?? "file", size: 1 })),
+    beginPromptFile: vi.fn(async (id: string, name: string) => void staged.set(id, { name, size: 0 })),
+    appendPromptFile: vi.fn(async (id: string, bytes: Uint8Array) => {
+      const file = staged.get(id)!;
+      file.size += bytes.length;
+      return file.size;
+    }),
+    finishPromptFile: vi.fn(async (id: string) => {
+      const { name, size } = staged.get(id)!;
+      return { path: `/prompt-files/1-0/${name}`, name, size };
+    }),
+    copyPromptFile: vi.fn(async (_id: string, path: string, _paneId: string, onProgress: (done: number, total: number) => void) => {
+      const name = path.split(/[/\\]/).pop() ?? "file";
+      onProgress(1, 1);
+      return { path: `/prompt-files/1-0/${name}`, name, size: 1 };
+    }),
+    cancelPromptFile: vi.fn(async () => {}),
+    pickFiles: vi.fn(async (): Promise<string[]> => []),
     promptFilesSummary: vi.fn(async () => ({ count: 0, bytes: 0 })),
     clearPromptFiles: vi.fn(async () => 0),
     getSettings: vi.fn(async () => ({ version: 1, permissionMode: "auto" as const, codeMode: true, codeModeSessions: [] })),

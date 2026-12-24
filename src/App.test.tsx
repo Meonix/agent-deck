@@ -3853,27 +3853,45 @@ describe("Composer (CR-016)", () => {
     expect(composer()).toHaveValue("làm cái này /compact ");
   });
 
-  it("recalls with ↑ only the prompts sent from that pane (SC-5, SRS-FR-158)", async () => {
-    const { user, sessions } = await ready(2);
-    await user.type(composer("p1"), "chạy lại test{Enter}");
-    expect(sessions.sendPrompt).toHaveBeenCalledWith("p1", "chạy lại test");
-    await vi.waitFor(() => expect(composer("p1")).toHaveValue(""));
-
+  it("recalls with ↑ the prompts of the session's conversation, newest first (SC-1, SRS-FR-158)", async () => {
+    stubLayout();
+    const { user, stream } = await ready(2);
+    const prompt = (key: string, text: string) => ({ kind: "prompt" as const, key, text });
+    act(() => stream.chat({ reset: true, items: [prompt("u0", "một"), prompt("u1", "hai"), prompt("u2", "ba")] }));
+    await user.click(composer("p1"));
     await user.keyboard("{ArrowUp}");
-    expect(composer("p1")).toHaveValue("chạy lại test");
-    await user.click(composer("p2"));
+    expect(composer("p1")).toHaveValue("ba");
     await user.keyboard("{ArrowUp}");
-    expect(composer("p2")).toHaveValue("");
+    expect(composer("p1")).toHaveValue("hai");
+    await user.keyboard("{ArrowDown}");
+    expect(composer("p1")).toHaveValue("ba");
+    await user.keyboard("{ArrowDown}");
+    expect(composer("p1")).toHaveValue("");
   });
 
-  it("walks back to older prompts", async () => {
-    const { user } = await ready();
-    await user.type(composer(), "một{Enter}");
-    await vi.waitFor(() => expect(composer()).toHaveValue(""));
-    await user.type(composer(), "hai{Enter}");
-    await vi.waitFor(() => expect(composer()).toHaveValue(""));
+  it("offers Claude Code's suggestion in the pane's empty Composer and takes it with Tab (SC-8, SRS-FR-210)", async () => {
+    const { user, stream, sessions } = await ready();
+    act(() => stream.suggestion("run the tests"));
+    expect(composer()).toHaveAttribute("placeholder", "run the tests");
+    await user.click(composer());
+    await user.keyboard("{Tab}");
+    expect(composer()).toHaveValue("run the tests");
+    expect(sessions.sendPrompt).not.toHaveBeenCalled();
+    act(() => stream.suggestion(null));
+    await user.clear(composer());
+    expect(composer()).toHaveAttribute("placeholder", labels.composerPlaceholder);
+  });
+
+  it("stops at the oldest prompt and counts a repeated one once (SRS-FR-158)", async () => {
+    stubLayout();
+    const { user, stream } = await ready();
+    const prompt = (key: string, text: string) => ({ kind: "prompt" as const, key, text });
+    act(() => stream.chat({ reset: true, items: [prompt("u0", "x"), prompt("u1", "x"), prompt("u2", "y")] }));
+    await user.click(composer());
     await user.keyboard("{ArrowUp}{ArrowUp}");
-    expect(composer()).toHaveValue("một");
+    expect(composer()).toHaveValue("x");
+    await user.keyboard("{ArrowUp}");
+    expect(composer()).toHaveValue("x");
   });
 
   it("keeps the prompt when the backend cannot deliver it", async () => {

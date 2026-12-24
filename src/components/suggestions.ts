@@ -153,16 +153,27 @@ const byLowerName = (a: CommandItem, b: CommandItem) => {
   return x < y ? -1 : x > y ? 1 : 0;
 };
 
+const LEADING_COMMAND = /^\/([A-Za-z0-9_:-]+)(?=\s|$)/;
+
+/** Length of a known `/name` at the very start of `text`, or 0 (SRS-FR-213). */
+export function leadingCommand(text: string, names: ReadonlySet<string>): number {
+  const match = LEADING_COMMAND.exec(text);
+  return match && names.has(match[1]) ? match[0].length : 0;
+}
+
+export const COMMAND_ROWS = 8;
+
+/** Names holding the query, those starting with it first (SRS-FR-159). */
 export function matchCommands(items: readonly CommandItem[], query: string): CommandItem[] {
   const q = query.toLowerCase();
-  const a: CommandItem[] = [];
-  const bGroup: CommandItem[] = [];
+  const starts: CommandItem[] = [];
+  const holds: CommandItem[] = [];
   for (const item of items) {
     const name = item.name.toLowerCase();
-    if (name.startsWith(q)) a.push(item);
-    else if (name.slice(name.lastIndexOf(":") + 1).startsWith(q)) bGroup.push(item);
+    if (name.startsWith(q)) starts.push(item);
+    else if (name.includes(q)) holds.push(item);
   }
-  return [...a.sort(byLowerName), ...bGroup.sort(byLowerName)];
+  return [...starts.sort(byLowerName), ...holds.sort(byLowerName)].slice(0, COMMAND_ROWS);
 }
 
 export const FILE_ROWS = 8;
@@ -192,8 +203,10 @@ export function apply(text: string, t: Trigger, choice: Choice): { text: string;
   let wordEnd = t.end;
   while (wordEnd < text.length && !isSpace(text[wordEnd])) wordEnd++;
   const rest = text.slice(wordEnd);
-  const inserted = choice.kind === "command" ? "/" + choice.name : "@" + choice.entry.path;
-  const folder = choice.kind === "file" && choice.entry.dir;
+  // Claude Code reads a path that holds a space only when it is quoted (SRS-FR-160).
+  const quoted = choice.kind === "file" && /\s/.test(choice.entry.path);
+  const inserted = choice.kind === "command" ? "/" + choice.name : quoted ? `@"${choice.entry.path}"` : "@" + choice.entry.path;
+  const folder = choice.kind === "file" && choice.entry.dir && !quoted;
   const restStartsSpace = rest.length > 0 && isSpace(rest[0]);
   const space = folder || restStartsSpace ? "" : " ";
   const head = text.slice(0, t.start) + inserted + space;

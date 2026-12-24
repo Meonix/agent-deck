@@ -5,6 +5,7 @@ import { labels } from "../labels";
 import { thinkingLabel } from "./chatTurns";
 import { ICON_SM } from "./icon";
 import { Thinking } from "./icons";
+import { CLAUDE_TEXT_ATTRIBUTE } from "./QuoteButton";
 import { useCopy } from "./useCopy";
 
 function plainText(node: ReactNode): string {
@@ -67,9 +68,9 @@ const MARKDOWN: Components = {
 const REMARK = [remarkGfm];
 
 /** A text of Claude Code as GitHub-flavoured markdown (SRS-FR-149). */
-export function ReplyView({ text }: { text: string }) {
+export function ReplyView({ text, quotable = false }: { text: string; quotable?: boolean }) {
   return (
-    <div className="md-body min-w-0 max-w-[85%] leading-relaxed break-words">
+    <div {...(quotable && { [CLAUDE_TEXT_ATTRIBUTE]: "" })} className="md-body min-w-0 max-w-[85%] leading-relaxed break-words">
       <Markdown components={MARKDOWN} remarkPlugins={REMARK} skipHtml>
         {text}
       </Markdown>

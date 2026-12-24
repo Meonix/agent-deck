@@ -11,6 +11,7 @@ import {
   ArrowRight01Icon,
   ArrowShrink01Icon,
   ArrowUp02Icon,
+  Attachment01Icon,
   BrainIcon,
   Cancel01Icon,
   ComputerTerminal01Icon,
@@ -86,6 +87,7 @@ export const ZoomOut = icon("zoom-out", ZoomOutAreaIcon);
 
 // Composer
 export const Send = icon("send", SentIcon);
+export const Attach = icon("attach", Attachment01Icon);
 export const Stop = icon("stop", StopIcon);
 
 // Folders and sidebar

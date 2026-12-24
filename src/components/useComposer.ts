@@ -1,7 +1,7 @@
-import { type RefObject, useMemo, useRef, useState } from "react";
+import { type RefObject, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Readiness, RefusalCode, SessionState, SessionsClient } from "../api/sessions";
 import { labels } from "../labels";
-import { type HistoryPosition, historyStep } from "./composerLogic";
+import { type HistoryPosition, historyStep, withQuote } from "./composerLogic";
 import { canSend } from "./inputReady";
 import type { TerminalAdapter } from "./TerminalPane";
 import { useAttachments } from "./useAttachments";
@@ -16,8 +16,8 @@ type Options = {
   /** The readiness the backend reads last (SRS-FR-203). */
   input: Readiness;
   client: SessionsClient;
-  /** Prompts sent from this pane, oldest first (SRS-FR-158). */
-  sentPrompts: readonly string[];
+  /** The prompts of the session's conversation, oldest first (SRS-FR-158). */
+  history: readonly string[];
   /** The prompt reached the session and joins the history. */
   onSent(prompt: string): void;
   /** The Composer's textarea: attached paths go in at its caret. */
@@ -43,7 +43,7 @@ const FOLDED_PASTE = /\[Pasted text #\d+(?: \+\d+ lines)?\]/;
  * The Composer's state and actions for one pane (SRS-FR-154 to SRS-FR-158). The draft is local state, so a
  * keystroke re-renders this pane only; the pane stays mounted across view switches, so the draft survives them.
  */
-export function useComposer({ paneId, adapter, state, input, client, sentPrompts, onSent, inputRef, lastPrompt = null }: Options) {
+export function useComposer({ paneId, adapter, state, input, client, history, onSent, inputRef, lastPrompt = null }: Options) {
   const [draft, setDraft] = useState("");
   // A pane whose session never started, or has ended, has nothing to send to.
   const readiness = !adapter || state === "Ended" ? ENDED : input;
@@ -58,7 +58,7 @@ export function useComposer({ paneId, adapter, state, input, client, sentPrompts
     setDraft(text);
   };
   const onHistory = (dir: "up" | "down") => {
-    const step = historyStep(sentPrompts, position, dir);
+    const step = historyStep(history, position, dir);
     if (!step) return;
     setNotice(null);
     setPosition(step.position);
@@ -122,6 +122,22 @@ export function useComposer({ paneId, adapter, state, input, client, sentPrompts
     [client, paneId],
   );
 
+  // A quote leaves the caret at the end of the draft, in the field.
+  const caretToEnd = useRef(false);
+  useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (!caretToEnd.current || !el || el.value !== draft) return;
+    caretToEnd.current = false;
+    el.focus();
+    el.setSelectionRange(draft.length, draft.length);
+  });
+  const onQuote = (quote: string) => {
+    setPosition(null);
+    setNotice(null);
+    caretToEnd.current = true;
+    setDraft((current) => withQuote(current, quote));
+  };
+
   const attachments = useAttachments({ client, paneId, draft, setDraft, inputRef, onInsert: () => setPosition(null) });
 
   return {
@@ -135,7 +151,13 @@ export function useComposer({ paneId, adapter, state, input, client, sentPrompts
     onHistory,
     browsing: position !== null,
     suggest,
-    attach: attachments.attach,
+    onQuote,
+    onClear: () => {
+      onChange("");
+      attachments.dropAll();
+    },
+    attachPaths: attachments.attachPaths,
+    onPick: attachments.pick,
     chips: attachments.chips,
     onRemoveChip: attachments.onRemoveChip,
     onPasteFiles: attachments.onPasteFiles,

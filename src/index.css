@@ -89,6 +89,8 @@ body { background: var(--background); color: var(--foreground); font-family: var
 .tool { color: var(--muted-foreground); border-left: 2px solid var(--border); }
 /* Markdown replies and prompts (CR-027, SRS-FR-149); the chip sits on the bubble's --primary. */
 .cmd-chip { display: inline-block; margin-right: 4px; padding: 0 6px; border-radius: var(--oneui-radius-pill); background: var(--primary-foreground); color: var(--primary); font-family: var(--font-mono); font-size: 12px; }
+/* A known /command at the start of the Composer, drawn under the text (SRS-FR-213); no padding, so it stays aligned. */
+.cmd-mark { background: color-mix(in srgb, var(--primary) 22%, transparent); color: transparent; border-radius: 4px; }
 .code-block { background: var(--muted); border-radius: var(--oneui-radius-row); overflow: hidden; }
 .code-head { border-bottom: 1px solid var(--border); min-height: 24px; }
 .code-copy:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }

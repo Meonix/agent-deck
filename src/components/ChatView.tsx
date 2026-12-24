@@ -85,7 +85,7 @@ export function ChatView({ chat, started = true, loadImage }: Props) {
   const blockRow = (turn: Turn) => (block: Block): Row => ({
     key: block.key,
     turn: turn.key,
-    node: block.kind === "text" ? <ReplyView text={block.reply.text} /> : <StepsView blockKey={block.key} steps={block.steps} open={open} toggle={toggle} images={images} />,
+    node: block.kind === "text" ? <ReplyView text={block.reply.text} quotable /> : <StepsView blockKey={block.key} steps={block.steps} open={open} toggle={toggle} images={images} />,
   });
 
   const turnRows = (turn: Turn): Row[] => {

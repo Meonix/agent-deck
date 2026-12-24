@@ -8,6 +8,7 @@ import { labels } from "../labels";
 import { fakeAdapter, fakeSessions } from "../test/fakes";
 import { Composer } from "./Composer";
 import { useComposer } from "./useComposer";
+import { MAX_ATTACH_MB } from "./attachments";
 import type { Readiness } from "./inputReady";
 import type { SuggestSource } from "./useSuggestionMenu";
 
@@ -22,6 +23,7 @@ type Over = {
   suggest?: SuggestSource;
   textSize?: number;
   notice?: string | null;
+  suggestion?: string | null;
 };
 
 const NO_SUGGESTIONS: SuggestSource = {
@@ -33,8 +35,8 @@ const NO_SUGGESTIONS: SuggestSource = {
  * A Composer whose value is held like useComposer holds it; `onHistory` answers the recalled text, and the
  * Composer browses while a recalled prompt is shown unedited.
  */
-function renderComposer({ value = "", readiness = READY, running = false, onHistory, suggest = NO_SUGGESTIONS, textSize = 1, notice = null }: Over = {}) {
-  const on = { send: vi.fn(), stop: vi.fn(), change: vi.fn(), history: vi.fn() };
+function renderComposer({ value = "", readiness = READY, running = false, onHistory, suggest = NO_SUGGESTIONS, textSize = 1, notice = null, suggestion = null }: Over = {}) {
+  const on = { send: vi.fn(), stop: vi.fn(), change: vi.fn(), history: vi.fn(), clear: vi.fn() };
   function Harness({ textSize }: { textSize: number }) {
     const [text, setText] = useState(value);
     const [browsing, setBrowsing] = useState(false);
@@ -47,6 +49,7 @@ function renderComposer({ value = "", readiness = READY, running = false, onHist
         chips={[]}
         onRemoveChip={vi.fn()}
         onPasteFiles={vi.fn()}
+        onPick={vi.fn()}
         value={text}
         browsing={browsing}
         onChange={(t) => {
@@ -59,6 +62,11 @@ function renderComposer({ value = "", readiness = READY, running = false, onHist
         running={running}
         onSend={on.send}
         onStop={on.stop}
+        suggestion={suggestion}
+        onClear={() => {
+          on.clear();
+          setText("");
+        }}
         textSize={textSize}
         onHistory={(dir) => {
           on.history(dir);
@@ -205,7 +213,7 @@ describe("Composer (SRS-FR-154, SRS-FR-155, SRS-FR-157)", () => {
 
   it("marks the field once it holds text", async () => {
     const { user } = renderComposer();
-    const field = box().parentElement!;
+    const field = box().closest(".field")!;
     expect(field).toHaveClass("field");
     expect(field).not.toHaveClass("field-on");
     await user.type(box(), "a");
@@ -235,7 +243,7 @@ describe("Composer (SRS-FR-154, SRS-FR-155, SRS-FR-157)", () => {
         return this.value.split("\n").length * LINE;
       });
       const { user } = renderComposer();
-      const field = box().parentElement!;
+      const field = box().closest(".field")!;
       expect(field).not.toHaveClass("field-tall");
       await user.type(box(), "1{Shift>}{Enter}{/Shift}2");
       expect(field).toHaveClass("field-tall");
@@ -346,7 +354,7 @@ describe("suggestion menus (SRS-FR-159, SRS-FR-160)", () => {
     const list = await screen.findByRole("listbox", { name: labels.menuCommands });
     expect(list).toHaveClass("menu");
     expect(within(list).getByText(labels.menuCommands)).toHaveClass("side-label");
-    expect(names()).toEqual(["/commit", "/compact"]);
+    expect(names()).toEqual(["/commit", "/compact", "/autocompact"]);
     expect(within(options()[0]).getByText(`${labels.tagSkill} · Group related…`)).toHaveClass("sub");
     expect(within(options()[1]).getByText("Free up context by summarizing the conversation so far")).toHaveClass("sub", "truncate");
     expect(options()[0]).toHaveAttribute("aria-selected", "true");
@@ -372,11 +380,11 @@ describe("suggestion menus (SRS-FR-159, SRS-FR-160)", () => {
     const { user, on } = renderComposer({ suggest: source() });
     await user.type(box(), "/com");
     await screen.findByRole("listbox");
-    await user.keyboard("{ArrowDown}");
-    expect(options()[1]).toHaveAttribute("aria-selected", "true");
+    await user.keyboard("{ArrowUp}");
+    expect(options()[2]).toHaveAttribute("aria-selected", "true");
     await user.keyboard("{ArrowDown}");
     expect(options()[0]).toHaveAttribute("aria-selected", "true");
-    await user.keyboard("{ArrowUp}");
+    await user.keyboard("{ArrowDown}");
     expect(options()[1]).toHaveAttribute("aria-selected", "true");
     expect(box()).toHaveAttribute("aria-activedescendant", options()[1].id);
     await user.keyboard("{Enter}");
@@ -503,7 +511,7 @@ describe("suggestion menus (SRS-FR-159, SRS-FR-160)", () => {
     await user.click(box());
     await user.keyboard("{ArrowUp}");
     expect(on.history).toHaveBeenCalledWith("up");
-    await user.type(box(), "/x");
+    await user.type(box(), "/zzz");
     await settle();
     expect(menu()).toBeNull();
     await user.keyboard("{Enter}");
@@ -526,7 +534,7 @@ describe("suggestion menus (SRS-FR-159, SRS-FR-160)", () => {
     const { user } = renderComposer({ suggest });
     await user.type(box(), "/com");
     await screen.findByRole("listbox");
-    expect(names()).toEqual(["/compact"]);
+    expect(names()).toEqual(["/compact", "/autocompact"]);
   });
 
   it("shows no file menu when the files fail", async () => {
@@ -542,17 +550,18 @@ describe("suggestion menus (SRS-FR-159, SRS-FR-160)", () => {
     const pending: ((items: CommandItem[]) => void)[] = [];
     const commands = vi.fn(() => new Promise<CommandItem[]>((r) => pending.push(r)));
     const { user } = renderComposer({ suggest: { ...source(), commands } });
-    await user.type(box(), "/");
+    // Mid-text, so only the menu asks for commands; the highlight asks for a leading "/" alone.
+    await user.type(box(), "x /");
     expect(menu()).toBeNull();
     await user.clear(box());
     await act(async () => pending[0]([COMMIT]));
     expect(menu()).toBeNull();
-    await user.type(box(), "/com");
+    await user.type(box(), "x /com");
     await settle();
     expect(commands).toHaveBeenCalledTimes(2);
     expect(menu()).toBeNull();
     await act(async () => pending[1]([]));
-    expect(names()).toEqual(["/compact"]);
+    expect(names()).toEqual(["/compact", "/autocompact"]);
   });
 });
 
@@ -561,7 +570,7 @@ function renderAttaching(client: SessionsClient = fakeSessions()) {
   const adapter = fakeAdapter();
   function Harness() {
     const inputRef = useRef<HTMLTextAreaElement>(null);
-    const state = useComposer({ paneId: "p1", adapter, state: "Ready", input: READY, client, sentPrompts: [], onSent: () => {}, inputRef });
+    const state = useComposer({ paneId: "p1", adapter, state: "Ready", input: READY, client, history: [], onSent: () => {}, inputRef });
     return <Composer paneId="p1" inputRef={inputRef} textSize={1} {...state} />;
   }
   render(<Harness />);
@@ -574,14 +583,18 @@ const paste = (files: File[]) => fireEvent.paste(box(), { clipboardData: { files
 const chipList = () => screen.queryByRole("list", { name: labels.attachments });
 const chipTexts = () => (chipList() ? within(chipList()!).getAllByRole("listitem").map((c) => c.textContent) : []);
 const settleSaves = () => act(async () => {});
+const MIB = 1024 * 1024;
 
-describe("pasting files into the Composer (SRS-FR-161, SRS-FR-162)", () => {
+describe("pasting files into the Composer (SRS-FR-161, SRS-FR-162, SRS-FR-214)", () => {
   it("stores a pasted file, inserts its path at the caret and shows its chip", async () => {
-    const client = fakeSessions({ savePromptFile: vi.fn(async () => saved("screenshot.png", 219136)) });
+    const client = fakeSessions();
     renderAttaching(client);
-    expect(paste([png("screenshot.png")])).toBe(false);
+    expect(paste([png("screenshot.png", 219136)])).toBe(false);
     await settleSaves();
-    expect(client.savePromptFile).toHaveBeenCalledWith("screenshot.png", expect.any(Uint8Array), "p1");
+    expect(client.beginPromptFile).toHaveBeenCalledWith(expect.any(String), "screenshot.png", 219136, "p1");
+    const id = vi.mocked(client.beginPromptFile).mock.calls[0][0];
+    expect(client.appendPromptFile).toHaveBeenCalledWith(id, expect.any(Uint8Array));
+    expect(client.finishPromptFile).toHaveBeenCalledWith(id);
     expect(box()).toHaveValue("/prompt-files/1-0/screenshot.png ");
     expect(chipTexts()).toEqual(["screenshot.png · 214 KB"]);
     expect(box()).toHaveFocus();
@@ -590,7 +603,7 @@ describe("pasting files into the Composer (SRS-FR-161, SRS-FR-162)", () => {
   });
 
   it("lays a chip out on one row, as .chip alone is an inline block", async () => {
-    renderAttaching(fakeSessions({ savePromptFile: vi.fn(async () => saved("screenshot.png", 219136)) }));
+    renderAttaching();
     paste([png("screenshot.png")]);
     await settleSaves();
     expect(css).toMatch(/\.chip \{[^}]*display: inline-block/);
@@ -599,42 +612,111 @@ describe("pasting files into the Composer (SRS-FR-161, SRS-FR-162)", () => {
     expect(chip.style.alignItems).toBe("center");
   });
 
-  it("keeps the paste order of two files even when the second save answers first", async () => {
+  it("stores two pasted files one after the other, in paste order", async () => {
     const answers: ((f: SavedFile) => void)[] = [];
-    const client = fakeSessions({ savePromptFile: vi.fn(() => new Promise<SavedFile>((resolve) => answers.push(resolve))) });
+    const client = fakeSessions({ finishPromptFile: vi.fn(() => new Promise<SavedFile>((resolve) => answers.push(resolve))) });
     const { user } = renderAttaching(client);
     await user.type(box(), "xem lỗi trong ");
     paste([png("a.png"), png("b.png")]);
     await settleSaves();
-    expect(answers).toHaveLength(2);
-    await act(async () => answers[1](saved("b.png")));
-    expect(box()).toHaveValue("xem lỗi trong ");
+    expect(client.beginPromptFile).toHaveBeenCalledTimes(1);
     await act(async () => answers[0](saved("a.png")));
+    expect(box()).toHaveValue("xem lỗi trong /prompt-files/1-0/a.png ");
+    expect(client.beginPromptFile).toHaveBeenCalledTimes(2);
+    await act(async () => answers[1](saved("b.png")));
     expect(box()).toHaveValue("xem lỗi trong /prompt-files/1-0/a.png /prompt-files/1-0/b.png ");
     expect(chipTexts()).toEqual(["a.png · 3 B", "b.png · 3 B"]);
+  });
+
+  it("sends a large file in 1 MiB steps and shows the percent stored with Huỷ (SRS-FR-214)", async () => {
+    let release: () => void = () => {};
+    const base = fakeSessions();
+    const client = fakeSessions({
+      appendPromptFile: vi.fn(async (id: string, bytes: Uint8Array) => {
+        const done = await base.appendPromptFile(id, bytes);
+        if (done === MIB) await new Promise<void>((r) => (release = r));
+        return done;
+      }),
+    });
+    const begin = client.beginPromptFile;
+    vi.mocked(begin).mockImplementation(base.beginPromptFile);
+    vi.mocked(client.finishPromptFile).mockImplementation(base.finishPromptFile);
+    renderAttaching(client);
+    paste([png("big.bin", 3 * MIB)]);
+    await settleSaves();
+    expect(chipTexts()).toEqual([`big.bin · 0%${labels.cancelAttach}`]);
+    expect(client.appendPromptFile).toHaveBeenCalledTimes(1);
+    await act(async () => release());
+    await settleSaves();
+    expect(client.appendPromptFile).toHaveBeenCalledTimes(3);
+    expect(vi.mocked(client.appendPromptFile).mock.calls.map(([, b]) => b.length)).toEqual([MIB, MIB, MIB]);
+    expect(box()).toHaveValue("/prompt-files/1-0/big.bin ");
+  });
+
+  it("stops an attach with Huỷ: no chip, no path, the store is told (SRS-FR-214)", async () => {
+    const client = fakeSessions({ appendPromptFile: vi.fn(() => new Promise<number>(() => {})) });
+    const { user } = renderAttaching(client);
+    paste([png("big.bin", 2 * MIB)]);
+    await settleSaves();
+    const id = vi.mocked(client.beginPromptFile).mock.calls[0][0];
+    await user.click(within(chipList()!).getByRole("button", { name: labels.cancelAttachOf("big.bin") }));
+    expect(client.cancelPromptFile).toHaveBeenCalledWith(id);
+    expect(chipList()).toBeNull();
+    expect(box()).toHaveValue("");
+    expect(client.finishPromptFile).not.toHaveBeenCalled();
+  });
+
+  it("tells the store to drop a paste that fails while reading the file", async () => {
+    const client = fakeSessions();
+    renderAttaching(client);
+    const broken = png("gone.png");
+    broken.slice = () => ({ arrayBuffer: () => Promise.reject(new Error("NotReadableError")) }) as unknown as Blob;
+    paste([broken]);
+    await settleSaves();
+    await settleSaves();
+    const id = vi.mocked(client.beginPromptFile).mock.calls[0][0];
+    expect(client.cancelPromptFile).toHaveBeenCalledWith(id);
+    expect(chipList()).toBeNull();
+  });
+
+  it("stops the attaches still running when the Composer goes away", async () => {
+    const client = fakeSessions({ appendPromptFile: vi.fn(() => new Promise<number>(() => {})) });
+    const adapter = fakeAdapter();
+    function Harness() {
+      const inputRef = useRef<HTMLTextAreaElement>(null);
+      const state = useComposer({ paneId: "p1", adapter, state: "Ready", input: READY, client, history: [], onSent: () => {}, inputRef });
+      return <Composer paneId="p1" inputRef={inputRef} textSize={1} {...state} />;
+    }
+    const { unmount } = render(<Harness />);
+    paste([png("big.bin", 2 * MIB)]);
+    await settleSaves();
+    const id = vi.mocked(client.beginPromptFile).mock.calls[0][0];
+    unmount();
+    expect(client.cancelPromptFile).toHaveBeenCalledWith(id);
   });
 
   it("refuses a file over 50 MB without sending it and shows an error chip", async () => {
     const { user, client } = renderAttaching();
     await user.type(box(), "xem");
     const big = new File(["x"], "video.mov");
-    Object.defineProperty(big, "size", { value: 120 * 1024 * 1024 });
+    Object.defineProperty(big, "size", { value: 120 * MIB });
     paste([big]);
     await settleSaves();
-    expect(client.savePromptFile).not.toHaveBeenCalled();
-    expect(labels.attachTooLarge).toBe("File lớn hơn 50 MB");
-    expect(chipTexts()).toEqual([`video.mov · ${labels.attachTooLarge}`]);
+    expect(client.beginPromptFile).not.toHaveBeenCalled();
+    expect(labels.attachTooLarge(MAX_ATTACH_MB)).toBe("File lớn hơn 50 MB");
+    expect(chipTexts()).toEqual([`video.mov · ${labels.attachTooLarge(MAX_ATTACH_MB)}`]);
     expect(box()).toHaveValue("xem");
   });
 
   it("shows an error chip when the store answers too_large and nothing for another failure", async () => {
     const client = fakeSessions({
-      savePromptFile: vi.fn((name: string) => Promise.reject(name === "big.png" ? "too_large" : "disk full")),
+      beginPromptFile: vi.fn((_id: string, name: string) => Promise.reject(name === "big.png" ? "too_large" : "disk full")),
     });
     renderAttaching(client);
     paste([png("big.png"), png("broken.png")]);
     await settleSaves();
-    expect(chipTexts()).toEqual([`big.png · ${labels.attachTooLarge}`]);
+    await settleSaves();
+    expect(chipTexts()).toEqual([`big.png · ${labels.attachTooLarge(MAX_ATTACH_MB)}`]);
     expect(box()).toHaveValue("");
   });
 
@@ -652,7 +734,7 @@ describe("pasting files into the Composer (SRS-FR-161, SRS-FR-162)", () => {
   it("drops an error chip with its ×", async () => {
     const { user } = renderAttaching();
     const big = png("video.mov");
-    Object.defineProperty(big, "size", { value: 60 * 1024 * 1024 });
+    Object.defineProperty(big, "size", { value: 60 * MIB });
     paste([big]);
     await settleSaves();
     expect(chipTexts()).toHaveLength(1);
@@ -664,7 +746,7 @@ describe("pasting files into the Composer (SRS-FR-161, SRS-FR-162)", () => {
     const { client } = renderAttaching();
     expect(fireEvent.paste(box(), { clipboardData: { files: [], getData: () => "hello" } })).toBe(true);
     await settleSaves();
-    expect(client.savePromptFile).not.toHaveBeenCalled();
+    expect(client.beginPromptFile).not.toHaveBeenCalled();
     expect(chipList()).toBeNull();
   });
 
@@ -695,9 +777,164 @@ describe("pasting files into the Composer (SRS-FR-161, SRS-FR-162)", () => {
     renderAttaching();
     paste([png("shot.JPEG"), new File(["x"], "notes.txt")]);
     await settleSaves();
+    await settleSaves();
     const items = within(chipList()!).getAllByRole("listitem");
     expect(items[0].querySelector("svg.icon-image")).not.toBeNull();
     expect(items[1].querySelector("svg.icon-file")).not.toBeNull();
+  });
+});
+
+describe("Đính kèm file (SRS-FR-161, SRS-FR-214)", () => {
+  it("copies each picked file and inserts its path", async () => {
+    const client = fakeSessions({ pickFiles: vi.fn(async () => ["/home/u/log.txt"]) });
+    const { user } = renderAttaching(client);
+    await user.click(screen.getByRole("button", { name: labels.attachFile }));
+    await settleSaves();
+    expect(client.copyPromptFile).toHaveBeenCalledWith(expect.any(String), "/home/u/log.txt", "p1", expect.any(Function));
+    expect(chipTexts()).toEqual(["log.txt · 1 B"]);
+    expect(box()).toHaveValue("/prompt-files/1-0/log.txt ");
+    expect(box()).toHaveFocus();
+  });
+
+  it("adds nothing when the picker is closed", async () => {
+    const { user, client } = renderAttaching();
+    await user.click(screen.getByRole("button", { name: labels.attachFile }));
+    await settleSaves();
+    expect(client.copyPromptFile).not.toHaveBeenCalled();
+    expect(chipList()).toBeNull();
+    expect(box()).toHaveValue("");
+  });
+
+  it("shows the percent a copy reports", async () => {
+    const client = fakeSessions({
+      pickFiles: vi.fn(async () => ["C:\\v\\demo.mov"]),
+      copyPromptFile: vi.fn((_id: string, _p: string, _pane: string, onProgress: (d: number, t: number) => void) => {
+        onProgress(40, 100);
+        return new Promise<SavedFile>(() => {});
+      }),
+    });
+    const { user } = renderAttaching(client);
+    await user.click(screen.getByRole("button", { name: labels.attachFile }));
+    await settleSaves();
+    expect(chipTexts()).toEqual([`demo.mov · 40%${labels.cancelAttach}`]);
+  });
+});
+
+describe("Claude's suggestion (SRS-FR-210)", () => {
+  const tabButton = () => screen.queryByRole("button", { name: labels.takeSuggestion });
+
+  it("shows the suggestion in the empty field and takes it with the Tab key, sending nothing", async () => {
+    const { user, on } = renderComposer({ suggestion: "run the tests" });
+    expect(box()).toHaveAttribute("placeholder", "run the tests");
+    expect(tabButton()).toBeInTheDocument();
+    await user.click(box());
+    await user.keyboard("{Tab}");
+    expect(box()).toHaveValue("run the tests");
+    expect(box()).toHaveFocus();
+    expect((box() as HTMLTextAreaElement).selectionStart).toBe("run the tests".length);
+    expect(on.send).not.toHaveBeenCalled();
+    expect(tabButton()).toBeNull();
+  });
+
+  it("takes it with the Tab button too", async () => {
+    const { user } = renderComposer({ suggestion: "run the tests" });
+    await user.click(tabButton()!);
+    expect(box()).toHaveValue("run the tests");
+    expect(box()).toHaveFocus();
+  });
+
+  it("hides the suggestion once the user types", async () => {
+    const { user } = renderComposer({ suggestion: "run the tests" });
+    await user.type(box(), "a");
+    expect(tabButton()).toBeNull();
+    await user.keyboard("{Tab}");
+    expect(box()).toHaveValue("a");
+  });
+
+  it("leaves Tab alone without a suggestion", async () => {
+    const { user } = renderComposer();
+    await user.click(box());
+    await user.keyboard("{Tab}");
+    expect(box()).toHaveValue("");
+    expect(tabButton()).toBeNull();
+  });
+});
+
+describe("Xoá prompt (SRS-FR-212)", () => {
+  const clearButton = () => screen.queryByRole("button", { name: labels.clearPrompt });
+
+  it("empties the field and keeps the focus in it", async () => {
+    const { user, on } = renderComposer({ value: "abc" });
+    await user.click(clearButton()!);
+    expect(on.clear).toHaveBeenCalledTimes(1);
+    expect(box()).toHaveValue("");
+    expect(box()).toHaveFocus();
+    expect(clearButton()).toBeNull();
+  });
+
+  it("is not there for an empty field", () => {
+    renderComposer();
+    expect(clearButton()).toBeNull();
+  });
+
+  it("drops the attached files with the text", async () => {
+    const { user } = renderAttaching();
+    await user.type(box(), "xem ");
+    paste([png("a.png"), png("b.png")]);
+    await settleSaves();
+    await settleSaves();
+    expect(chipTexts()).toHaveLength(2);
+    await user.click(clearButton()!);
+    expect(box()).toHaveValue("");
+    expect(chipList()).toBeNull();
+  });
+
+  it("stops an attach still running", async () => {
+    const client = fakeSessions({ appendPromptFile: vi.fn(() => new Promise<number>(() => {})) });
+    const { user } = renderAttaching(client);
+    paste([png("big.bin", 2 * MIB)]);
+    await settleSaves();
+    await user.click(clearButton()!);
+    expect(client.cancelPromptFile).toHaveBeenCalledTimes(1);
+    expect(chipList()).toBeNull();
+  });
+});
+
+describe("command highlight (SRS-FR-213)", () => {
+  const mark = () => document.querySelector("mark.cmd-mark");
+
+  it("marks a known built-in command at the start", async () => {
+    const { user } = renderComposer();
+    await user.type(box(), "/compact abc");
+    await settle();
+    expect(mark()).toHaveTextContent(/^\/compact$/);
+  });
+
+  it("marks a fetched command once the list arrives", async () => {
+    const { user } = renderComposer({ suggest: source() });
+    await user.type(box(), "/commit x");
+    await settle();
+    expect(mark()).toHaveTextContent(/^\/commit$/);
+  });
+
+  it("marks a session command recalled with ↑ without opening the menu", async () => {
+    const { user } = renderComposer({ suggest: source(), onHistory: () => "/commit x" });
+    await user.click(box());
+    await user.keyboard("{ArrowUp}");
+    await settle();
+    expect(box()).toHaveValue("/commit x");
+    expect(mark()).toHaveTextContent(/^\/commit$/);
+  });
+
+  it("marks nothing for an unknown name or a command later in the text", async () => {
+    const { user } = renderComposer();
+    await user.type(box(), "/khongco");
+    await settle();
+    expect(mark()).toBeNull();
+    await user.clear(box());
+    await user.type(box(), "xem /compact");
+    await settle();
+    expect(mark()).toBeNull();
   });
 });
 
