@@ -12,6 +12,8 @@ const FILE: &str = "settings.json";
 const TMP: &str = "settings.json.tmp";
 const BAK: &str = "settings.json.bak";
 const MAX_CODE_MODE_SESSIONS: usize = 500;
+/// SRS-FR-208.
+pub const MAX_QUICK_PROMPTS: usize = 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PermissionMode {
@@ -42,6 +44,9 @@ pub struct Settings {
     pub code_mode: bool,
     /// Oldest first; the last entry is the most recently recorded session.
     pub code_mode_sessions: Vec<String>,
+    /// In the order the user saved them (SRS-FR-208).
+    #[serde(default)]
+    pub quick_prompts: Vec<String>,
 }
 
 impl Default for Settings {
@@ -51,6 +56,7 @@ impl Default for Settings {
             permission_mode: PermissionMode::Auto,
             code_mode: true,
             code_mode_sessions: Vec::new(),
+            quick_prompts: Vec::new(),
         }
     }
 }
@@ -91,6 +97,14 @@ impl SettingsStore {
                 .saturating_sub(MAX_CODE_MODE_SESSIONS);
             s.code_mode_sessions.drain(..excess);
         })
+    }
+
+    /// Refuses more than 20 or a blank one with `InvalidInput`, leaving the list as it was.
+    pub fn set_quick_prompts(&self, prompts: Vec<String>) -> io::Result<()> {
+        if prompts.len() > MAX_QUICK_PROMPTS || prompts.iter().any(|p| p.trim().is_empty()) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid"));
+        }
+        self.update(|s| s.quick_prompts = prompts)
     }
 
     pub fn forget_code_mode_session(&self, id: &str) -> io::Result<()> {
@@ -149,6 +163,11 @@ pub fn set_permission_mode(mode: PermissionMode, state: State<'_, AppState>) -> 
 #[tauri::command]
 pub fn set_code_mode(on: bool, state: State<'_, AppState>) -> Result<(), String> {
     state.settings.set_code_mode(on).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn set_quick_prompts(prompts: Vec<String>, state: State<'_, AppState>) -> Result<(), String> {
+    state.settings.set_quick_prompts(prompts).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -248,5 +267,50 @@ mod tests {
         assert_eq!(ids.len(), 500);
         assert_eq!(ids.first().unwrap(), "s5");
         assert_eq!(ids.last().unwrap(), "s504");
+    }
+
+    fn prompts(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn quick_prompts_survive_a_reload_in_order() {
+        let data = tempdir().unwrap();
+        store(data.path()).set_quick_prompts(prompts(&["Chạy test", "duyệt"])).unwrap();
+        assert_eq!(store(data.path()).snapshot().quick_prompts, prompts(&["Chạy test", "duyệt"]));
+        let v: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(data.path().join("settings.json")).unwrap()).unwrap();
+        assert_eq!(v["quickPrompts"][0], "Chạy test");
+    }
+
+    #[test]
+    fn twenty_one_or_blank_quick_prompts_are_refused_and_nothing_changes() {
+        let data = tempdir().unwrap();
+        let st = store(data.path());
+        st.set_quick_prompts(prompts(&["a"])).unwrap();
+        let many: Vec<String> = (0..21).map(|i| format!("p{i}")).collect();
+        for bad in [many, prompts(&["b", "  \n"])] {
+            let err = st.set_quick_prompts(bad).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        }
+        assert_eq!(store(data.path()).snapshot().quick_prompts, prompts(&["a"]));
+        let twenty: Vec<String> = (0..20).map(|i| format!("p{i}")).collect();
+        st.set_quick_prompts(twenty).unwrap();
+        assert_eq!(st.snapshot().quick_prompts.len(), 20);
+    }
+
+    #[test]
+    fn a_file_without_quick_prompts_keeps_its_other_settings() {
+        let data = tempdir().unwrap();
+        fs::write(
+            data.path().join("settings.json"),
+            r#"{"version":1,"permissionMode":"default","codeMode":false,"codeModeSessions":["x"]}"#,
+        )
+        .unwrap();
+        let s = store(data.path()).snapshot();
+        assert!(s.quick_prompts.is_empty());
+        assert_eq!(s.permission_mode, PermissionMode::Default);
+        assert!(!s.code_mode);
+        assert!(!data.path().join("settings.json.bak").exists());
     }
 }

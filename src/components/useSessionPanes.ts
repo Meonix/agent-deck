@@ -14,6 +14,7 @@ import type { PaneEntry, ShellEntry, TerminalAdapter, TerminalAdapterFactory, Te
 import { useToast } from "./Toast";
 import type { PaneView } from "./ViewSwitch";
 import { errorDetail } from "./useWorkspaces";
+import { browserDrafts, pruneDrafts } from "./draftStore";
 
 const MAX_SESSIONS = 10;
 const SHELL_ACTIVITY_MS = 1_000;
@@ -388,6 +389,12 @@ export function useSessionPanes(
         if (last) jumpTo(last);
         held.filter((e) => e.pane.started).forEach(wirePane);
         setReopened(true);
+        void pruneDrafts(browserDrafts, {
+          workspaces,
+          open: book.map((e) => e.conversation),
+          // A transcript that cannot be read is not listed, yet its session may still be there.
+          list: (id) => client.list(id).then((listing) => (listing.unreadable > 0 ? Promise.reject("unreadable") : listing.sessions.map((row) => row.id))),
+        });
       } catch (e) {
         // The layout on disk stays as it is, for the next launch.
         showToast(`${labels.openFailed}: ${errorDetail(e)}`);

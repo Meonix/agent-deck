@@ -6,6 +6,7 @@ import { formatSize } from "./attachments";
 import { CHECKED_VERSION } from "./claudeScreenText";
 import { ICON } from "./icon";
 import { useModalFocus } from "./useModalFocus";
+import { MAX_QUICK_PROMPTS, quickPromptsOf, useQuickPrompts } from "./useQuickPrompts";
 
 const MODES: readonly PermissionMode[] = ["default", "acceptEdits", "auto"];
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
@@ -48,6 +49,7 @@ export function SettingsDialog({ client, onClose }: Props) {
         <div className="grid grid-cols-1 gap-4 min-[960px]:grid-cols-2">
           <div className="space-y-1">
             <SessionSettings client={client} />
+            <QuickPromptsCard client={client} />
           </div>
           <div className="space-y-1">
             <ClaudeCodeCard client={client} />
@@ -173,6 +175,126 @@ function SessionSettings({ client }: { client: SessionsClient }) {
         </p>
       )}
     </>
+  );
+}
+
+/** Lệnh nhanh (SRS-FR-208): each change saves the whole list, and the list changes only once it was saved. */
+function QuickPromptsCard({ client }: { client: SessionsClient }) {
+  const alive = useAlive();
+  const prompts = useQuickPrompts(client);
+  const [fresh, setFresh] = useState("");
+  const [editing, setEditing] = useState<{ index: number; text: string } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const headingId = useId();
+
+  const save = async (next: string[]) => {
+    setSaving(true);
+    setFailed(false);
+    try {
+      await client.setQuickPrompts(next);
+      quickPromptsOf(client).set(next);
+      return true;
+    } catch {
+      if (alive.current) setFailed(true);
+      return false;
+    } finally {
+      if (alive.current) setSaving(false);
+    }
+  };
+  const list = prompts ?? [];
+  const busy = prompts === null || saving;
+  const add = async () => {
+    if (await save([...list, fresh])) setFresh("");
+  };
+  const change = async (index: number, text: string) => {
+    if (await save(list.map((item, at) => (at === index ? text : item)))) setEditing(null);
+  };
+  const remove = (index: number) => void save(list.filter((_, at) => at !== index));
+
+  return (
+    <div role="group" aria-labelledby={headingId}>
+      <Group heading={labels.quickPrompts} headingId={headingId}>
+        <div className="flex items-end gap-2 px-3 py-2">
+          <textarea
+            aria-label={labels.newQuickPrompt}
+            placeholder={labels.newQuickPrompt}
+            rows={1}
+            value={fresh}
+            readOnly={busy}
+            onChange={(e) => setFresh(e.target.value)}
+            className={`max-h-24 min-w-0 flex-1 resize-none rounded-md border border-border bg-canvas px-3 py-2 text-[13px] text-foreground ${FOCUS}`}
+          />
+          <button
+            type="button"
+            disabled={busy || editing !== null || fresh.trim() === "" || list.length >= MAX_QUICK_PROMPTS}
+            onClick={() => void add()}
+            className={`${PILL} bg-muted text-foreground`}
+          >
+            {labels.addQuickPrompt}
+          </button>
+        </div>
+        {prompts !== null && list.length === 0 && <p className="px-3 pb-2 text-[12px] text-muted-foreground">{labels.noQuickPrompts}</p>}
+        <ul>
+          {list.map((text, index) => (
+            <li key={`${index}:${text}`} className="px-3 py-1">
+              {editing?.index === index ? (
+                <div className="flex flex-col gap-2 py-1">
+                  <textarea
+                    aria-label={labels.quickPromptField}
+                    rows={2}
+                    value={editing.text}
+                    readOnly={saving}
+                    onChange={(e) => setEditing({ index, text: e.target.value })}
+                    className={`resize-none rounded-md border border-border bg-canvas px-3 py-2 text-[13px] text-foreground ${FOCUS}`}
+                  />
+                  <div className="flex justify-end gap-2">
+                    <button type="button" disabled={saving} onClick={() => setEditing(null)} className={`${PILL} text-foreground`}>
+                      {labels.cancel}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={saving || editing.text.trim() === ""}
+                      onClick={() => void change(index, editing.text)}
+                      className={`${PILL} bg-muted text-foreground`}
+                    >
+                      {labels.saveQuickPrompt}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <span className="line-clamp-2 min-w-0 flex-1 whitespace-pre-wrap break-words text-[13px] text-foreground">{text}</span>
+                  <button
+                    type="button"
+                    aria-label={labels.editQuickPrompt(text)}
+                    disabled={busy || editing !== null}
+                    onClick={() => setEditing({ index, text })}
+                    className={`${PILL} px-3 text-foreground`}
+                  >
+                    {labels.edit}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={labels.removeQuickPrompt(text)}
+                    disabled={busy || editing !== null}
+                    onClick={() => remove(index)}
+                    className={`${PILL} px-3 text-error-foreground`}
+                  >
+                    {labels.remove}
+                  </button>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+        {failed && (
+          <p role="alert" className="px-3 pb-2 text-[12px] text-error-foreground">
+            {labels.quickPromptsSaveFailed}
+          </p>
+        )}
+      </Group>
+    </div>
   );
 }
 

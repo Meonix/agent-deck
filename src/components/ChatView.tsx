@@ -9,6 +9,8 @@ import { ICON } from "./icon";
 import { Alert, ArrowDown } from "./icons";
 import { ImageViewer } from "./ImageViewer";
 import { PromptView, ReplyView } from "./MessageView";
+import { nextSteps } from "./nextSteps";
+import { StepButtons } from "./StepButtons";
 import { StepsView } from "./StepsView";
 import { AnswerFooter, TurnLine } from "./TurnLines";
 
@@ -25,6 +27,10 @@ type Props = {
   started?: boolean;
   /** Reads one image of a tool result (SRS-FR-222); without it images are not shown. */
   loadImage?: (toolUseId: string, index: number) => Promise<ChatImage>;
+  /** Takes the text of a next-step button (SRS-FR-209); without it no button is shown. */
+  onStep?: (text: string) => void;
+  /** False while the session runs or a request is open: the buttons wait. */
+  stepsOpen?: boolean;
 };
 
 /** Rows leave the list as they scroll away; an image read once is not read again unless it failed. */
@@ -44,7 +50,7 @@ function cached(load: (toolUseId: string, index: number) => Promise<ChatImage>) 
   };
 }
 
-export function ChatView({ chat, started = true, loadImage }: Props) {
+export function ChatView({ chat, started = true, loadImage, onStep, stepsOpen = true }: Props) {
   const list = useRef<VListHandle>(null);
   const pinned = useRef(true);
   const checking = useRef<number | null>(null);
@@ -88,19 +94,26 @@ export function ChatView({ chat, started = true, loadImage }: Props) {
     node: block.kind === "text" ? <ReplyView text={block.reply.text} quotable /> : <StepsView blockKey={block.key} steps={block.steps} open={open} toggle={toggle} images={images} />,
   });
 
+  const stepsRow = (turn: Turn): Row[] => {
+    if (!onStep || !stepsOpen || turn !== newest) return [];
+    const steps = nextSteps(turn.answer.map((block) => block.reply.text).join("\n"));
+    return steps.length > 0 ? [{ key: `steps:${turn.key}`, turn: turn.key, node: <StepButtons steps={steps} onStep={onStep} /> }] : [];
+  };
+
   const turnRows = (turn: Turn): Row[] => {
     const prompt: Row[] = turn.prompt ? [{ key: turn.key, turn: turn.key, node: <PromptView text={turn.prompt.text} />, startsTurn: true }] : [];
     const toRow = blockRow(turn);
     if (!turn.finished || held.has(turn.key) || turn.answer.length === 0) return [...prompt, ...turn.blocks.map(toRow)];
     const footer: Row = { key: `answer:${turn.key}`, turn: turn.key, node: <AnswerFooter turn={turn} onToTop={() => toTop(turn.key)} /> };
-    if (!foldable(turn)) return [...prompt, ...turn.blocks.map(toRow), footer];
+    const below = [footer, ...stepsRow(turn)];
+    if (!foldable(turn)) return [...prompt, ...turn.blocks.map(toRow), ...below];
     const line = `line:${turn.key}`;
     return [
       ...prompt,
       { key: line, turn: turn.key, node: <TurnLine durationMs={turn.durationMs} open={open.has(line)} onToggle={() => toggle(line)} /> },
       ...(open.has(line) ? turn.before.map(toRow) : []),
       ...turn.answer.map(toRow),
-      footer,
+      ...below,
     ];
   };
 

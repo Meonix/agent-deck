@@ -22,6 +22,8 @@ import { type Mark, RoundMark, tone } from "./statusTone";
 import { type Stopped, StoppedCard } from "./StoppedCard";
 import { registerDropTarget } from "./dropTargets";
 import { useComposer } from "./useComposer";
+import { QuickPromptRow } from "./QuickPromptRow";
+import { useQuickPrompts } from "./useQuickPrompts";
 import { promptHistory } from "./composerLogic";
 import { ViewLayer } from "./ViewLayer";
 import { type PaneView, ViewSwitch } from "./ViewSwitch";
@@ -278,7 +280,8 @@ export function TerminalPane({
     return null;
   }, [chat.items, sentPrompts]);
   const history = useMemo(() => promptHistory(chat.items), [chat.items]);
-  const composerState = useComposer({ paneId, adapter, state, input, client, history, onSent: (prompt) => onSent(paneId, prompt), inputRef: composer, lastPrompt });
+  const quickPrompts = useQuickPrompts(client);
+  const composerState = useComposer({ paneId, conversationId: pane.sessionId, workspaceId: entry.workspaceId, adapter, state, input, client, history, onSent: (prompt) => onSent(paneId, prompt), inputRef: composer, lastPrompt });
   const dialog = useDialog({ paneId, adapter, status, ended, chat, client, request });
   const asked = dialog.request?.kind === "question" ? dialog.request : null;
   const loadImage = useCallback((toolUseId: string, index: number) => client.chatImage(paneId, toolUseId, index), [client, paneId]);
@@ -432,7 +435,13 @@ export function TerminalPane({
             )
           ) : (
             <>
-              <ChatView chat={chat} started={pane.started} loadImage={loadImage} />
+              <ChatView
+                chat={chat}
+                started={pane.started}
+                loadImage={loadImage}
+                onStep={composerState.onStep}
+                stepsOpen={status.state !== "Running" && status.state !== "Needs Approval" && shownDialog === null}
+              />
               <ActivityBar state={status.state} activity={activity} />
               {/* Only one dialog is on screen, so at most one of these shows. Removing the focused strip blurs
                   with no relatedTarget, so only a move to another element clears the flag. */}
@@ -486,6 +495,7 @@ export function TerminalPane({
               </div>
               {panel && <PanelCard panel={panel} paneId={paneId} client={client} />}
               <QuoteButton onQuote={composerState.onQuote} />
+              <QuickPromptRow prompts={quickPrompts ?? []} onPick={composerState.onStep} />
               <Composer
                 paneId={paneId}
                 inputRef={composer}

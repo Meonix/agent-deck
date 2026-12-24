@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { historyStep, promptHistory, quoteOf, withQuote } from "./composerLogic";
+import { historyStep, promptHistory, quoteOf, withQuote, withStep } from "./composerLogic";
+
+describe("withStep (SRS-FR-207, SRS-FR-209)", () => {
+  it("puts the text alone in a blank draft", () => {
+    expect(withStep("", "Chạy test")).toBe("Chạy test");
+    expect(withStep("  \n", "Chạy test")).toBe("Chạy test");
+  });
+
+  it("adds it on a new line after the draft", () => {
+    expect(withStep("xem", "Chạy test")).toBe("xem\nChạy test");
+    expect(withStep("xem\n", "Chạy test")).toBe("xem\nChạy test");
+  });
+});
 
 describe("historyStep", () => {
   const h = ["a", "b"];

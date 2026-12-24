@@ -9,6 +9,7 @@ import { fakeAdapter, fakeSessions } from "../test/fakes";
 import { formatSize } from "./attachments";
 import { CHECKED_VERSION } from "./claudeScreenText";
 import { SettingsDialog } from "./SettingsDialog";
+import { quickPromptsOf } from "./useQuickPrompts";
 
 const info = (over: Partial<VersionInfo> = {}): VersionInfo => ({
   installed: "2.1.332",
@@ -76,7 +77,7 @@ describe("Default permission mode (SRS-FR-177)", () => {
   it("shows the saved mode and saves a new choice at once", async () => {
     const user = userEvent.setup();
     const { client } = renderDialog({
-      getSettings: vi.fn(async () => ({ version: 1, permissionMode: "default" as const, codeMode: true, codeModeSessions: [] })),
+      getSettings: vi.fn(async () => ({ version: 1, permissionMode: "default" as const, codeMode: true, codeModeSessions: [], quickPrompts: [] })),
     });
     expect(await screen.findByRole("radio", { name: new RegExp(labels.permissionModes.default) })).toBeChecked();
     await user.click(screen.getByRole("radio", { name: new RegExp(labels.permissionModes.acceptEdits) }));
@@ -136,7 +137,7 @@ describe("Code Mode (SRS-FR-181)", () => {
   it("turns back on", async () => {
     const user = userEvent.setup();
     const { client } = renderDialog({
-      getSettings: vi.fn(async () => ({ version: 1, permissionMode: "auto" as const, codeMode: false, codeModeSessions: [] })),
+      getSettings: vi.fn(async () => ({ version: 1, permissionMode: "auto" as const, codeMode: false, codeModeSessions: [], quickPrompts: [] })),
     });
     const toggle = screen.getByRole("switch", { name: labels.codeMode });
     await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "false"));
@@ -338,5 +339,61 @@ describe("Clear Prompt Files (SRS-FR-179)", () => {
     expect(client.clearPromptFiles).toHaveBeenCalledTimes(1);
     expect(await screen.findByText(labels.freed(formatSize(bytes)))).toBeInTheDocument();
     expect(clearButton()).toBeDisabled();
+  });
+});
+
+describe("Lệnh nhanh (SRS-FR-208)", () => {
+  const settings = (quickPrompts: string[]) => vi.fn(async () => ({ version: 1, permissionMode: "auto" as const, codeMode: true, codeModeSessions: [], quickPrompts }));
+  const group = () => within(dialog()).getByRole("group", { name: labels.quickPrompts });
+  const field = () => within(group()).getByRole("textbox", { name: labels.newQuickPrompt });
+  const add = () => within(group()).getByRole("button", { name: labels.addQuickPrompt });
+
+  it("adds a prompt at the end, saves the whole list and shares it with the chips", async () => {
+    const { client } = renderDialog({ getSettings: settings(["duyệt"]) });
+    const user = userEvent.setup();
+    await within(group()).findByText("duyệt");
+    expect(add()).toBeDisabled();
+    await user.type(field(), "Chạy test");
+    await user.click(add());
+    expect(client.setQuickPrompts).toHaveBeenCalledWith(["duyệt", "Chạy test"]);
+    await within(group()).findByText("Chạy test");
+    expect(field()).toHaveValue("");
+    expect(quickPromptsOf(client).get()).toEqual(["duyệt", "Chạy test"]);
+  });
+
+  it("disables Thêm once 20 are saved", async () => {
+    const twenty = Array.from({ length: 20 }, (_, i) => `p${i}`);
+    renderDialog({ getSettings: settings(twenty) });
+    await within(group()).findByText("p19");
+    await userEvent.setup().type(field(), "thứ 21");
+    expect(add()).toBeDisabled();
+  });
+
+  it("edits a prompt in place and removes another", async () => {
+    const { client } = renderDialog({ getSettings: settings(["a", "b"]) });
+    const user = userEvent.setup();
+    await user.click(await within(group()).findByRole("button", { name: labels.editQuickPrompt("a") }));
+    const edit = within(group()).getByRole("textbox", { name: labels.quickPromptField });
+    expect(edit).toHaveValue("a");
+    await user.clear(edit);
+    await user.type(edit, "c");
+    await user.click(within(group()).getByRole("button", { name: labels.saveQuickPrompt }));
+    expect(client.setQuickPrompts).toHaveBeenLastCalledWith(["c", "b"]);
+    await user.click(await within(group()).findByRole("button", { name: labels.removeQuickPrompt("b") }));
+    expect(client.setQuickPrompts).toHaveBeenLastCalledWith(["c"]);
+    await waitFor(() => expect(within(group()).queryByText("b")).not.toBeInTheDocument());
+    expect(within(group()).getByText("c")).toBeInTheDocument();
+  });
+
+  it("keeps the list and the typed text when saving fails", async () => {
+    const { client } = renderDialog({ getSettings: settings(["duyệt"]), setQuickPrompts: vi.fn(async () => Promise.reject("io")) });
+    const user = userEvent.setup();
+    await within(group()).findByText("duyệt");
+    await user.type(field(), "Chạy test");
+    await user.click(add());
+    expect(await within(group()).findByRole("alert")).toHaveTextContent(labels.quickPromptsSaveFailed);
+    expect(field()).toHaveValue("Chạy test");
+    expect(within(group()).getAllByRole("listitem").map((li) => li.textContent)).toEqual([expect.stringContaining("duyệt")]);
+    expect(quickPromptsOf(client).get()).toEqual(["duyệt"]);
   });
 });

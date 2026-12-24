@@ -594,3 +594,124 @@ describe("Trích vào prompt in the pane (SRS-FR-211)", () => {
     expect(client.sendPrompt).not.toHaveBeenCalled();
   });
 });
+
+describe("Keep drafts (SRS-FR-206)", () => {
+  const box = () => screen.getByRole("textbox", { name: labels.composerLabel });
+
+  it("gives a session its unsent text back when its pane opens again", async () => {
+    const { view } = renderPane(entry(fakeAdapter(), { view: "chat" }));
+    await userEvent.setup().type(box(), "gõ dở");
+    view.unmount();
+    renderPane(entry(fakeAdapter(), { view: "chat" }));
+    expect(box()).toHaveValue("gõ dở");
+  });
+
+  it("keeps it by conversation, so another session's pane starts empty", async () => {
+    const { view } = renderPane(entry(fakeAdapter(), { view: "chat" }));
+    await userEvent.setup().type(box(), "gõ dở");
+    view.unmount();
+    const other = entry(fakeAdapter(), { view: "chat" });
+    renderPane({ ...other, pane: { ...other.pane, paneId: "p2", sessionId: "s2" } });
+    expect(box()).toHaveValue("");
+  });
+
+  it("keeps a prompt the backend refuses", async () => {
+    const client = fakeSessions({ sendPrompt: vi.fn(async () => Promise.reject("too_long")) });
+    const { view } = renderPane(entry(fakeAdapter(), { view: "chat" }), client);
+    const user = userEvent.setup();
+    await user.type(box(), "dài quá");
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    await flush();
+    expect(client.sendPrompt).toHaveBeenCalled();
+    view.unmount();
+    renderPane(entry(fakeAdapter(), { view: "chat" }));
+    expect(box()).toHaveValue("dài quá");
+  });
+
+  it("keeps nothing once the prompt reached the session", async () => {
+    const { client, view } = renderPane(entry(fakeAdapter(), { view: "chat" }));
+    const user = userEvent.setup();
+    await user.type(box(), "chạy test");
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    await flush();
+    expect(client.sendPrompt).toHaveBeenCalledWith("p1", "chạy test");
+    expect(box()).toHaveValue("");
+    view.unmount();
+    renderPane(entry(fakeAdapter(), { view: "chat" }));
+    expect(box()).toHaveValue("");
+    expect(Object.keys(localStorage).filter((k) => k.startsWith("ad.draft."))).toEqual([]);
+  });
+});
+
+describe("Quick Prompt chips (SRS-FR-207)", () => {
+  const box = () => screen.getByRole("textbox", { name: labels.composerLabel });
+  const settingsWith = (quickPrompts: string[]) =>
+    fakeSessions({ getSettings: vi.fn(async () => ({ version: 1, permissionMode: "auto" as const, codeMode: true, codeModeSessions: [], quickPrompts })) });
+
+  it("fills the empty Composer with the chosen prompt without sending it", async () => {
+    const { client } = renderPane(entry(fakeAdapter(), { view: "chat" }), settingsWith(["Chạy test", "duyệt"]));
+    const row = await screen.findByRole("group", { name: labels.quickPrompts });
+    await userEvent.setup().click(within(row).getByRole("button", { name: "Chạy test" }));
+    expect(box()).toHaveValue("Chạy test");
+    expect(box()).toHaveFocus();
+    expect(client.sendPrompt).not.toHaveBeenCalled();
+  });
+
+  it("adds the prompt on a new line after the draft", async () => {
+    renderPane(entry(fakeAdapter(), { view: "chat" }), settingsWith(["Chạy test"]));
+    const user = userEvent.setup();
+    await user.type(box(), "xem");
+    await user.click(await screen.findByRole("button", { name: "Chạy test" }));
+    expect(box()).toHaveValue("xem\nChạy test");
+  });
+
+  it("shows no row without Quick Prompts", async () => {
+    const { client } = renderPane(entry(fakeAdapter(), { view: "chat" }));
+    await vi.waitFor(() => expect(client.getSettings).toHaveBeenCalled());
+    await flush();
+    expect(screen.queryByRole("group", { name: labels.quickPrompts })).not.toBeInTheDocument();
+  });
+});
+
+describe("Next-step buttons in the pane (SRS-FR-209)", () => {
+  const box = () => screen.getByRole("textbox", { name: labels.composerLabel });
+  const items = [
+    { kind: "prompt" as const, key: "u1", text: "làm tiếp" },
+    { kind: "reply" as const, key: "a1", text: "Recommend   ★ /dev-update add-chat-view" },
+    { kind: "turnEnd" as const, key: "e1", durationMs: 1000 },
+  ];
+  const chat = { loading: false, unreadable: false, held: {}, items };
+
+  it("adds the step on a new line after the draft without sending", async () => {
+    stubLayout();
+    const { client } = renderPane(entry(fakeAdapter(), { view: "chat", chat }));
+    const user = userEvent.setup();
+    await user.type(box(), "xem");
+    const steps = await screen.findByRole("group", { name: labels.nextSteps });
+    await user.click(within(steps).getByRole("button"));
+    expect(box()).toHaveValue("xem\n/dev-update add-chat-view");
+    expect(box()).toHaveFocus();
+    expect(client.sendPrompt).not.toHaveBeenCalled();
+  });
+
+  it("shows no step while an approval is open", async () => {
+    stubLayout();
+    renderPane(entry(fakeAdapter(), { view: "chat", chat, request: { kind: "permission", n: 1, tool: "Bash", detail: "ls" } as PaneEntry["request"] }));
+    await flush();
+    expect(screen.queryByRole("group", { name: labels.nextSteps })).not.toBeInTheDocument();
+  });
+
+  it("shows no step while the session waits for an approval", async () => {
+    stubLayout();
+    renderPane(entry(fakeAdapter(), { view: "chat", chat, status: { state: "Needs Approval", since: 1, reason: null, tracked: false } }));
+    await flush();
+    expect(screen.queryByRole("group", { name: labels.nextSteps })).not.toBeInTheDocument();
+  });
+
+  it("shows no step while the session runs", async () => {
+    stubLayout();
+    renderPane(entry(fakeAdapter(), { view: "chat", chat, status: { state: "Running", since: 1, reason: null, tracked: false } }));
+    await flush();
+    expect(screen.queryByRole("group", { name: labels.nextSteps })).not.toBeInTheDocument();
+  });
+});

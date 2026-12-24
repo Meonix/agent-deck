@@ -76,7 +76,7 @@ export type SessionListing = { sessions: SessionRow[]; unreadable: number };
 export type ChatImage = { ok: true; url: string } | { ok: false; reason: "too_large" | "not_found" | "failed" };
 
 export type PermissionMode = "default" | "acceptEdits" | "auto";
-export type Settings = { version: number; permissionMode: PermissionMode; codeMode: boolean; codeModeSessions: string[] };
+export type Settings = { version: number; permissionMode: PermissionMode; codeMode: boolean; codeModeSessions: string[]; quickPrompts: string[] };
 /** Each version, or the reason it could not be read. */
 export type VersionInfo = {
   installed: string | null;
@@ -206,6 +206,8 @@ export interface SessionsClient {
   setPermissionMode(mode: PermissionMode): Promise<void>;
   /** Applies to sessions opened afterwards (SRS-FR-181). */
   setCodeMode(on: boolean): Promise<void>;
+  /** Replaces the Quick Prompts; rejects "invalid" past 20 or for a blank one (SRS-FR-208). */
+  setQuickPrompts(prompts: string[]): Promise<void>;
   claudeVersionInfo(): Promise<VersionInfo>;
   /** Runs `claude update`; only ever on the user's click (SRS-FR-186). */
   updateClaudeCode(): Promise<UpdateResult>;
@@ -561,6 +563,7 @@ export const tauriSessionsClient: SessionsClient = {
   getSettings: () => invoke<Settings>("get_settings"),
   setPermissionMode: (mode) => invoke<void>("set_permission_mode", { mode }),
   setCodeMode: (on) => invoke<void>("set_code_mode", { on }),
+  setQuickPrompts: (prompts) => invoke<void>("set_quick_prompts", { prompts }),
   claudeVersionInfo: () => invoke<VersionInfo>("claude_version_info"),
   updateClaudeCode: () => invoke<UpdateResult>("update_claude_code"),
   list: (workspaceId) => invoke<SessionListing>("list_sessions", { workspaceId }),

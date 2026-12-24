@@ -3927,7 +3927,8 @@ describe("Composer (CR-016)", () => {
     const setItem = vi.spyOn(Storage.prototype, "setItem");
     try {
       await user.type(composer(), "chạy lại test");
-      expect(setItem).not.toHaveBeenCalled();
+      // Only the draft is kept as it is typed (SRS-FR-206).
+      expect(setItem.mock.calls.filter(([key]) => !key.startsWith("ad.draft."))).toEqual([]);
     } finally {
       setItem.mockRestore();
     }
@@ -4676,5 +4677,39 @@ describe("Dialog CSS (CR-020, design.html #dialogs and #chooser)", () => {
     expect(rule(".dlg-actions > *")).toMatch(/background:\s*transparent/);
     // Scoped to the action row: no rule restyles a button anywhere else in a dialog.
     expect(indexCss).not.toMatch(/\.dlg \.(allow|outline-btn|btn-danger)/);
+  });
+});
+
+describe("Drafts at launch (SRS-FR-206)", () => {
+  const draft = (id: string, workspaceId: string) => localStorage.setItem(`ad.draft.${id}`, JSON.stringify({ workspaceId, text: "gõ dở" }));
+  const kept = () => Object.keys(localStorage).filter((k) => k.startsWith("ad.draft.")).sort();
+
+  it("drops the drafts of sessions gone from the history, keeping a folder that cannot answer", async () => {
+    draft("gone", "a");
+    draft("here", "a");
+    draft("far", "b");
+    draft("lost", "x");
+    const list = vi.fn(async () => ({ sessions: [{ id: "here", title: "Still on disk", lastActivity: 1 }], unreadable: 0 }));
+    setup([ws("a", "agent-deck"), ws("b", "mokairo", true)], fakeSessions({ list }));
+    await vi.waitFor(() => expect(kept()).toEqual(["ad.draft.far", "ad.draft.here"]));
+    expect(list).not.toHaveBeenCalledWith("b");
+  });
+
+  it("keeps the drafts of a folder holding a transcript it cannot read", async () => {
+    draft("odd", "a");
+    const list = vi.fn(async () => ({ sessions: [], unreadable: 1 }));
+    setup([ws("a", "agent-deck")], fakeSessions({ list }));
+    await vi.waitFor(() => expect(list).toHaveBeenCalledWith("a"));
+    await act(async () => {});
+    expect(kept()).toEqual(["ad.draft.odd"]);
+  });
+
+  it("keeps the drafts when the listing fails", async () => {
+    draft("old", "a");
+    const list = vi.fn(async () => Promise.reject("io"));
+    setup([ws("a", "agent-deck")], fakeSessions({ list }));
+    await vi.waitFor(() => expect(list).toHaveBeenCalledWith("a"));
+    await act(async () => {});
+    expect(kept()).toEqual(["ad.draft.old"]);
   });
 });

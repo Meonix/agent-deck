@@ -91,6 +91,10 @@ body { background: var(--background); color: var(--foreground); font-family: var
 .cmd-chip { display: inline-block; margin-right: 4px; padding: 0 6px; border-radius: var(--oneui-radius-pill); background: var(--primary-foreground); color: var(--primary); font-family: var(--font-mono); font-size: 12px; }
 /* A known /command at the start of the Composer, drawn under the text (SRS-FR-213); no padding, so it stays aligned. */
 .cmd-mark { background: color-mix(in srgb, var(--primary) 22%, transparent); color: transparent; border-radius: 4px; }
+/* Next-step buttons under the last answer (SRS-FR-209, agent-deck-remote index.css). */
+.next-step { display: flex; max-width: 100%; align-items: baseline; gap: 8px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--oneui-surface); color: var(--foreground); font-size: 14px; line-height: 20px; text-align: left; }
+.next-step:hover { border-color: var(--ring); }
+.next-step-best { border-color: var(--ring); font-weight: 500; }
 .code-block { background: var(--muted); border-radius: var(--oneui-radius-row); overflow: hidden; }
 .code-head { border-bottom: 1px solid var(--border); min-height: 24px; }
 .code-copy:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }

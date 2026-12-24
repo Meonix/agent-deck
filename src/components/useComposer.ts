@@ -1,7 +1,8 @@
-import { type RefObject, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Readiness, RefusalCode, SessionState, SessionsClient } from "../api/sessions";
 import { labels } from "../labels";
-import { type HistoryPosition, historyStep, withQuote } from "./composerLogic";
+import { type HistoryPosition, historyStep, withQuote, withStep } from "./composerLogic";
+import { browserDrafts } from "./draftStore";
 import { canSend } from "./inputReady";
 import type { TerminalAdapter } from "./TerminalPane";
 import { useAttachments } from "./useAttachments";
@@ -9,6 +10,9 @@ import type { SuggestSource } from "./useSuggestionMenu";
 
 type Options = {
   paneId: string;
+  /** The conversation the draft is kept under (SRS-FR-206). */
+  conversationId: string;
+  workspaceId: string;
   /** The session terminal; null when Claude Code never started. */
   adapter: TerminalAdapter | null;
   /** "Ended" once the session ended, else its status. */
@@ -43,8 +47,15 @@ const FOLDED_PASTE = /\[Pasted text #\d+(?: \+\d+ lines)?\]/;
  * The Composer's state and actions for one pane (SRS-FR-154 to SRS-FR-158). The draft is local state, so a
  * keystroke re-renders this pane only; the pane stays mounted across view switches, so the draft survives them.
  */
-export function useComposer({ paneId, adapter, state, input, client, history, onSent, inputRef, lastPrompt = null }: Options) {
-  const [draft, setDraft] = useState("");
+export function useComposer({ paneId, conversationId, workspaceId, adapter, state, input, client, history, onSent, inputRef, lastPrompt = null }: Options) {
+  const [draft, setDraft] = useState(() => browserDrafts.read(conversationId));
+  // After /clear the pane's draft moves to the new conversation.
+  const keptUnder = useRef(conversationId);
+  useEffect(() => {
+    if (keptUnder.current !== conversationId) browserDrafts.remove(keptUnder.current);
+    keptUnder.current = conversationId;
+    browserDrafts.write(conversationId, workspaceId, draft);
+  }, [conversationId, workspaceId, draft]);
   // A pane whose session never started, or has ended, has nothing to send to.
   const readiness = !adapter || state === "Ended" ? ENDED : input;
   // Why the backend refused the last send; it goes once the text changes.
@@ -137,6 +148,13 @@ export function useComposer({ paneId, adapter, state, input, client, history, on
     caretToEnd.current = true;
     setDraft((current) => withQuote(current, quote));
   };
+  // A Quick Prompt or a next step goes in without sending (SRS-FR-207, SRS-FR-209).
+  const onStep = (text: string) => {
+    setPosition(null);
+    setNotice(null);
+    caretToEnd.current = true;
+    setDraft((current) => withStep(current, text));
+  };
 
   const attachments = useAttachments({ client, paneId, draft, setDraft, inputRef, onInsert: () => setPosition(null) });
 
@@ -152,6 +170,7 @@ export function useComposer({ paneId, adapter, state, input, client, history, on
     browsing: position !== null,
     suggest,
     onQuote,
+    onStep,
     onClear: () => {
       onChange("");
       attachments.dropAll();

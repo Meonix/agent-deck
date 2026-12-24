@@ -317,3 +317,59 @@ describe("Chat look in index.css (CR-016)", () => {
     expect(rule(".dot-busy")).toMatch(/background:\s*var\(--busy\)/);
   });
 });
+
+describe("Next-step buttons (SRS-FR-209)", () => {
+  const ASK: ChatEntry = { kind: "prompt", key: "u1:0", text: "làm tiếp" };
+  const answer = (text: string, key = "a1:0"): ChatEntry => ({ kind: "reply", key, text });
+  const END: ChatEntry = { kind: "turnEnd", key: "e1", durationMs: 1000 };
+  const STEPS = "Xong.\n\nRecommend   ★ /dev-update add-chat-view\n            ○ /commit";
+  const group = () => screen.queryByRole("group", { name: labels.nextSteps });
+  const show = async (items: ChatEntry[], over: { stepsOpen?: boolean } = {}) => {
+    const onStep = vi.fn();
+    render(<ChatView chat={chat(items)} onStep={onStep} stepsOpen={over.stepsOpen ?? true} />);
+    await settle();
+    return onStep;
+  };
+
+  beforeEach(() => stubLayout());
+
+  it("shows one button per step under the newest finished turn, and a press hands its text over", async () => {
+    const onStep = await show([ASK, answer(STEPS), END]);
+    const buttons = within(group()!).getAllByRole("button");
+    expect(buttons.map((b) => b.textContent)).toEqual(["★/dev-update add-chat-view", "○/commit"]);
+    await userEvent.setup().click(buttons[0]);
+    expect(onStep).toHaveBeenCalledWith("/dev-update add-chat-view");
+  });
+
+  it("gives a stop step no button", async () => {
+    await show([ASK, answer("Tiếp theo   ★ Dừng — chờ duyệt"), END]);
+    expect(group()).not.toBeInTheDocument();
+  });
+
+  it("shows none while a request is open or the session runs", async () => {
+    await show([ASK, answer(STEPS), END], { stepsOpen: false });
+    expect(group()).not.toBeInTheDocument();
+  });
+
+  it("shows them for a turn that finished while the user read above, once back at the end", async () => {
+    const long = Array.from({ length: 60 }, (_, n): ChatEntry => ({ kind: "reply", key: `s${n}`, text: `bước ${n}` }));
+    const live = [ASK, ...long];
+    const { rerender } = render(<ChatView chat={chat(live)} onStep={vi.fn()} />);
+    await settle();
+    await settle(400);
+    await act(async () => scrollViewportTo(viewport(), 500));
+    await settle();
+    rerender(<ChatView chat={chat([...live, answer(STEPS, "a9:0"), END])} onStep={vi.fn()} />);
+    await settle();
+    // The finished turn keeps its shape while the user reads above.
+    expect(group()).toBeNull();
+    await userEvent.setup().click(screen.getByRole("button", { name: labels.chat.toNewest }));
+    await settle(400);
+    expect(group()).toBeInTheDocument();
+  });
+
+  it("shows none for an older turn while a newer one runs", async () => {
+    await show([ASK, answer(STEPS), END, { kind: "prompt", key: "u2:0", text: "tiếp" }]);
+    expect(group()).not.toBeInTheDocument();
+  });
+});

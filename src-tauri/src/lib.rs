@@ -117,6 +117,7 @@ pub fn run() {
             settings::get_settings,
             settings::set_permission_mode,
             settings::set_code_mode,
+            settings::set_quick_prompts,
             claude_version::claude_version_info,
             claude_version::update_claude_code,
             pane_commands::open_pane,

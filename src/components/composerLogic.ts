@@ -37,6 +37,12 @@ export function quoteOf(passage: string): string {
   return `${trimmed.split(/\r?\n/).map((line) => `> ${line}`).join("\n")}\n`;
 }
 
+/** `text` alone in a blank draft, else on its own line after the draft (agent-deck-remote MainPage). */
+export function withStep(draft: string, text: string): string {
+  if (draft.trim() === "") return text;
+  return draft.endsWith("\n") ? draft + text : `${draft}\n${text}`;
+}
+
 /** The draft with `quote` on its own line after the text already there. */
 export function withQuote(draft: string, quote: string): string {
   return draft === "" || draft.endsWith("\n") ? draft + quote : `${draft}\n${quote}`;

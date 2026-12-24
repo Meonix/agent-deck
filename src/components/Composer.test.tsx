@@ -570,7 +570,7 @@ function renderAttaching(client: SessionsClient = fakeSessions()) {
   const adapter = fakeAdapter();
   function Harness() {
     const inputRef = useRef<HTMLTextAreaElement>(null);
-    const state = useComposer({ paneId: "p1", adapter, state: "Ready", input: READY, client, history: [], onSent: () => {}, inputRef });
+    const state = useComposer({ paneId: "p1", conversationId: "s1", workspaceId: "w", adapter, state: "Ready", input: READY, client, history: [], onSent: () => {}, inputRef });
     return <Composer paneId="p1" inputRef={inputRef} textSize={1} {...state} />;
   }
   render(<Harness />);
@@ -684,7 +684,7 @@ describe("pasting files into the Composer (SRS-FR-161, SRS-FR-162, SRS-FR-214)",
     const adapter = fakeAdapter();
     function Harness() {
       const inputRef = useRef<HTMLTextAreaElement>(null);
-      const state = useComposer({ paneId: "p1", adapter, state: "Ready", input: READY, client, history: [], onSent: () => {}, inputRef });
+      const state = useComposer({ paneId: "p1", conversationId: "s1", workspaceId: "w", adapter, state: "Ready", input: READY, client, history: [], onSent: () => {}, inputRef });
       return <Composer paneId="p1" inputRef={inputRef} textSize={1} {...state} />;
     }
     const { unmount } = render(<Harness />);
