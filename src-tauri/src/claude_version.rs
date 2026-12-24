@@ -1,19 +1,15 @@
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::State;
 
 use crate::commands::AppState;
-use crate::hooks::CURL;
+use crate::launcher::{find_claude, is_executable};
 
-const LATEST_URL: &str = "https://downloads.claude.ai/claude-code-releases/latest";
 const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
-const LATEST_TIMEOUT: Duration = Duration::from_secs(8);
-const UPDATE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const TIMEOUT_REASON: &str = "Hết thời gian chờ";
 
 pub struct Output {
@@ -145,150 +141,54 @@ pub fn installed(runner: &dyn CommandRunner, claude: &Path) -> Result<String, St
         .ok_or_else(|| format!("Không đọc được phiên bản: {}", out.stdout.trim()))
 }
 
-pub fn latest(runner: &dyn CommandRunner) -> Result<String, String> {
-    let out = runner
-        .run(CURL, &["-fsS", "-m", "5", LATEST_URL], LATEST_TIMEOUT)
-        .map_err(run_error_reason)?;
-    if !out.success {
-        return Err(failure_reason(&out));
-    }
-    let body = out.stdout.trim();
-    if is_version(body) {
-        Ok(body.to_string())
-    } else {
-        Err("Phản hồi không phải số phiên bản".to_string())
-    }
+/// The Claude Code version the screen texts were checked on (SRS-FR-232).
+pub const TESTED: &str = "2.1.332";
+
+/// The file Claude Code's native installer keeps for the tested version (A-19).
+pub fn tested_build(home: &Path) -> PathBuf {
+    home.join(".local").join("share").join("claude").join("versions").join(TESTED)
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub enum UpdateOutcome {
-    Updated(String),
-    AlreadyLatest(String),
+/// The tested build when it is installed, else `claude` as `find_claude` finds it.
+pub fn choose(home: Option<&Path>, path: &str) -> Option<PathBuf> {
+    home.map(tested_build)
+        .filter(|build| is_executable(build))
+        .or_else(|| find_claude(path, home))
 }
 
-pub fn update(runner: &dyn CommandRunner, claude: &Path) -> Result<UpdateOutcome, String> {
-    let before = installed(runner, claude)?;
-    let program = claude.to_string_lossy();
-    let out = runner
-        .run(&program, &["update"], UPDATE_TIMEOUT)
-        .map_err(run_error_reason)?;
-    if !out.success {
-        return Err(failure_reason(&out));
-    }
-    let after = installed(runner, claude)?;
-    Ok(if after == before {
-        UpdateOutcome::AlreadyLatest(after)
-    } else {
-        UpdateOutcome::Updated(after)
-    })
-}
-
-#[derive(Serialize)]
+#[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct VersionInfo {
     pub installed: Option<String>,
     pub installed_error: Option<String>,
-    pub latest: Option<String>,
-    pub latest_error: Option<String>,
-}
-
-#[derive(Serialize, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "camelCase")]
-pub enum UpdateResult {
-    Updated { version: String },
-    AlreadyLatest { version: String },
-    Failed { reason: String },
-    Busy,
+    pub tested: &'static str,
+    /// Whether the version in use is the tested one (SRS-FR-178, SRS-FR-187).
+    pub pinned: bool,
 }
 
 const NOT_FOUND: &str = "Không tìm thấy Claude Code";
 
-fn split<T>(r: Result<T, String>) -> (Option<T>, Option<String>) {
-    match r {
+pub fn version_info(runner: &dyn CommandRunner, claude: Option<&Path>, home: Option<&Path>) -> VersionInfo {
+    let installed = match claude {
+        None => Err(NOT_FOUND.to_string()),
+        Some(c) if home.is_some_and(|h| tested_build(h) == c) => Ok(TESTED.to_string()),
+        Some(c) => installed(runner, c),
+    };
+    let (installed, installed_error) = match installed {
         Ok(v) => (Some(v), None),
         Err(e) => (None, Some(e)),
-    }
+    };
+    let pinned = installed.as_deref() == Some(TESTED);
+    VersionInfo { installed, installed_error, tested: TESTED, pinned }
 }
 
 #[tauri::command]
 pub async fn claude_version_info(state: State<'_, AppState>) -> Result<VersionInfo, String> {
     let launch = state.launch.clone();
-    let (claude, path) = tauri::async_runtime::spawn_blocking(move || {
-        let l = launch.get();
-        (l.claude.clone(), l.path.clone())
-    })
-    .await
-    .map_err(|e| e.to_string())?;
-    let latest_path = path.clone();
-    let installed_task = tauri::async_runtime::spawn_blocking(move || match claude {
-        Some(c) => installed(&SystemRunner { path }, &c),
-        None => Err(NOT_FOUND.to_string()),
-    });
-    let latest_task =
-        tauri::async_runtime::spawn_blocking(move || latest(&SystemRunner { path: latest_path }));
-    let (installed, latest) = (installed_task.await, latest_task.await);
-    let flatten = |r: Result<Result<String, String>, _>| match r {
-        Ok(v) => v,
-        Err(e) => Err(format!("{e}")),
-    };
-    let (installed, installed_error) = split(flatten(installed));
-    let (latest, latest_error) = split(flatten(latest));
-    Ok(VersionInfo {
-        installed,
-        installed_error,
-        latest,
-        latest_error,
-    })
-}
-
-static UPDATING: AtomicBool = AtomicBool::new(false);
-
-struct UpdateGuard<'a>(&'a AtomicBool);
-
-impl<'a> UpdateGuard<'a> {
-    fn acquire(flag: &'a AtomicBool) -> Option<Self> {
-        (!flag.swap(true, Ordering::SeqCst)).then_some(UpdateGuard(flag))
-    }
-}
-
-impl Drop for UpdateGuard<'_> {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::SeqCst);
-    }
-}
-
-fn run_update(
-    flag: &AtomicBool,
-    runner: &dyn CommandRunner,
-    claude: Option<&Path>,
-) -> UpdateResult {
-    let Some(_guard) = UpdateGuard::acquire(flag) else {
-        return UpdateResult::Busy;
-    };
-    let Some(claude) = claude else {
-        return UpdateResult::Failed {
-            reason: NOT_FOUND.to_string(),
-        };
-    };
-    match update(runner, claude) {
-        Ok(UpdateOutcome::Updated(version)) => UpdateResult::Updated { version },
-        Ok(UpdateOutcome::AlreadyLatest(version)) => UpdateResult::AlreadyLatest { version },
-        Err(reason) => UpdateResult::Failed { reason },
-    }
-}
-
-#[tauri::command]
-pub async fn update_claude_code(state: State<'_, AppState>) -> Result<UpdateResult, String> {
-    let launch = state.launch.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let l = launch.get();
-        run_update(
-            &UPDATING,
-            &SystemRunner {
-                path: l.path.clone(),
-            },
-            l.claude.as_deref(),
-        )
+        let home = std::env::home_dir();
+        version_info(&SystemRunner { path: l.path.clone() }, l.claude.as_deref(), home.as_deref())
     })
     .await
     .map_err(|e| e.to_string())
@@ -354,14 +254,6 @@ mod tests {
         })
     }
 
-    fn fail(stderr: &str) -> Canned {
-        Ok(Output {
-            success: false,
-            stdout: String::new(),
-            stderr: stderr.into(),
-        })
-    }
-
     fn claude() -> &'static Path {
         Path::new("/bin/claude")
     }
@@ -379,123 +271,108 @@ mod tests {
         assert!(installed(&fake, claude()).is_err());
     }
 
-    #[test]
-    fn latest_accepts_a_plain_version() {
-        let fake = Fake::with(vec![ok("2.1.340\n")]);
-        assert_eq!(latest(&fake), Ok("2.1.340".to_string()));
-        let call = fake.calls.borrow()[0].clone();
-        assert!(call.contains("-fsS -m 5 https://downloads.claude.ai/claude-code-releases/latest"));
+    fn script(dir: &Path, name: &str) -> std::path::PathBuf {
+        std::fs::create_dir_all(dir).unwrap();
+        let file = dir.join(name);
+        std::fs::write(&file, "#!/bin/sh\necho '9.9.9 (Claude Code)'\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        file
+    }
+
+    fn claude_name() -> &'static str {
+        if cfg!(windows) { "claude.exe" } else { "claude" }
     }
 
     #[test]
-    fn latest_rejects_a_bad_body() {
-        let fake = Fake::with(vec![ok("<html>Not found</html>")]);
-        assert!(latest(&fake).is_err());
+    fn the_tested_build_wins_over_a_newer_claude_on_path() {
+        let home = tempfile::tempdir().unwrap();
+        let bin = tempfile::tempdir().unwrap();
+        let tested = script(&home.path().join(".local").join("share").join("claude").join("versions"), TESTED);
+        script(bin.path(), claude_name());
+        assert_eq!(choose(Some(home.path()), bin.path().to_str().unwrap()), Some(tested));
     }
 
     #[test]
-    fn latest_reports_a_curl_failure() {
-        let fake = Fake::with(vec![fail("curl: (6) Could not resolve host\n")]);
-        assert_eq!(
-            latest(&fake),
-            Err("curl: (6) Could not resolve host".to_string())
-        );
+    fn without_the_tested_build_claude_on_path_runs() {
+        let home = tempfile::tempdir().unwrap();
+        let bin = tempfile::tempdir().unwrap();
+        script(&home.path().join(".local").join("share").join("claude").join("versions"), "2.1.356");
+        let on_path = script(bin.path(), claude_name());
+        assert_eq!(choose(Some(home.path()), bin.path().to_str().unwrap()), Some(on_path));
     }
 
     #[test]
-    fn update_failure_reason_is_the_last_stderr_line() {
-        let fake = Fake::with(vec![
-            ok("2.1.332 (Claude Code)"),
-            fail("warn\n\nnetwork down\n\n"),
-        ]);
-        assert_eq!(update(&fake, claude()), Err("network down".to_string()));
+    fn a_folder_named_as_the_tested_version_is_skipped() {
+        let home = tempfile::tempdir().unwrap();
+        let bin = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(home.path().join(".local").join("share").join("claude").join("versions").join(TESTED)).unwrap();
+        let on_path = script(bin.path(), claude_name());
+        assert_eq!(choose(Some(home.path()), bin.path().to_str().unwrap()), Some(on_path));
     }
 
     #[test]
-    fn update_failure_falls_back_to_stdout() {
-        let bad = Ok(Output {
-            success: false,
-            stdout: "no way\n".into(),
-            stderr: String::new(),
-        });
-        let fake = Fake::with(vec![ok("2.1.332 (Claude Code)"), bad]);
-        assert_eq!(update(&fake, claude()), Err("no way".to_string()));
-    }
-
-    #[test]
-    fn update_to_the_same_version_is_already_latest() {
-        let fake = Fake::with(vec![
-            ok("2.1.332 (Claude Code)"),
-            ok("Claude Code is up to date (2.1.332)"),
-            ok("2.1.332 (Claude Code)"),
-        ]);
-        assert_eq!(
-            update(&fake, claude()),
-            Ok(UpdateOutcome::AlreadyLatest("2.1.332".to_string()))
-        );
-    }
-
-    #[test]
-    fn update_to_a_newer_version_is_updated() {
-        let fake = Fake::with(vec![
-            ok("2.1.332 (Claude Code)"),
-            ok("Updated"),
-            ok("2.1.340 (Claude Code)"),
-        ]);
-        assert_eq!(
-            update(&fake, claude()),
-            Ok(UpdateOutcome::Updated("2.1.340".to_string()))
-        );
-    }
-
-    #[test]
-    fn update_timeout_has_its_own_reason() {
-        let fake = Fake::with(vec![ok("2.1.332 (Claude Code)"), Err(RunError::Timeout)]);
-        assert_eq!(
-            update(&fake, claude()),
-            Err("Hết thời gian chờ".to_string())
-        );
-    }
-
-    #[test]
-    fn run_update_without_claude_fails_clearly() {
+    fn the_tested_build_reports_the_tested_version_without_running() {
+        let home = Path::new("/h");
         let fake = Fake::default();
-        assert_eq!(
-            run_update(&AtomicBool::new(false), &fake, None),
-            UpdateResult::Failed {
-                reason: NOT_FOUND.to_string()
-            }
-        );
+        let info = version_info(&fake, Some(&tested_build(home)), Some(home));
+        assert_eq!(info.installed.as_deref(), Some(TESTED));
+        assert_eq!(info.tested, TESTED);
+        assert!(info.pinned);
+        assert!(fake.calls.borrow().is_empty());
     }
 
     #[test]
-    fn a_second_update_while_one_runs_is_busy() {
-        let flag = AtomicBool::new(false);
-        let guard = UpdateGuard::acquire(&flag).expect("free");
-        assert_eq!(
-            run_update(&flag, &Fake::default(), Some(claude())),
-            UpdateResult::Busy
-        );
-        drop(guard);
-        let fake = Fake::with(vec![ok("2.1.332"), ok(""), ok("2.1.332")]);
-        assert_eq!(
-            run_update(&flag, &fake, Some(claude())),
-            UpdateResult::AlreadyLatest {
-                version: "2.1.332".to_string()
-            }
-        );
+    fn another_claude_is_asked_its_version() {
+        let fake = Fake::with(vec![ok("2.1.340 (Claude Code)\n")]);
+        let info = version_info(&fake, Some(claude()), Some(Path::new("/h")));
+        assert_eq!(info.installed.as_deref(), Some("2.1.340"));
+        assert_eq!(info.installed_error, None);
+        assert!(!info.pinned);
     }
 
     #[test]
-    fn results_serialize_for_the_frontend() {
-        let json = serde_json::to_string(&UpdateResult::AlreadyLatest {
-            version: "1.2.3".into(),
-        })
-        .unwrap();
-        assert_eq!(json, r#"{"kind":"alreadyLatest","version":"1.2.3"}"#);
-        assert_eq!(
-            serde_json::to_string(&UpdateResult::Busy).unwrap(),
-            r#"{"kind":"busy"}"#
-        );
+    fn no_claude_says_so() {
+        let info = version_info(&Fake::default(), None, None);
+        assert_eq!(info.installed, None);
+        assert_eq!(info.installed_error.as_deref(), Some(NOT_FOUND));
+    }
+
+    #[test]
+    fn a_claude_on_path_reporting_the_tested_version_is_pinned() {
+        let fake = Fake::with(vec![ok("2.1.332 (Claude Code)\n")]);
+        assert!(version_info(&fake, Some(claude()), Some(Path::new("/h"))).pinned);
+    }
+
+    /// `None` when the screen fixtures hold a screen captured on `version`, else the failure to report.
+    fn missing_capture(fixtures: &str, version: &str) -> Option<String> {
+        let banner = format!("Claude Code v{version}");
+        (!fixtures.contains(&banner)).then(|| format!("no screen captured on Claude Code {version}: add one to src/components/fixtures/claude-screens.ts before pinning it"))
+    }
+
+    fn screen_fixtures() -> String {
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../src/components/fixtures/claude-screens.ts")).unwrap()
+    }
+
+    #[test]
+    fn the_tested_version_has_captured_screens() {
+        if let Some(failure) = missing_capture(&screen_fixtures(), TESTED) {
+            panic!("{failure}");
+        }
+    }
+
+    #[test]
+    fn a_version_without_captures_is_reported_by_name() {
+        let failure = missing_capture(&screen_fixtures(), "0.0.0").expect("0.0.0 has no captures");
+        assert!(failure.contains("0.0.0"), "{failure}");
+    }
+
+    #[test]
+    fn version_info_serializes_for_the_window() {
+        let json = serde_json::to_value(version_info(&Fake::default(), None, None)).unwrap();
+        assert_eq!(json, serde_json::json!({"installed": null, "installedError": NOT_FOUND, "tested": TESTED, "pinned": false}));
     }
 }

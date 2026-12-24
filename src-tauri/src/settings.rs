@@ -53,7 +53,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             version: 1,
-            permission_mode: PermissionMode::Auto,
+            permission_mode: PermissionMode::Default,
             code_mode: true,
             code_mode_sessions: Vec::new(),
             quick_prompts: Vec::new(),
@@ -184,9 +184,20 @@ mod tests {
     fn missing_file_gives_defaults() {
         let data = tempdir().unwrap();
         let s = store(data.path()).snapshot();
-        assert_eq!(s.permission_mode, PermissionMode::Auto);
+        assert_eq!(s.permission_mode, PermissionMode::Default);
         assert!(s.code_mode);
         assert!(s.code_mode_sessions.is_empty());
+    }
+
+    #[test]
+    fn a_saved_auto_mode_stays_auto() {
+        let data = tempdir().unwrap();
+        fs::write(
+            data.path().join("settings.json"),
+            r#"{"version":1,"permissionMode":"auto","codeMode":true,"codeModeSessions":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(store(data.path()).snapshot().permission_mode, PermissionMode::Auto);
     }
 
     #[test]

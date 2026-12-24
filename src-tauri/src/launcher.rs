@@ -140,14 +140,14 @@ fn install_dirs(home: Option<&Path>) -> Vec<PathBuf> {
 }
 
 #[cfg(unix)]
-fn is_executable(path: &Path) -> bool {
+pub(crate) fn is_executable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     path.metadata()
         .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
 #[cfg(not(unix))]
-fn is_executable(path: &Path) -> bool {
+pub(crate) fn is_executable(path: &Path) -> bool {
     path.is_file()
 }
 
@@ -179,18 +179,21 @@ fn is_inherited_only(key: &str) -> bool {
     INHERITED_ONLY.contains(&key) || INHERITED_ONLY_PREFIXES.iter().any(|p| key.starts_with(p))
 }
 
+/// Set to `1` for every process the app starts (SRS-FR-186).
+pub const AUTOUPDATER_ENV: &str = "DISABLE_AUTOUPDATER";
+
 /// The user's own status line command, run by the app's status line wrapper.
 pub const STATUS_LINE_ENV: &str = "AGENT_DECK_STATUSLINE";
 
 /// Environment for a session: `base` without what only the launching context
-/// set, with PATH/TERM/COLORTERM set, plus `LANG` only when no locale variable
+/// set, with PATH/TERM/COLORTERM and DISABLE_AUTOUPDATER=1 (SRS-FR-186) set, plus `LANG` only when no locale variable
 /// is present, and `STATUS_LINE_ENV` when the user has a status line.
 pub fn session_env(
     base: &[(String, String)],
     resolved_path: &str,
     status_line: Option<&str>,
 ) -> Vec<(String, String)> {
-    const OVERRIDDEN: [&str; 3] = ["PATH", "TERM", "COLORTERM"];
+    const OVERRIDDEN: [&str; 4] = ["PATH", "TERM", "COLORTERM", AUTOUPDATER_ENV];
     let mut env: Vec<(String, String)> = base
         .iter()
         .filter(|(k, _)| !OVERRIDDEN.contains(&k.as_str()) && !is_inherited_only(k))
@@ -202,6 +205,7 @@ pub fn session_env(
     env.push(("PATH".into(), resolved_path.into()));
     env.push(("TERM".into(), "xterm-256color".into()));
     env.push(("COLORTERM".into(), "truecolor".into()));
+    env.push((AUTOUPDATER_ENV.into(), "1".into()));
     if !has_locale {
         env.push(("LANG".into(), "en_US.UTF-8".into()));
     }
@@ -460,6 +464,14 @@ mod tests {
         for k in kept {
             assert_eq!(get(&env, k), Some("v"), "{k} dropped");
         }
+    }
+
+    #[test]
+    fn automatic_update_is_off_even_when_the_app_was_started_with_it_on() {
+        let env = session_env(&[pair("DISABLE_AUTOUPDATER", "0")], "/p", None);
+        let values: Vec<_> = env.iter().filter(|(k, _)| k == "DISABLE_AUTOUPDATER").map(|(_, v)| v.as_str()).collect();
+        assert_eq!(values, ["1"]);
+        assert_eq!(get(&session_env(&[], "/p", None), "DISABLE_AUTOUPDATER"), Some("1"));
     }
 
     #[test]

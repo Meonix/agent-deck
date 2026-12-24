@@ -15,7 +15,7 @@ use crate::activity::{PaneActivity, StatusLineSink};
 use crate::chat_image::{ImageError, read_image};
 use crate::commands::AppState;
 use crate::hooks::{HookReply, HookServer, HookSink, hook_settings_value};
-use crate::launcher::{find_claude, login_shell_path_with, session_env};
+use crate::launcher::{AUTOUPDATER_ENV, login_shell_path_with, session_env};
 use crate::pane_chat::{PaneChat, reported_session, send_unreadable};
 use crate::pane_input::{PaneInput, SystemClock};
 use crate::prompt_gate::Refusal;
@@ -758,7 +758,7 @@ fn launch_for(path: String) -> Launch {
     // USERPROFILE on Windows, where HOME is usually unset.
     let home = std::env::home_dir();
     Launch {
-        claude: find_claude(&path, home.as_deref()),
+        claude: crate::claude_version::choose(home.as_deref(), &path),
         path,
     }
 }
@@ -831,7 +831,7 @@ fn session_args(
 ) -> Vec<String> {
     // In the inline settings, not the process env: `--settings` outranks the user's own `env`.
     let mut inline = hooks_json.unwrap_or_else(|| json!({}));
-    inline["env"] = json!({ CODE_MODE_ENV: if settings.code_mode { "1" } else { "0" } });
+    inline["env"] = json!({ CODE_MODE_ENV: if settings.code_mode { "1" } else { "0" }, AUTOUPDATER_ENV: "1" });
     vec![
         "--permission-mode".into(),
         settings.permission_mode.as_arg().into(),
@@ -1535,7 +1535,7 @@ mod tests {
                 json!({
                     "hooks": {"Stop": []},
                     "statusLine": {"type": "command"},
-                    "env": {CODE_MODE_ENV: value}
+                    "env": {CODE_MODE_ENV: value, "DISABLE_AUTOUPDATER": "1"}
                 })
             );
         }
@@ -1544,7 +1544,7 @@ mod tests {
     #[test]
     fn session_args_without_hooks_passes_env_only_settings() {
         let args = session_args(&settings(PermissionMode::Auto, true, &[]), None, "sid", true);
-        assert_eq!(args_settings(&args), json!({"env": {CODE_MODE_ENV: "1"}}));
+        assert_eq!(args_settings(&args), json!({"env": {CODE_MODE_ENV: "1", "DISABLE_AUTOUPDATER": "1"}}));
         assert_eq!(&args[4..], ["--resume", "sid"]);
     }
 

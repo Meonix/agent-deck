@@ -25,12 +25,12 @@ When the user chooses default, auto or acceptEdits as the default permission mod
 
 Traces: SRS-FR-177 ← BR-16 ← BO-05
 
-Labels: Thủ công (default), Tự sửa file (acceptEdits), Auto (auto). The default is auto.
+Labels: Thủ công (default), Tự sửa file (acceptEdits), Auto (auto). The default is default (Thủ công), as in agent-deck-remote (CR-027).
 
-#### Scenario: First launch uses auto
-- **GIVEN** the user has never chosen a mode and `~/.claude/settings.json` sets `permissions.defaultMode` to `default`
+#### Scenario: First launch uses default
+- **GIVEN** the user has never chosen a mode and `~/.claude/settings.json` sets `permissions.defaultMode` to `auto`
 - **WHEN** the user starts a new session
-- **THEN** the session starts in auto mode
+- **THEN** the session starts in default mode
 
 #### Scenario: Choice kept across launches
 - **WHEN** the user chooses Tự sửa file, quits the app, opens it again and starts a new session on `agent-deck`
@@ -100,89 +100,60 @@ The system remembers which sessions it last ran with Code Mode on (Code Mode Ses
 - **THEN** the session starts with Code Mode on
 
 ### Requirement: Claude Code version (SRS-FR-178)
-The system SHALL show the version of Claude Code in use on the Settings Page.
+The system SHALL show on the Settings Page the version of Claude Code in use, marked "đã ghim" when it is the tested version or "chưa test" otherwise.
 
 Traces: SRS-FR-178 ← BR-16 ← BO-05
 
-#### Scenario: Version in use
-- **GIVEN** the Claude Code the app launches reports `2.1.332 (Claude Code)`
+The version in use is the one SRS-FR-232 chose. When it cannot be read, the page shows why.
+
+#### Scenario: Tested version
+- **GIVEN** the sessions run the tested build 2.1.332
 - **WHEN** the user opens the Settings Page
-- **THEN** it shows "Đang dùng 2.1.332"
+- **THEN** it shows "Claude Code 2.1.332 (đã ghim)"
 
-### Requirement: Latest Claude Code version (SRS-FR-183)
-The system SHALL show the latest released version of Claude Code next to the version in use on the Settings Page.
-
-Traces: SRS-FR-183 ← BR-16 ← BO-05
-
-The latest version is the latest release channel of Claude Code. While it is being read the card says so; if it cannot be read the card shows "Không lấy được bản mới nhất" and Update ngay stays available.
-
-#### Scenario: Latest is newer
-- **GIVEN** the version in use is 2.1.332 and the latest release is 2.1.340
+#### Scenario: Untested version
+- **GIVEN** there is no tested build and `claude` on PATH reports 2.1.340
 - **WHEN** the user opens the Settings Page
-- **THEN** it shows "Đang dùng 2.1.332 · Mới nhất 2.1.340"
+- **THEN** it shows "Claude Code 2.1.340 (chưa test)"
 
-#### Scenario: Latest cannot be read
-- **GIVEN** the machine is offline
+#### Scenario: Version cannot be read
+- **GIVEN** `claude` cannot be found
 - **WHEN** the user opens the Settings Page
-- **THEN** it shows "Đang dùng 2.1.332" and "Không lấy được bản mới nhất"
-
-### Requirement: Update Claude Code (SRS-FR-184)
-When the user chooses Update ngay, the system SHALL update Claude Code to the latest released version and show the version in use afterwards.
-
-Traces: SRS-FR-184 ← BR-16 ← BO-05
-
-While the update runs, the button is locked. Open panes keep running the old version; sessions opened afterwards use the new one.
-
-#### Scenario: Update to a newer version
-- **GIVEN** the version in use is 2.1.332 and the latest is 2.1.340
-- **WHEN** the user chooses Update ngay and the update finishes
-- **THEN** the card shows "Đang dùng 2.1.340"
-
-#### Scenario: Already the latest
-- **GIVEN** the version in use is the latest
-- **WHEN** the user chooses Update ngay
-- **THEN** the card shows "Đã là bản mới nhất" and the version is unchanged
-
-### Requirement: Update failure (SRS-FR-185)
-If updating Claude Code fails, then the system SHALL show the reason on the Settings Page and leave the version in use unchanged.
-
-Traces: SRS-FR-185 ← BR-16 ← BO-05
-
-The system does not retry by itself.
-
-#### Scenario: Offline update
-- **GIVEN** the machine is offline and the version in use is 2.1.332
-- **WHEN** the user chooses Update ngay
-- **THEN** the card shows the reason the update failed
-- **AND** it still shows "Đang dùng 2.1.332"
-- **AND** no second update attempt starts until the user chooses Update ngay again
+- **THEN** it shows "Không tìm thấy Claude Code" and no "đã ghim" or "chưa test"
 
 ### Requirement: No automatic update by the app (SRS-FR-186)
-The system SHALL not update Claude Code unless the user chooses Update ngay.
+The system SHALL start every Claude Code process with its automatic update turned off.
 
 Traces: SRS-FR-186 ← BR-16 ← BO-05
 
-#### Scenario: Newer version available at launch
-- **GIVEN** a newer Claude Code version is released
-- **WHEN** the user opens the app and the Settings Page
-- **THEN** the app does not run an update and only shows "Mới nhất <version>"
+The app sets `DISABLE_AUTOUPDATER=1` in the environment of the processes it starts (sessions and the Home Terminal shell), and never writes Claude Code's machine-wide settings (SRS-NFR-006).
+
+#### Scenario: Session process
+- **WHEN** the app starts a session
+- **THEN** the Claude Code process has `DISABLE_AUTOUPDATER=1` in its environment
+- **AND** `~/.claude/settings.json` is unchanged
+
+#### Scenario: Inherited value replaced
+- **GIVEN** the app was started with `DISABLE_AUTOUPDATER=0`
+- **WHEN** the app starts a session
+- **THEN** the session's environment holds `DISABLE_AUTOUPDATER=1` once
 
 ### Requirement: Version differs from the checked version (SRS-FR-187)
-While the Claude Code version in use differs from the version the screen patterns were checked on, the system SHALL show "Khác bản đã kiểm <version>" on the Settings Page.
+While the Claude Code version in use differs from the tested version, the system SHALL show a warning with that version in the main window.
 
 Traces: SRS-FR-187 ← BR-16 ← BO-05
 
-The checked version is 2.1.332. The chip only informs; it blocks neither sessions nor Update ngay.
+The tested version is 2.1.332. The warning only informs; it blocks no session.
 
 #### Scenario: Version differs
 - **GIVEN** the version in use is 2.1.340
-- **WHEN** the user opens the Settings Page
-- **THEN** it shows "Khác bản đã kiểm 2.1.332"
+- **WHEN** the main window opens
+- **THEN** it shows "Claude Code 2.1.340 chưa test"
 
 #### Scenario: Version matches
 - **GIVEN** the version in use is 2.1.332
-- **WHEN** the user opens the Settings Page
-- **THEN** no "Khác bản đã kiểm" chip shows
+- **WHEN** the main window opens
+- **THEN** no "chưa test" warning shows
 
 ### Requirement: Clear Prompt Files (SRS-FR-179)
 When the user chooses Dọn file đính kèm, the system SHALL delete every Prompt File older than 1 hour that no open pane uses and show the size freed.
@@ -252,4 +223,21 @@ The Settings Page has a Lệnh nhanh group: a field with Thêm, and each saved p
 - **GIVEN** a `settings.json` written before Quick Prompts existed
 - **WHEN** the app reads it
 - **THEN** the Quick Prompts are empty and the other settings are kept
+
+### Requirement: Use the tested Claude Code (SRS-FR-232)
+When the app starts, the system SHALL run sessions with the installed Claude Code build of the tested version if it exists, else with the claude command on PATH.
+
+Traces: SRS-FR-232 ← BR-16 ← BO-05
+
+The tested build is `<home>/.local/share/claude/versions/<tested version>`, the file Claude Code's native installer keeps per version (A-19).
+
+#### Scenario: Tested build wins over PATH
+- **GIVEN** `~/.local/share/claude/versions/2.1.332` exists and `claude` on PATH is 2.1.340
+- **WHEN** the user starts a session
+- **THEN** the session runs `~/.local/share/claude/versions/2.1.332`
+
+#### Scenario: No tested build
+- **GIVEN** `~/.local/share/claude/versions/` holds only 2.1.356
+- **WHEN** the user starts a session
+- **THEN** the session runs `claude` found on PATH
 

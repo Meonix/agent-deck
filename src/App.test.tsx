@@ -4713,3 +4713,28 @@ describe("Drafts at launch (SRS-FR-206)", () => {
     expect(kept()).toEqual(["ad.draft.old"]);
   });
 });
+
+describe("Claude Code warning in the main window (SRS-FR-187)", () => {
+  const version = (installed: string | null) => vi.fn(async () => ({ installed, installedError: installed ? null : "Không tìm thấy Claude Code", tested: "2.1.332", pinned: installed === "2.1.332" }));
+
+  it("warns while the version in use is not the tested one", async () => {
+    setup([ws("a", "agent-deck")], fakeSessions({ claudeVersionInfo: version("2.1.340") }));
+    expect(await screen.findByRole("status", { name: "Claude Code 2.1.340 chưa test" })).toBeInTheDocument();
+  });
+
+  it("says nothing on the tested version", async () => {
+    const claudeVersionInfo = version("2.1.332");
+    setup([ws("a", "agent-deck")], fakeSessions({ claudeVersionInfo }));
+    await vi.waitFor(() => expect(claudeVersionInfo).toHaveBeenCalled());
+    await act(async () => {});
+    expect(screen.queryByText(/chưa test/)).toBeNull();
+  });
+
+  it("says nothing when the version cannot be read", async () => {
+    const claudeVersionInfo = version(null);
+    setup([ws("a", "agent-deck")], fakeSessions({ claudeVersionInfo }));
+    await vi.waitFor(() => expect(claudeVersionInfo).toHaveBeenCalled());
+    await act(async () => {});
+    expect(screen.queryByText(/chưa test/)).toBeNull();
+  });
+});

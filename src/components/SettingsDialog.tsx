@@ -1,9 +1,9 @@
 import { Close } from "./icons";
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
-import type { PermissionMode, SessionsClient, Settings, UpdateResult, VersionInfo } from "../api/sessions";
+import type { PermissionMode, SessionsClient, Settings } from "../api/sessions";
 import { labels } from "../labels";
 import { formatSize } from "./attachments";
-import { CHECKED_VERSION } from "./claudeScreenText";
+import { useClaudeVersion } from "./useClaudeVersion";
 import { ICON } from "./icon";
 import { useModalFocus } from "./useModalFocus";
 import { MAX_QUICK_PROMPTS, quickPromptsOf, useQuickPrompts } from "./useQuickPrompts";
@@ -298,131 +298,18 @@ function QuickPromptsCard({ client }: { client: SessionsClient }) {
   );
 }
 
-/** `running` survives the dialog closing (SRS-FR-184); `unseen` is a result that came while no dialog was open. */
-type UpdateStore = { running: boolean; unseen: UpdateResult | null; listeners: Set<(result: UpdateResult | null) => void> };
-
-const updates = new WeakMap<SessionsClient, UpdateStore>();
-
-function updateStore(client: SessionsClient): UpdateStore {
-  let store = updates.get(client);
-  if (!store) {
-    store = { running: false, unseen: null, listeners: new Set() };
-    updates.set(client, store);
-  }
-  return store;
-}
-
-// Only the button's click ever starts an update (SRS-FR-186); a failure waits for the next click (SRS-FR-185).
-async function startUpdate(client: SessionsClient) {
-  const store = updateStore(client);
-  if (store.running) return;
-  store.running = true;
-  store.unseen = null;
-  store.listeners.forEach((cb) => cb(null));
-  let result: UpdateResult;
-  try {
-    result = await client.updateClaudeCode();
-  } catch (e) {
-    result = { kind: "failed", reason: String(e) };
-  }
-  store.running = false;
-  if (store.listeners.size === 0) store.unseen = result;
-  store.listeners.forEach((cb) => cb(result));
-}
-
-/**
- * A result is shown once: by the dialog open when it comes, or by the next one opened. `live` marks a result that came
- * while this dialog was open, so it is newer than this dialog's version read.
- */
-function useUpdate(client: SessionsClient) {
-  const store = updateStore(client);
-  const [running, setRunning] = useState(store.running);
-  const [shown, setShown] = useState(() => (store.unseen ? { result: store.unseen, live: false } : null));
-  useEffect(() => {
-    const own = updateStore(client);
-    // Claimed here rather than in the state initializer, which StrictMode runs twice.
-    if (own.unseen === shown?.result) own.unseen = null;
-    setRunning(own.running);
-    const cb = (result: UpdateResult | null) => {
-      setRunning(own.running);
-      setShown(result ? { result, live: true } : null);
-    };
-    own.listeners.add(cb);
-    return () => void own.listeners.delete(cb);
-  }, [client]);
-  return { running, shown };
-}
-
 function ClaudeCodeCard({ client }: { client: SessionsClient }) {
-  const alive = useAlive();
-  const [info, setInfo] = useState<VersionInfo | null>(null);
-  const { running, shown } = useUpdate(client);
-  useEffect(() => {
-    client.claudeVersionInfo().then(
-      (v) => alive.current && setInfo(v),
-      (e) => alive.current && setInfo({ installed: null, installedError: String(e), latest: null, latestError: String(e) }),
-    );
-  }, [client, alive]);
-
-  const update = shown?.result ?? null;
-  const fresh = shown?.live && (update?.kind === "updated" || update?.kind === "alreadyLatest") ? update.version : null;
-  const installed = fresh ?? info?.installed ?? null;
+  const info = useClaudeVersion(client);
   const line = !info
-    ? labels.versionLine("…")
-    : installed
-      ? labels.versionLine(installed, info.latest)
+    ? "…"
+    : info.installed
+      ? labels.claudeVersion(info.installed, info.pinned)
       : (info.installedError ?? "");
-  const sub = running
-    ? labels.updateRunning
-    : !info
-      ? labels.readingLatest
-      : info.latest === null
-        ? labels.latestFailed
-        : update?.kind === "updated"
-          ? labels.newPanesUseVersion
-          : labels.openPanesKeepVersion;
-  const upToDate = installed !== null && installed === info?.latest;
-
   return (
     <Group heading={labels.claudeCodeHeading}>
-      <div className="space-y-3 px-3 py-3">
-        <div>
-          <div className="text-[14px] text-foreground">{line}</div>
-          <div className="text-[12px] text-muted-foreground">{sub}</div>
-          {update && !running && <UpdateNote result={update} />}
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={() => void startUpdate(client)}
-            disabled={!info || running}
-            className={`${PILL} ${upToDate ? "bg-muted text-foreground" : "bg-primary text-primary-foreground"} hover:opacity-80`}
-          >
-            {running ? labels.updating : labels.updateNow}
-          </button>
-          {installed !== null && installed !== CHECKED_VERSION && (
-            <span className="chip chip-app">{labels.versionDiffers(CHECKED_VERSION)}</span>
-          )}
-        </div>
-      </div>
+      <div className="px-3 py-3 text-[14px] text-foreground">{line}</div>
     </Group>
   );
-}
-
-function UpdateNote({ result }: { result: UpdateResult }) {
-  switch (result.kind) {
-    case "updated":
-      return <div className="mt-1 text-[12px] text-foreground">{labels.updatedTo(result.version)}</div>;
-    case "alreadyLatest":
-      return <div className="mt-1 text-[12px] text-foreground">{labels.alreadyLatest}</div>;
-    case "failed":
-      return (
-        <div role="alert" className="mt-1 text-[12px] text-error-foreground">
-          {labels.updateFailed(result.reason)}
-        </div>
-      );
-    case "busy":
-      return <div className="mt-1 text-[12px] text-muted-foreground">{labels.updateBusy}</div>;
-  }
 }
 
 function PromptFilesCard({ client }: { client: SessionsClient }) {

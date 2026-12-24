@@ -77,18 +77,14 @@ export type ChatImage = { ok: true; url: string } | { ok: false; reason: "too_la
 
 export type PermissionMode = "default" | "acceptEdits" | "auto";
 export type Settings = { version: number; permissionMode: PermissionMode; codeMode: boolean; codeModeSessions: string[]; quickPrompts: string[] };
-/** Each version, or the reason it could not be read. */
+/** The version the sessions run, or why it could not be read, and the tested one (SRS-FR-178). */
 export type VersionInfo = {
   installed: string | null;
   installedError: string | null;
-  latest: string | null;
-  latestError: string | null;
+  tested: string;
+  /** Whether `installed` is the tested version; decided by the backend. */
+  pinned: boolean;
 };
-/** "busy": another update is still running. */
-export type UpdateResult =
-  | { kind: "updated" | "alreadyLatest"; version: string }
-  | { kind: "failed"; reason: string }
-  | { kind: "busy" };
 
 /** A question of an AskUserQuestion request, as Claude Code asks it. */
 export type RequestQuestion = {
@@ -209,8 +205,6 @@ export interface SessionsClient {
   /** Replaces the Quick Prompts; rejects "invalid" past 20 or for a blank one (SRS-FR-208). */
   setQuickPrompts(prompts: string[]): Promise<void>;
   claudeVersionInfo(): Promise<VersionInfo>;
-  /** Runs `claude update`; only ever on the user's click (SRS-FR-186). */
-  updateClaudeCode(): Promise<UpdateResult>;
   /** The workspace's Claude Code sessions, newest first; rejects with "folder_missing". */
   list(workspaceId: string): Promise<SessionListing>;
   /**
@@ -565,7 +559,6 @@ export const tauriSessionsClient: SessionsClient = {
   setCodeMode: (on) => invoke<void>("set_code_mode", { on }),
   setQuickPrompts: (prompts) => invoke<void>("set_quick_prompts", { prompts }),
   claudeVersionInfo: () => invoke<VersionInfo>("claude_version_info"),
-  updateClaudeCode: () => invoke<UpdateResult>("update_claude_code"),
   list: (workspaceId) => invoke<SessionListing>("list_sessions", { workspaceId }),
   deleteSession: (workspaceId, sessionId, paneId) =>
     invoke<void>("delete_session", { workspaceId, sessionId, paneId: paneId ?? null }),

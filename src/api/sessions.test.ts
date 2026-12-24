@@ -249,13 +249,11 @@ describe("tauriSessionsClient (5.1)", () => {
     await tauriSessionsClient.setPermissionMode("acceptEdits");
     await tauriSessionsClient.setCodeMode(false);
     await tauriSessionsClient.claudeVersionInfo();
-    await tauriSessionsClient.updateClaudeCode();
     expect(tauri.invoke.mock.calls).toEqual([
       ["get_settings"],
       ["set_permission_mode", { mode: "acceptEdits" }],
       ["set_code_mode", { on: false }],
       ["claude_version_info"],
-      ["update_claude_code"],
     ]);
   });
 });

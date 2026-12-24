@@ -22,6 +22,7 @@ import { mergeSessions, type OpenSession } from "./components/sessionList";
 import { ICON, ICON_SM } from "./components/icon";
 import { useMinuteClock, useSessionList } from "./components/useSessionList";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar";
+import { ClaudeVersionWarning } from "./components/ClaudeVersionWarning";
 import { countTerminals, type DiagClient } from "./diagnostics";
 import { labels } from "./labels";
 
@@ -338,6 +339,7 @@ function Workbench({ workspaces: workspacesClient, sessions, createTerminal: mak
       {/* After the Sidebar, so Tab reaches its rows first; absolute, so it takes no grid column. */}
       <SidebarToggle shown={sidebar.shown} covered={panes.maximizedId !== null} onToggle={sidebar.toggle} />
       <main className="flex min-h-0 min-w-0 flex-col gap-oneui">
+        <ClaudeVersionWarning client={sessions} />
         {/* The new pane's size is measured on this box, so the Home Terminal's height is not counted. */}
         <div ref={paneArea} className="min-h-0 flex-1">
           {panes.layout ? (
