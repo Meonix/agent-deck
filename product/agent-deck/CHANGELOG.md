@@ -1586,3 +1586,29 @@ Backlog (áp sau GATE CR):
 - Dòng Nguồn: SRS v1.26 (2026-12-17).
 
 Việc tiếp theo: /dev-update update-session-status.
+
+## CR-030 — Gợi ý lệnh "/" mở ở đầu mọi từ, không chỉ đầu Composer
+Ngày: 2026-12-24
+Yêu cầu: "SRS-FR-159 ngay — để SRS khớp code đã merge". PO đã chốt ngày 2026-12-24 ở GATE 1 của mục 57 ("giữ đi"): menu "/" mở trên mọi từ giữa câu như code và agent-deck-remote; câu chữ SRS-FR-159 sửa qua /ba-change.
+Status: Approved (2026-12-24)
+Ảnh hưởng:
+- SRS-FR-159: câu EARS ghi "at the start of the Composer", trong khi code (`src/components/suggestions.ts` `trigger`) và agent-deck-remote mở menu trên "/" ở đầu bất kỳ từ nào (sau dấu cách hoặc xuống dòng), vì skill có thể gọi giữa prompt.
+- `openspec/specs/composer/spec.md` › Command suggestions (SRS-FR-159): đã ghi "at the start of the Composer or of a word" từ lúc archive update-composer-tools (2026-12-24, mục 57 `archived`). Spec và code đã khớp câu mới, không cần /dev-update.
+- BR-12 giữ nguyên nghĩa; BRD giữ v8.0.
+- SRS mục 2.x luồng chính Composer ("gõ "/" hoặc "@" để chọn gợi ý"): không đổi.
+Diff đề xuất:
+
+Phiên bản: SRS v1.26 → v1.27; BRD giữ v8.0.
+
+SRS:
+- SRS-FR-159 trước: "When the user types "/" at the start of the Composer, the system shall suggest up to 8 commands whose name contains the typed text, names starting with it first, each with its description."
+  Sau: "When the user types "/" at the start of the Composer or of a word in it, the system shall suggest up to 8 commands whose name contains the typed text, names starting with it first, each with its description."
+  - Thêm Giải thích: "sửa ở CR-030: menu mở trên "/" ở đầu prompt hoặc ngay sau dấu cách, xuống dòng, và đóng khi sau lệnh có dấu cách hoặc xuống dòng; skill gọi được giữa prompt như agent-deck-remote."
+  - Thêm ví dụ: Composer có "xem lại rồi /rev" → menu hiện "/review" đứng đầu.
+  - Thêm ví dụ âm: gõ "a/rev" (dấu "/" giữa một từ) → không có gợi ý.
+- Mục 14: v1.27 · 2026-12-24 · PO · CR-030: SRS-FR-159 mở gợi ý lệnh ở đầu mọi từ; theo BRD v8.0.
+
+Backlog (áp sau GATE CR):
+- Dòng Nguồn: SRS v1.27 (2026-12-24). Không đổi mục nào; mục 41 và 57 giữ `archived`.
+
+Việc tiếp theo: không cần /dev-update (spec và code đã khớp); chỉ áp SRS và backlog.

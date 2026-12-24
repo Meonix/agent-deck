@@ -2,7 +2,7 @@
 req-doc: srs
 slug: agent-deck
 scope: product
-status: Baselined v1.26 (2026-12-17)
+status: Baselined v1.27 (2026-12-24)
 source: product/agent-deck/BRD.md
 ---
 # SRS — agent-deck
@@ -1525,10 +1525,13 @@ When the user presses ↑ or ↓ in an empty Composer, the system shall step thr
 - Nguồn: BR-12
 
 ### SRS-FR-159 — Command suggestions
-When the user types "/" at the start of the Composer, the system shall suggest up to 8 commands whose name contains the typed text, names starting with it first, each with its description.
+When the user types "/" at the start of the Composer or of a word in it, the system shall suggest up to 8 commands whose name contains the typed text, names starting with it first, each with its description.
 - Giải thích: nguồn lệnh giữ như trước: lệnh có sẵn, lệnh và skill của người dùng và workspace, lệnh của plugin đang bật (cài đặt của project thắng). Sửa ở CR-027: khớp chứa, tối đa 8, có mô tả.
+- Giải thích: sửa ở CR-030: menu mở trên "/" ở đầu prompt hoặc ngay sau dấu cách, xuống dòng, và đóng khi sau lệnh có dấu cách hoặc xuống dòng; skill gọi được giữa prompt như agent-deck-remote.
 - Ví dụ: gõ "/rev" → "/review" đứng đầu, "/pr-review" sau.
+- Ví dụ: Composer có "xem lại rồi /rev" → menu hiện "/review" đứng đầu.
 - Ví dụ âm: gõ "/zzz" → không có gợi ý.
+- Ví dụ âm: gõ "a/rev" (dấu "/" giữa một từ) → không có gợi ý.
 - Kiểm chứng: Test
 - Ưu tiên: Should
 - Nguồn: BR-12
@@ -2794,3 +2797,4 @@ The system shall not read, store or send any Claude login token.
 | v1.24 | 2026-12-10 | PO | CR-027: làm lại theo agent-deck-remote, chạy local; xoá SRS-FR-169 đến SRS-FR-176 (Plan, Files View), SRS-FR-183, SRS-FR-184, SRS-FR-185; sửa SRS-FR-007, SRS-FR-018, SRS-FR-028, SRS-FR-032, SRS-FR-052, SRS-FR-062, SRS-FR-086, SRS-FR-143, SRS-FR-146, SRS-FR-149, SRS-FR-152, SRS-FR-157 đến SRS-FR-168, SRS-FR-177 đến SRS-FR-180, SRS-FR-186, SRS-FR-187, SRS-FR-189, RULE-05, RULE-06, A-15, mục 5 Trạng thái; thêm SRS-FR-190 đến SRS-FR-253, SRS-NFR-015, RULE-13, A-18, A-19, A-20; theo BRD v8.0 |
 | v1.25 | 2026-12-15 | PO | CR-028: ô đã dừng được nhớ qua lần mở app; tên phiên thay tiêu đề; sửa SRS-FR-030, SRS-FR-084, SRS-FR-085, RULE-01, Giải thích SRS-FR-104, SRS-FR-191, SRS-FR-193, SRS-FR-195, ví dụ SRS-FR-064; thêm SRS-FR-254; theo BRD v8.0 |
 | v1.26 | 2026-12-17 | PO | CR-029: sửa SRS-FR-198, Giải thích và ví dụ SRS-FR-201, thuật ngữ `Background`, mục 5 Trạng thái, A-17; theo BRD v8.0 |
+| v1.27 | 2026-12-24 | PO | CR-030: SRS-FR-159 mở gợi ý lệnh ở đầu mọi từ; theo BRD v8.0 |
