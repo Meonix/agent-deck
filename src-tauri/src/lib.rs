@@ -23,6 +23,7 @@ pub mod profiles;
 pub mod prompt_gate;
 pub mod pty;
 mod session_commands;
+mod usage_commands;
 pub mod session_book;
 pub mod session_list;
 pub mod session_title;
@@ -34,6 +35,7 @@ pub mod status_line;
 pub mod suggest;
 pub mod transcript;
 pub mod transcript_copy;
+pub mod usage;
 pub mod watchdog;
 pub mod workspace;
 
@@ -96,6 +98,13 @@ pub fn run() {
             if let Some(warning) = warning {
                 diag::warn("profiles", &warning);
             }
+            let profiles = Arc::new(profiles);
+            let reading = profiles.clone();
+            let usage = Arc::new(usage::UsageBoard::new(
+                &data_dir,
+                Box::new(move || reading.active()),
+                Box::new(usage_commands::WindowUsage(app.handle().clone())),
+            ));
             let store = WorkspaceStore::new(data_dir);
             let list = store.load()?;
             app.manage(AppState {
@@ -104,7 +113,7 @@ pub fn run() {
                 settings: Arc::new(settings),
                 panes: Mutex::new(PaneRegistry::new()),
                 book: Arc::new(book),
-                profiles: Arc::new(profiles),
+                profiles,
                 shells: Mutex::new(ShellRegistry::new()),
                 launch,
                 hooks: HookServer::start()
@@ -115,6 +124,7 @@ pub fn run() {
                     .map(Arc::new),
                 watchdog: Mutex::new(watchdog::Watchdog::new()),
                 prompt_owners: Mutex::new(Default::default()),
+                usage,
             });
             app.manage(prompt_file_commands::Uploads::default());
             diag_commands::start_sampler(app.handle().clone());
@@ -137,6 +147,7 @@ pub fn run() {
             settings::set_quick_prompts,
             claude_version::claude_version_info,
             profile_commands::list_profiles,
+            usage_commands::usage,
             profile_commands::add_profile,
             profile_commands::choose_profile,
             profile_commands::profile_login_command,

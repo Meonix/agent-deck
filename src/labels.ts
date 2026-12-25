@@ -1,4 +1,4 @@
-import type { PanelKey, SessionState } from "./api/sessions";
+import type { PanelKey, SessionState, UsageWindow } from "./api/sessions";
 import type { CountTone, PillState } from "./components/statusHighlight";
 
 /** RULE-01's title for a session with no prompt yet; a data value the backend also sends. */
@@ -307,6 +307,12 @@ export const labels = {
 
   accountCard: "Tài khoản Claude đang dùng",
   accountTitle: "Tài khoản Claude",
+  usageTitle: "Hạn mức Claude",
+  usageWindow: (window: UsageWindow) => (window === "five_hour" ? "5 giờ" : "Tuần"),
+  usageNoData: "Chưa có số liệu",
+  usageResetsAt: (when: string) => `Đặt lại lúc ${when}`,
+  usageWarning: (window: UsageWindow, percent: number, when: string) =>
+    `Đã dùng ${percent}% hạn mức ${labels.usageWindow(window).toLowerCase()} · đặt lại lúc ${when}`,
   defaultProfile: "Mặc định",
   profileLine: (name: string, ready: boolean) => `${name} · ${ready ? "sẵn sàng" : "chưa đăng nhập"}`,
   activeProfile: "Đang dùng",

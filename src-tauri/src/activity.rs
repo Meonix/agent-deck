@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use crate::hooks::{HookReply, HookSink};
 use crate::pane_status::{StatusOut, now_ms};
 use crate::transcript::tool_arg;
+use crate::usage::UsageFeed;
 
 /// The task type of a subagent in Stop's `background_tasks`.
 const SUBAGENT: &str = "subagent";
@@ -265,11 +266,21 @@ impl PaneActivity {
 }
 
 /// The sink of a pane's status line token: its input has no `hook_event_name`.
-pub struct StatusLineSink(pub Arc<PaneActivity>);
+pub struct StatusLineSink {
+    activity: Arc<PaneActivity>,
+    usage: UsageFeed,
+}
+
+impl StatusLineSink {
+    pub fn new(activity: Arc<PaneActivity>, usage: UsageFeed) -> Self {
+        StatusLineSink { activity, usage }
+    }
+}
 
 impl HookSink for StatusLineSink {
     fn hook(&self, event: Value) -> HookReply {
-        self.0.status_line(&event);
+        self.activity.status_line(&event);
+        self.usage.board.on_status_line(&self.usage.profile, &event, crate::profile_share::unix_now());
         HookReply::Done
     }
 }
@@ -793,10 +804,21 @@ mod tests {
     }
 
     #[test]
+    fn a_status_line_also_reaches_the_usage_board_under_the_sessions_profile() {
+        use crate::profile_share::unix_now;
+        let board = crate::usage::quiet_board("p2");
+        let pane = Arc::new(PaneActivity::new(Path::new("/w"), Arc::new(Outbox::default())));
+        let status = StatusLineSink::new(pane, UsageFeed { board: board.clone(), profile: "p2".into() });
+        let resets_at = unix_now() + 3600;
+        status.hook(json!({"rate_limits": {"seven_day": {"used_percentage": 61, "resets_at": resets_at}}}));
+        assert_eq!(board.view(unix_now()).week.map(|u| (u.percent, u.resets_at)), Some((61, resets_at)));
+    }
+
+    #[test]
     fn pane_activity_sends_each_change_once_on_the_channel() {
         let out = Outbox::default();
         let pane = Arc::new(PaneActivity::new(Path::new("/w"), Arc::new(out.clone())));
-        let status = StatusLineSink(pane.clone());
+        let status = StatusLineSink::new(pane.clone(), UsageFeed { board: crate::usage::quiet_board("default"), profile: "default".into() });
 
         let before = now_ms();
         pane.hook(&npm_test());

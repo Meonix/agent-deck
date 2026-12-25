@@ -26,6 +26,7 @@ import { ClaudeVersionWarning } from "./components/ClaudeVersionWarning";
 import { AccountCard } from "./components/AccountCard";
 import { ProfileDialog } from "./components/ProfileDialog";
 import { useProfiles } from "./components/useProfiles";
+import { useUsage } from "./components/useUsage";
 import { countTerminals, type DiagClient } from "./diagnostics";
 import { labels } from "./labels";
 
@@ -319,6 +320,7 @@ function Workbench({ workspaces: workspacesClient, sessions, createTerminal: mak
   const [accountOpen, setAccountOpen] = useState(false);
   const closeAccount = useCallback(() => setAccountOpen(false), []);
   const profiles = useProfiles(sessions);
+  const usage = useUsage(sessions);
   // Hidden under a dialog, the Sidebar would take the opener that closing hands focus back to.
   const sidebar = useSidebarToggle(mac ?? false, chooserWorkspace !== null || dialog !== null || settingsOpen || accountOpen);
   const home = useHomeTerminal(sessions, createTerminal);
@@ -350,7 +352,7 @@ function Workbench({ workspaces: workspacesClient, sessions, createTerminal: mak
         onToggleTerminal={home.toggle}
         terminalToggle={home.toggleButton}
         covered={panes.maximizedId !== null}
-        accountCard={<AccountCard profiles={profiles} onOpen={() => setAccountOpen(true)} />}
+        accountCard={<AccountCard profiles={profiles} usage={usage} onOpen={() => setAccountOpen(true)} />}
       />
       {/* After the Sidebar, so Tab reaches its rows first; absolute, so it takes no grid column. */}
       <SidebarToggle shown={sidebar.shown} covered={panes.maximizedId !== null} onToggle={sidebar.toggle} />

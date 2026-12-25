@@ -12,6 +12,7 @@ use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager, State};
 
 use crate::activity::{PaneActivity, StatusLineSink};
+use crate::usage::UsageFeed;
 use crate::chat_image::{ImageError, read_image};
 use crate::commands::AppState;
 use crate::hooks::{HookReply, HookServer, HookSink, hook_settings_value};
@@ -461,6 +462,7 @@ trait Wiring {
 
 /// The profile a session runs on: its config folder (None for the default) and its transcripts.
 struct RunProfile {
+    id: String,
     config_dir: Option<PathBuf>,
     projects: Option<PathBuf>,
 }
@@ -474,7 +476,7 @@ fn run_profile(state: &AppState, id: &str) -> Result<RunProfile, String> {
             format!("profile_share_failed:{id}:{why}")
         })?;
     }
-    Ok(RunProfile { config_dir, projects: state.profiles.projects_dir(id) })
+    Ok(RunProfile { id: id.to_string(), config_dir, projects: state.profiles.projects_dir(id) })
 }
 
 /// Copies a conversation's transcript into `to_profile` before it resumes there (SRS-FR-240).
@@ -744,6 +746,7 @@ impl Wiring for PaneWiring<'_> {
             config_dir: profile.config_dir.clone(),
             home: self.app.path().home_dir().ok(),
             book: run.clone(),
+            usage: UsageFeed { board: self.state.usage.clone(), profile: profile.id.clone() },
         };
         let sink = ChannelSink {
             channel: self.output.clone(),
@@ -929,6 +932,7 @@ struct PtySpawner<'a> {
     /// Where the user's own status line is looked up last; None skips that file.
     home: Option<PathBuf>,
     book: BookRun,
+    usage: UsageFeed,
 }
 
 impl PtySpawner<'_> {
@@ -989,7 +993,7 @@ impl Spawner for PtySpawner<'_> {
             };
             server.register(&token, Arc::new(sink));
             let status_token = uuid::Uuid::new_v4().to_string();
-            server.register(&status_token, Arc::new(StatusLineSink(activity)));
+            server.register(&status_token, Arc::new(StatusLineSink::new(activity, self.usage.clone())));
             hooks_json = Some(hook_settings_value(
                 &server.url_for(&token),
                 &server.url_for(&status_token),
@@ -1765,6 +1769,7 @@ mod tests {
                 hooks: None,
                 watchdog: Mutex::new(crate::watchdog::Watchdog::new()),
                 prompt_owners: Mutex::new(Default::default()),
+                usage: crate::usage::quiet_board(crate::profiles::DEFAULT_PROFILE),
             };
             App { state, workspace, home, data }
         }
@@ -1837,6 +1842,8 @@ mod tests {
             books: Mutex<Vec<BookRun>>,
             /// The config folder each spawner was wired with.
             profiles: Mutex<Vec<Option<PathBuf>>>,
+            /// The profile each spawner reports usage under.
+            usage_profiles: Mutex<Vec<String>>,
         }
 
         impl Fake {
@@ -1882,6 +1889,7 @@ mod tests {
             fn connect(&self, _: &WorkspaceView, run: &BookRun, profile: &RunProfile) -> (Box<dyn Spawner + '_>, Box<dyn OutputSink>) {
                 self.books.lock().unwrap().push(run.clone());
                 self.profiles.lock().unwrap().push(profile.config_dir.clone());
+                self.usage_profiles.lock().unwrap().push(profile.id.clone());
                 let spawner = FakeSpawner(self.missing, self.code_mode_off, self.runs.clone());
                 (Box::new(spawner), Box::new(NullSink))
             }
@@ -1923,6 +1931,16 @@ mod tests {
             assert_eq!(*claude.profiles.lock().unwrap(), [Some(p2.clone())]);
             assert_eq!(app.state.book.entries()[0].profile, "p2");
             assert_eq!(std::fs::read_to_string(p2.join("settings.json")).unwrap(), r#"{"later":1}"#);
+        }
+
+        #[test]
+        fn a_session_reports_its_limits_under_the_profile_it_runs_on() {
+            let app = app();
+            let claude = Fake::default();
+            app.start("a", &claude).unwrap();
+            app.on_p2();
+            app.start("b", &claude).unwrap();
+            assert_eq!(*claude.usage_profiles.lock().unwrap(), ["default", "p2"]);
         }
 
         #[test]
@@ -2262,6 +2280,7 @@ mod tests {
             projects_dir: None,
             home: None,
             book: book_run(),
+            usage: UsageFeed { board: crate::usage::quiet_board("default"), profile: "default".into() },
         }
     }
 

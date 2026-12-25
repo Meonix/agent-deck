@@ -27,6 +27,7 @@ pub struct AppState {
     pub watchdog: Mutex<crate::watchdog::Watchdog>,
     /// Prompt File folder name to the pane that saved it; not persisted, so a restart forgets owners.
     pub prompt_owners: Mutex<std::collections::HashMap<String, String>>,
+    pub usage: Arc<crate::usage::UsageBoard>,
 }
 
 #[tauri::command]

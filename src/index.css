@@ -123,6 +123,9 @@ body { background: var(--background); color: var(--foreground); font-family: var
 .ctx-full { color: var(--error-foreground); --ctx-stroke: var(--error); }
 .ctx-ring circle { stroke: var(--ctx-stroke, currentColor); }
 .ctx-ring .ctx-track { opacity: 0.25; }
+/* Account Card usage rows (SRS-FR-244): a warned row in the approval colours, the bar track faint. */
+.usage-warn { background: var(--approval-bg); color: var(--approval-foreground); }
+.usage-bar { background: color-mix(in srgb, currentColor 15%, transparent); }
 
 /* Approval Strip and the Question and plan cards, from design/agent-deck/cr016 strip(), QCARD and PCARD; .allow is above. */
 .strip { background: var(--approval-bg); color: var(--approval-foreground); border-radius: var(--oneui-radius-group); }

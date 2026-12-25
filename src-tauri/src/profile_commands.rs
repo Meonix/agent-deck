@@ -37,9 +37,14 @@ pub async fn add_profile(state: State<'_, AppState>) -> Result<AddedProfile, Str
 #[tauri::command]
 pub async fn choose_profile(id: String, state: State<'_, AppState>) -> Result<(), String> {
     let profiles = state.profiles.clone();
-    tauri::async_runtime::spawn_blocking(move || profiles.choose(&id).map_err(|e| e.code()))
-        .await
-        .map_err(|e| e.to_string())?
+    let usage = state.usage.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        profiles.choose(&id).map_err(|e| e.code())?;
+        usage.publish(crate::profile_share::unix_now());
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// The Home Terminal line that logs in on `id` again.

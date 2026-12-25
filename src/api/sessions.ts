@@ -1,4 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { Activity, ActivityAgent, ChatMessage } from "../components/chatState";
 
@@ -147,6 +148,17 @@ export type ProfileListing = { active: string; profiles: Profile[] };
 /** `loginCommand`: null when Claude Code was not found, so there is nothing to run. */
 export type AddedProfile = { id: string; loginCommand: string | null };
 
+/** `resetsAt` is in Unix seconds; `warn`: the row takes the warning colour (SRS-FR-244). */
+export type Usage = { percent: number; resetsAt: number; warn: boolean };
+/** The active profile's limits; null where no report came since launch or the reset time passed (SRS-FR-241, SRS-FR-242). */
+export type UsageView = { fiveHour: Usage | null; week: Usage | null };
+export type UsageWindow = "five_hour" | "week";
+export type UsageWarning = { window: UsageWindow; percent: number; resetsAt: number };
+/** `warnings`: the windows warned now, once each (SRS-FR-243). */
+export type UsageEvent = { view: UsageView; warnings: UsageWarning[] };
+/** Matches `USAGE_EVENT` in src-tauri/src/usage_commands.rs. */
+const USAGE_EVENT = "usage";
+
 /** The Home Terminal's shell id; pane ids are UUIDs, so it never names a pane (design D1). */
 export const HOME_SHELL_ID = "home";
 
@@ -220,6 +232,9 @@ export interface SessionsClient {
   chooseProfile(id: string): Promise<void>;
   /** The Home Terminal line that logs in on `id`; rejects with "claude_missing" or "profile_not_found". */
   profileLoginCommand(id: string): Promise<string>;
+  usage(): Promise<UsageView>;
+  /** Each new view of the active profile, after a report or after choosing a profile; resolves the unsubscribe. */
+  onUsage(listener: (event: UsageEvent) => void): Promise<() => void>;
   /** The workspace's Claude Code sessions, newest first; rejects with "folder_missing". */
   list(workspaceId: string): Promise<SessionListing>;
   /**
@@ -578,6 +593,8 @@ export const tauriSessionsClient: SessionsClient = {
   addProfile: () => invoke<AddedProfile>("add_profile"),
   chooseProfile: (id) => invoke<void>("choose_profile", { id }),
   profileLoginCommand: (id) => invoke<string>("profile_login_command", { id }),
+  usage: () => invoke<UsageView>("usage"),
+  onUsage: (listener) => listen<UsageEvent>(USAGE_EVENT, (e) => listener(e.payload)),
   list: (workspaceId) => invoke<SessionListing>("list_sessions", { workspaceId }),
   deleteSession: (workspaceId, sessionId, paneId) =>
     invoke<void>("delete_session", { workspaceId, sessionId, paneId: paneId ?? null }),

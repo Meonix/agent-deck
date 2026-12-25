@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import { type AnswerOutcome, type BookEntry, type ChatImage, HOME_SHELL_ID, type Panel, type PanelOutcome, type RememberedPane, type OpenedPane, type PaneRequest, type PaneStatus, type PaneStream, type Readiness, type SessionsClient } from "../api/sessions";
+import { type AnswerOutcome, type BookEntry, type ChatImage, HOME_SHELL_ID, type Panel, type PanelOutcome, type RememberedPane, type OpenedPane, type PaneRequest, type PaneStatus, type PaneStream, type Readiness, type SessionsClient, type UsageEvent, type UsageView } from "../api/sessions";
 import type { Activity, ChatMessage } from "../components/chatState";
 import type { ScreenLine } from "../components/TerminalPane";
 import type { TerminalAdapter, TerminalSize } from "../components/TerminalPane";
@@ -139,6 +139,8 @@ export type FakeSessions = SessionsClient & {
   codeMode: boolean;
   /** The name a test types for the next new session. */
   nextName(): string;
+  /** Sends a usage event as the backend's board does. */
+  emitUsage(event: UsageEvent): void;
 };
 
 type FakeOptions = {
@@ -157,6 +159,7 @@ export function fakeSessions(over: Partial<SessionsClient> & FakeOptions = {}) {
   const staged = new Map<string, { name: string; size: number }>();
   const { started = true, names = ["Fix login"], book = [], codeMode = true, ...methods } = over;
   let next = book.length;
+  const usageListeners = new Set<(event: UsageEvent) => void>();
   /** A stream whose exits, prompts and session changes reach the book, as they do in the backend. */
   const run = (pane: OpenedPane) => {
     const stream = fakeStream();
@@ -247,6 +250,12 @@ export function fakeSessions(over: Partial<SessionsClient> & FakeOptions = {}) {
     addProfile: vi.fn(async () => ({ id: "p2", loginCommand: "login p2" })),
     chooseProfile: vi.fn(async () => {}),
     profileLoginCommand: vi.fn(async (id: string) => `login ${id}`),
+    usage: vi.fn(async (): Promise<UsageView> => ({ fiveHour: null, week: null })),
+    onUsage: vi.fn(async (listener: (event: UsageEvent) => void) => {
+      usageListeners.add(listener);
+      return () => void usageListeners.delete(listener);
+    }),
+    emitUsage: (event: UsageEvent) => usageListeners.forEach((listener) => listener(event)),
     list: vi.fn(async () => ({ sessions: [], unreadable: 0 })),
     deleteSession: vi.fn(async () => {}),
     openShell: vi.fn(async (paneId: string) => {
