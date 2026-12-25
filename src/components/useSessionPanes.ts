@@ -2,7 +2,7 @@ import { type RefObject, useCallback, useEffect, useRef, useState } from "react"
 import { flushSync } from "react-dom";
 import type { BookEntry, OpenedPane, PaneStream, Readiness, SessionsClient } from "../api/sessions";
 import type { Workspace } from "../api/workspaces";
-import { labels } from "../labels";
+import { labels, profileRefusal } from "../labels";
 import { applyChat, initialChat } from "./chatState";
 import { latencyLogEnabled, withLatencyLog } from "./latencyLog";
 import { placePanes, readSnapshot, renamePanes, writeLayout } from "./paneSnapshot";
@@ -120,7 +120,7 @@ const SILENT: PaneStream = {
 /** Why `reopenPane` refused, as the Stopped Card tells it. */
 function obstacleOf(reason: unknown): Obstacle {
   if (reason === "folder_missing" || reason === "conversation_missing" || reason === "code_mode_off") return { kind: reason };
-  return { kind: "failed", detail: reason === "start_failed" ? labels.startFailed : errorDetail(reason) };
+  return { kind: "failed", detail: reason === "start_failed" ? labels.startFailed : (profileRefusal(reason, "reopen") ?? errorDetail(reason)) };
 }
 
 export function useSessionPanes(
@@ -336,11 +336,14 @@ export function useSessionPanes(
           focusHolder(open);
           return true;
         }
+        const refusal = profileRefusal(e);
         if (e === "folder_missing") {
           showToast(labels.folderNotFound);
           onFolderMissing();
         } else if (e === "session_limit") {
           showToast(labels.sessionLimit);
+        } else if (refusal) {
+          showToast(refusal);
         } else {
           const detail = e === "already_open" || e === "invalid_session" || e === "name_invalid" ? "" : errorDetail(e);
           showToast(detail ? `${labels.openFailed}: ${detail}` : labels.openFailed);

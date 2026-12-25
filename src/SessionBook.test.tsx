@@ -378,6 +378,14 @@ describe("Launch (SRS-FR-084 to SRS-FR-086, SRS-FR-254)", () => {
     await vi.waitFor(() => expect(composer("Saved x")).toHaveFocus());
   });
 
+  it("names the profile when the conversation cannot be copied to it (SRS-FR-240)", async () => {
+    const { sessions } = launch([bookEntry("x")], { pane: "x" }, {});
+    vi.mocked(sessions.reopenPane).mockRejectedValueOnce("copy_exists:p2");
+    await findPane("Saved x");
+    expect(card("Saved x")).toHaveTextContent("Không mở lại được: p2 đã có một bản khác của hội thoại này");
+    expect(cardButtons("Saved x")).toEqual(["Bỏ", "Thử lại"]);
+  });
+
   it("shows the Code Mode block for a session Code Mode keeps from resuming (SRS-FR-182)", async () => {
     launch([bookEntry("x")], { pane: "x" }, { codeMode: false });
     await findPane("Saved x");

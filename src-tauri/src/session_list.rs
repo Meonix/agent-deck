@@ -230,6 +230,33 @@ pub fn scan_sessions(projects_dir: &Path, workspace: &Path) -> io::Result<Sessio
     Ok(listing)
 }
 
+/// The sessions of `workspace` in every profile's projects folder, the first one the default's
+/// (SRS-FR-240): a conversation several hold is one row, from the copy with the newest activity.
+/// Only the first folder's failure to list is an error; another's is logged.
+pub fn scan_profiles(projects: &[PathBuf], workspace: &Path) -> io::Result<SessionListing> {
+    let mut merged = SessionListing { sessions: Vec::new(), unreadable: 0 };
+    for (n, folder) in projects.iter().enumerate() {
+        let listing = match scan_sessions(folder, workspace) {
+            Ok(listing) => listing,
+            Err(e) if n == 0 => return Err(e),
+            Err(e) => {
+                crate::diag::warn("sessions", &format!("{} could not be listed: {e}", folder.display()));
+                continue;
+            }
+        };
+        merged.unreadable += listing.unreadable;
+        for row in listing.sessions {
+            match merged.sessions.iter_mut().find(|s| s.id == row.id) {
+                Some(held) if held.last_activity >= row.last_activity => {}
+                Some(held) => *held = row,
+                None => merged.sessions.push(row),
+            }
+        }
+    }
+    merged.sessions.sort_by(|a, b| b.last_activity.cmp(&a.last_activity).then_with(|| a.id.cmp(&b.id)));
+    Ok(merged)
+}
+
 /// How Claude Code names a project folder today: every non-alphanumeric character becomes `-`.
 fn encoded(path: &Path) -> String {
     path.to_string_lossy()
@@ -369,6 +396,27 @@ mod tests {
 
     fn ids(listing: &SessionListing) -> Vec<&str> {
         listing.sessions.iter().map(|s| s.id.as_str()).collect()
+    }
+
+    #[test]
+    fn a_conversation_held_by_two_profiles_is_one_row_from_the_newest_copy() {
+        let (default, p2) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        write(&default, "-w", "c1", &session(WS, "2026-10-02T00:00:00.000Z", Some("Cũ")));
+        write(&p2, "-w", "c1", &session(WS, "2026-10-05T00:00:00.000Z", Some("Mới")));
+        write(&p2, "-w", "c2", &session(WS, "2026-10-03T00:00:00.000Z", None));
+        let listing = scan_profiles(&[default.path().into(), p2.path().into()], Path::new(WS)).unwrap();
+        assert_eq!(ids(&listing), ["c1", "c2"]);
+        assert_eq!(listing.sessions[0].title, "Mới");
+        assert_eq!(listing.sessions[0].last_activity, parse_timestamp("2026-10-05T00:00:00.000Z").unwrap());
+    }
+
+    #[test]
+    fn a_profile_without_a_projects_folder_lists_the_others() {
+        let default = TempDir::new().unwrap();
+        write(&default, "-w", "c1", &session(WS, "2026-10-02T00:00:00.000Z", None));
+        let gone = default.path().join("no-such-profile");
+        let listing = scan_profiles(&[gone, default.path().into()], Path::new(WS)).unwrap();
+        assert_eq!(ids(&listing), ["c1"]);
     }
 
     #[test]

@@ -30,6 +30,8 @@ pub trait CommandRunner {
 /// Runs real processes with stdin closed; a child that outlives `timeout` is killed.
 pub struct SystemRunner {
     pub path: String,
+    /// Set for an added profile: its `CLAUDE_CONFIG_DIR`, and no token variable of the app's environment.
+    pub profile: Option<PathBuf>,
 }
 
 impl CommandRunner for SystemRunner {
@@ -41,6 +43,12 @@ impl CommandRunner for SystemRunner {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if let Some(dir) = &self.profile {
+            for key in crate::launcher::PROFILE_AUTH_VARIABLES {
+                command.env_remove(key);
+            }
+            command.env(crate::launcher::CONFIG_DIR_ENV, dir);
+        }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -188,7 +196,7 @@ pub async fn claude_version_info(state: State<'_, AppState>) -> Result<VersionIn
     tauri::async_runtime::spawn_blocking(move || {
         let l = launch.get();
         let home = std::env::home_dir();
-        version_info(&SystemRunner { path: l.path.clone() }, l.claude.as_deref(), home.as_deref())
+        version_info(&SystemRunner { path: l.path.clone(), profile: None }, l.claude.as_deref(), home.as_deref())
     })
     .await
     .map_err(|e| e.to_string())
@@ -206,6 +214,7 @@ mod tests {
     fn system_runner_returns_when_a_grandchild_keeps_the_pipe_open() {
         let runner = SystemRunner {
             path: std::env::var("PATH").unwrap_or_default(),
+            profile: None,
         };
         let started = Instant::now();
         let out = runner.run(

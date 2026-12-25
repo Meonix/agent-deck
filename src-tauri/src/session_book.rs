@@ -32,6 +32,13 @@ pub struct Entry {
     pub prompted: bool,
     /// When the process exited abnormally, in ms; None while it runs or after a quit.
     pub exited_at: Option<u64>,
+    /// The Claude profile the session runs on (SRS-FR-238); entries written before profiles are on the default.
+    #[serde(default = "default_profile")]
+    pub profile: String,
+}
+
+fn default_profile() -> String {
+    crate::profiles::DEFAULT_PROFILE.to_string()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,6 +149,7 @@ impl SessionBook {
                         conversation,
                         prompted: true,
                         exited_at: None,
+                        profile: default_profile(),
                     });
                     Some(id)
                 })
@@ -162,10 +170,19 @@ impl SessionBook {
     }
 
     /// Drops what could not be resumed and never held a prompt (SRS-FR-084).
-    pub fn forget_unprompted(&self, exists: impl Fn(&str) -> bool) {
+    pub fn forget_unprompted(&self, exists: impl Fn(&Entry) -> bool) {
         self.change(|inner| {
             let Inner { entries, runs, .. } = inner;
-            entries.retain(|e| e.prompted || runs.contains_key(&e.id) || exists(&e.conversation));
+            entries.retain(|e| e.prompted || runs.contains_key(&e.id) || exists(e));
+        })
+    }
+
+    /// A session reopened on another profile runs there from now on (SRS-FR-240).
+    pub fn set_profile(&self, id: &str, profile: &str) {
+        self.change(|inner| {
+            if let Some(entry) = inner.entries.iter_mut().find(|e| e.id == id) {
+                entry.profile = profile.to_string();
+            }
         })
     }
 
@@ -346,6 +363,7 @@ mod tests {
             conversation: format!("11111111-0000-4000-8000-{n:012}"),
             prompted: false,
             exited_at: None,
+            profile: "default".into(),
         }
     }
 
@@ -377,7 +395,8 @@ mod tests {
             serde_json::from_str::<Value>(&text).unwrap(),
             json!({"version": 1, "sessions": [{
                 "id": id(1), "name": "Sửa login", "workspace": "/w/a",
-                "conversation": entry(1, "").conversation, "prompted": false, "exitedAt": null
+                "conversation": entry(1, "").conversation, "prompted": false, "exitedAt": null,
+                "profile": "default"
             }]})
         );
     }
@@ -588,6 +607,22 @@ mod tests {
     }
 
     #[test]
+    fn an_entry_written_without_a_profile_is_on_the_default_profile() {
+        let data = tempdir().unwrap();
+        let old = json!({"version": 1, "sessions": [{"id": id(1), "name": "a", "workspace": "/w/a", "conversation": C1, "prompted": true, "exitedAt": null}]});
+        fs::write(data.path().join("sessions.json"), old.to_string()).unwrap();
+        assert_eq!(only(&book(data.path())).profile, "default");
+    }
+
+    #[test]
+    fn a_changed_profile_is_kept_across_a_reload() {
+        let data = tempdir().unwrap();
+        book(data.path()).add(entry(1, "a")).unwrap();
+        book(data.path()).set_profile(&id(1), "p2");
+        assert_eq!(only(&book(data.path())).profile, "p2");
+    }
+
+    #[test]
     fn launch_forgets_only_sessions_with_neither_a_prompt_nor_a_history() {
         let data = tempdir().unwrap();
         let book = book(data.path());
@@ -596,7 +631,7 @@ mod tests {
         }
         let _running = BookRun::start(&book, &id(4));
 
-        book.forget_unprompted(|conversation| conversation == entry(2, "").conversation);
+        book.forget_unprompted(|e| e.conversation == entry(2, "").conversation);
 
         let left: Vec<String> = book.entries().into_iter().map(|e| e.id).collect();
         assert_eq!(left, [id(1), id(2), id(4)]);

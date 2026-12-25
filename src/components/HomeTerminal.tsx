@@ -44,6 +44,8 @@ export function useHomeTerminal(client: SessionsClient, createTerminal: Terminal
   const toggleButton = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLElement>(null);
   const opening = useRef(false);
+  /** A line asked for before the shell opened, written once it has. */
+  const queued = useRef<string | null>(null);
 
   const hide = () => {
     // A hidden panel cannot keep the keyboard (design D5).
@@ -60,6 +62,9 @@ export function useHomeTerminal(client: SessionsClient, createTerminal: Terminal
       setShell({ adapter, stream });
       setFailed(false);
       setShown(true);
+      const line = queued.current;
+      queued.current = null;
+      if (line !== null) void client.shellWrite(HOME_SHELL_ID, line);
       stream.onOutput((bytes) => adapter.write(bytes));
       stream.onExit(() => {
         hide();
@@ -69,6 +74,7 @@ export function useHomeTerminal(client: SessionsClient, createTerminal: Terminal
       });
     } catch (e) {
       adapter.dispose();
+      queued.current = null;
       // "already_open": a second press got in before the first shell was rendered; that shell stays.
       if (e !== "already_open") {
         setFailed(true);
@@ -86,13 +92,24 @@ export function useHomeTerminal(client: SessionsClient, createTerminal: Terminal
     else setShown(true);
   };
 
+  /** Shows the panel and runs `line` in its shell, starting the shell first when there is none (SRS-FR-235). */
+  const run = (line: string) => {
+    setShown(true);
+    if (shell) {
+      void client.shellWrite(HOME_SHELL_ID, `${line}\r`);
+      return;
+    }
+    queued.current = `${line}\r`;
+    void start();
+  };
+
   const resize = (next: number) => {
     if (next === height) return;
     setHeight(next);
     storeHeight(next);
   };
 
-  return { shown, shell, failed, height, hasFocus, setHasFocus, toggle, resize, toggleButton, panel };
+  return { shown, shell, failed, height, hasFocus, setHasFocus, toggle, run, resize, toggleButton, panel };
 }
 
 type Props = {

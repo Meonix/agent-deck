@@ -15,7 +15,7 @@ use crate::activity::{PaneActivity, StatusLineSink};
 use crate::chat_image::{ImageError, read_image};
 use crate::commands::AppState;
 use crate::hooks::{HookReply, HookServer, HookSink, hook_settings_value};
-use crate::launcher::{AUTOUPDATER_ENV, login_shell_path_with, session_env};
+use crate::launcher::{AUTOUPDATER_ENV, login_shell_path_with, profile_env, session_env};
 use crate::pane_chat::{PaneChat, reported_session, send_unreadable};
 use crate::pane_input::{PaneInput, SystemClock};
 use crate::prompt_gate::Refusal;
@@ -76,11 +76,12 @@ pub async fn open_pane(
 #[tauri::command]
 pub async fn session_book(app: AppHandle) -> Result<Vec<Entry>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let book = &app.state::<AppState>().book;
-        if let Ok(projects) = crate::session_commands::projects_dir(&app) {
-            book.forget_unprompted(|conversation| conversation_exists(&projects, conversation));
-        }
-        book.entries()
+        let state = app.state::<AppState>();
+        let profiles = &state.profiles;
+        state.book.forget_unprompted(|e| {
+            profiles.projects_dir(&e.profile).is_none_or(|projects| conversation_exists(&projects, &e.conversation))
+        });
+        state.book.entries()
     })
     .await
     .map_err(|e| e.to_string())
@@ -97,8 +98,7 @@ pub fn import_sessions(panes: Vec<Imported>, state: State<'_, AppState>) -> Vec<
 #[tauri::command]
 pub async fn hold_pane(pane_id: String, app: AppHandle) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let projects = crate::session_commands::projects_dir(&app).ok();
-        hold_session(&app.state::<AppState>(), &pane_id, projects.as_deref())
+        hold_session(&app.state::<AppState>(), &pane_id)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -115,9 +115,8 @@ pub async fn reopen_pane(
 ) -> Result<OpenedPane, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        let projects = crate::session_commands::projects_dir(&app).ok();
         let wire = PaneWiring::new(&app, &state, cols, rows, output);
-        reopen_session(&state, &pane_id, projects.as_deref(), &wire)
+        reopen_session(&state, &pane_id, &wire)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -457,7 +456,54 @@ fn shell_error(e: ShellError) -> String {
 
 /// How a session's process is started and where its output goes.
 trait Wiring {
-    fn connect(&self, workspace: &WorkspaceView, run: &BookRun) -> (Box<dyn Spawner + '_>, Box<dyn OutputSink>);
+    fn connect(&self, workspace: &WorkspaceView, run: &BookRun, profile: &RunProfile) -> (Box<dyn Spawner + '_>, Box<dyn OutputSink>);
+}
+
+/// The profile a session runs on: its config folder (None for the default) and its transcripts.
+struct RunProfile {
+    config_dir: Option<PathBuf>,
+    projects: Option<PathBuf>,
+}
+
+/// Shares the owner's setup into an added profile before a session starts on it (SRS-FR-239).
+fn run_profile(state: &AppState, id: &str) -> Result<RunProfile, String> {
+    let config_dir = (id != crate::profiles::DEFAULT_PROFILE).then(|| state.profiles.config_dir(id)).flatten();
+    if config_dir.is_some() {
+        state.profiles.share(id).map_err(|why| {
+            crate::diag::error("profiles", &format!("cannot share the owner's setup into {id}: {why}"));
+            format!("profile_share_failed:{id}:{why}")
+        })?;
+    }
+    Ok(RunProfile { config_dir, projects: state.profiles.projects_dir(id) })
+}
+
+/// Copies a conversation's transcript into `to_profile` before it resumes there (SRS-FR-240).
+fn carry_over(state: &AppState, from: Option<&Path>, to_profile: &str, conversation: &str) -> Result<(), String> {
+    use crate::transcript_copy::{CopyError, copy_transcript};
+    let (Some(from), Some(to)) = (from, state.profiles.projects_dir(to_profile)) else { return Ok(()) };
+    match copy_transcript(from, &to, conversation) {
+        Ok(()) | Err(CopyError::SourceMissing) => Ok(()),
+        Err(CopyError::Exists) => Err(format!("copy_exists:{to_profile}")),
+        Err(CopyError::Failed(why)) => {
+            crate::diag::error("profiles", &format!("cannot copy a transcript into {to_profile}: {why}"));
+            Err(format!("copy_failed:{to_profile}:{why}"))
+        }
+    }
+}
+
+/// The projects folder holding the newest copy of a conversation; the active profile wins a tie.
+fn newest_holder(state: &AppState, active: &str, conversation: &str) -> Option<(String, PathBuf)> {
+    state
+        .profiles
+        .projects_on_disk()
+        .into_iter()
+        .filter_map(|(id, projects)| {
+            let file = crate::transcript_copy::find_transcript(&projects, conversation)?;
+            let modified = file.metadata().and_then(|m| m.modified()).ok()?;
+            Some(((modified, id == active), id, projects))
+        })
+        .max_by(|a, b| a.0.cmp(&b.0))
+        .map(|(_, id, projects)| (id, projects))
 }
 
 fn open_session(
@@ -471,6 +517,15 @@ fn open_session(
         Some(_) => name_of_title(name),
         None => session_name(name).map_err(name_error)?,
     };
+    // Sharing and copying touch the disk, so they run before `list` is held.
+    let active = state.profiles.active();
+    let profile = run_profile(state, &active)?;
+    if let Some(id) = &resume
+        && let Some((holder, projects)) = newest_holder(state, &active, &id.0)
+        && holder != active
+    {
+        carry_over(state, Some(&projects), &active, &id.0)?;
+    }
     // Holding `list` keeps the workspace from being removed until the pane is registered.
     let list = state.list.lock().unwrap();
     let workspace = find_workspace(&list, workspace)
@@ -494,10 +549,11 @@ fn open_session(
         conversation: session.0.clone(),
         prompted,
         exited_at: None,
+        profile: active,
     };
     state.book.add(entry).map_err(book_error)?;
     let run = BookRun::start(&state.book, &pane.0);
-    let (spawner, inner) = wiring.connect(&workspace, &run);
+    let (spawner, inner) = wiring.connect(&workspace, &run, &profile);
     let sink = BookSink { run: run.clone(), inner };
     let result = panes.open(pane.clone(), &workspace, start, spawner.as_ref(), Box::new(sink));
     let (started, refused) = match result {
@@ -526,8 +582,10 @@ fn open_session(
     })
 }
 
-fn hold_session(state: &AppState, pane: &str, projects: Option<&Path>) -> Result<Option<String>, String> {
+fn hold_session(state: &AppState, pane: &str) -> Result<Option<String>, String> {
     let entry = state.book.get(pane).ok_or("not_found")?;
+    let projects = state.profiles.projects_dir(&entry.profile);
+    let projects = projects.as_deref();
     let list = state.list.lock().unwrap();
     let id = WorkspaceId(entry.workspace);
     let workspace = find_workspace(&list, &id);
@@ -544,15 +602,23 @@ fn hold_session(state: &AppState, pane: &str, projects: Option<&Path>) -> Result
 fn reopen_session(
     state: &AppState,
     pane: &str,
-    projects: Option<&Path>,
     wiring: &dyn Wiring,
 ) -> Result<OpenedPane, String> {
     let entry = state.book.get(pane).ok_or("not_found")?;
-    let list = state.list.lock().unwrap();
-    let workspace = find_workspace(&list, &WorkspaceId(entry.workspace));
+    let own = state.profiles.projects_dir(&entry.profile);
+    let active = state.profiles.active();
+    let workspace_id = WorkspaceId(entry.workspace);
     let pane_id = PaneId(pane.to_string());
     let session_id = SessionId(entry.conversation);
-    let (workspace, start) = restartable(workspace, projects, session_id.clone(), entry.prompted)?;
+    let known = find_workspace(&state.list.lock().unwrap(), &workspace_id);
+    let (_, start) = restartable(known, own.as_deref(), session_id.clone(), entry.prompted)?;
+    // Sharing and copying touch the disk, so they run before `list` is held.
+    let profile = run_profile(state, &active)?;
+    if entry.profile != active && matches!(start, Start::Resume(_)) {
+        carry_over(state, own.as_deref(), &active, &session_id.0)?;
+    }
+    let list = state.list.lock().unwrap();
+    let workspace = find_workspace(&list, &workspace_id).filter(|w| !w.missing).ok_or("folder_missing")?;
     let result = {
         let mut panes = state.panes.lock().unwrap();
         // A second request while the session runs must not take over the run of the first.
@@ -560,7 +626,7 @@ fn reopen_session(
             return Err(open_error(OpenError::AlreadyOpen(pane_id)));
         }
         let run = BookRun::start(&state.book, pane);
-        let (spawner, inner) = wiring.connect(&workspace, &run);
+        let (spawner, inner) = wiring.connect(&workspace, &run, &profile);
         let sink = BookSink { run: run.clone(), inner };
         let result = panes.reopen(&pane_id, &workspace, start, spawner.as_ref(), Box::new(sink));
         if !matches!(result, Ok((true, _))) {
@@ -575,6 +641,9 @@ fn reopen_session(
     }
     if !started {
         return Err("start_failed".into());
+    }
+    if entry.profile != active {
+        state.book.set_profile(pane, &active);
     }
     Ok(OpenedPane {
         pane_id,
@@ -655,7 +724,7 @@ impl<'a> PaneWiring<'a> {
 }
 
 impl Wiring for PaneWiring<'_> {
-    fn connect(&self, workspace: &WorkspaceView, run: &BookRun) -> (Box<dyn Spawner + '_>, Box<dyn OutputSink>) {
+    fn connect(&self, workspace: &WorkspaceView, run: &BookRun, profile: &RunProfile) -> (Box<dyn Spawner + '_>, Box<dyn OutputSink>) {
         let tracker = Arc::new(StatusTracker::new(
             workspace.path.clone(),
             Box::new(ChannelStatus(self.output.clone())),
@@ -671,7 +740,8 @@ impl Wiring for PaneWiring<'_> {
             tracker: tracker.clone(),
             hooks: self.state.hooks.clone(),
             session_out: Arc::new(ChannelStatus(self.output.clone())),
-            projects_dir: crate::session_commands::projects_dir(self.app).ok(),
+            projects_dir: profile.projects.clone(),
+            config_dir: profile.config_dir.clone(),
             home: self.app.path().home_dir().ok(),
             book: run.clone(),
         };
@@ -854,9 +924,18 @@ struct PtySpawner<'a> {
     session_out: Arc<dyn StatusOut>,
     /// None: the pane has no Chat feed.
     projects_dir: Option<PathBuf>,
+    /// The added profile's folder the session runs on; None for the default profile.
+    config_dir: Option<PathBuf>,
     /// Where the user's own status line is looked up last; None skips that file.
     home: Option<PathBuf>,
     book: BookRun,
+}
+
+impl PtySpawner<'_> {
+    /// The session's environment on its profile (SRS-FR-237).
+    fn process_env(&self, status_line: Option<&str>) -> Vec<(String, String)> {
+        profile_env(session_env(&self.env, &self.launch.path, status_line), self.config_dir.as_deref())
+    }
 }
 
 impl Spawner for PtySpawner<'_> {
@@ -923,11 +1002,7 @@ impl Spawner for PtySpawner<'_> {
             program,
             args,
             cwd: cwd.to_path_buf(),
-            env: session_env(
-                &self.env,
-                &self.launch.path,
-                user_line.as_ref().map(|l| l.command.as_str()),
-            ),
+            env: self.process_env(user_line.as_ref().map(|l| l.command.as_str())),
             cols: self.cols,
             rows: self.rows,
         };
@@ -1663,7 +1738,8 @@ mod tests {
         struct App {
             state: AppState,
             workspace: tempfile::TempDir,
-            projects: tempfile::TempDir,
+            /// The home of the profiles: `.claude` and `.claude-profiles`.
+            home: tempfile::TempDir,
             data: tempfile::TempDir,
         }
 
@@ -1672,12 +1748,15 @@ mod tests {
             let workspace = tempfile::tempdir().unwrap();
             let dir = data.path().to_path_buf();
             let folder = dunce::canonicalize(workspace.path()).unwrap();
+            let home = tempfile::tempdir().unwrap();
+            let profiles = crate::profiles::Profiles::open(&dir, Some(dunce::canonicalize(home.path()).unwrap()), Box::new(crate::profiles::tests::MarkerProbe)).0;
             let state = AppState {
                 list: Mutex::new(WorkspaceList::from_paths(vec![folder])),
                 store: WorkspaceStore::new(dir.clone()),
                 settings: Arc::new(SettingsStore::load(dir.clone()).unwrap()),
                 panes: Mutex::new(PaneRegistry::new()),
                 book: Arc::new(SessionBook::load(dir).0),
+                profiles: Arc::new(profiles),
                 shells: Mutex::new(ShellRegistry::new()),
                 launch: Arc::new(LaunchLookup {
                     resolved: OnceLock::new(),
@@ -1687,7 +1766,7 @@ mod tests {
                 watchdog: Mutex::new(crate::watchdog::Watchdog::new()),
                 prompt_owners: Mutex::new(Default::default()),
             };
-            App { state, workspace, projects: tempfile::tempdir().unwrap(), data }
+            App { state, workspace, home, data }
         }
 
         impl App {
@@ -1705,18 +1784,37 @@ mod tests {
             }
 
             fn reopen(&self, pane: &PaneId, wiring: &Fake) -> Result<OpenedPane, String> {
-                reopen_session(&self.state, &pane.0, Some(self.projects.path()), wiring)
+                reopen_session(&self.state, &pane.0, wiring)
             }
 
             fn hold(&self, pane: &PaneId) -> Result<Option<String>, String> {
-                hold_session(&self.state, &pane.0, Some(self.projects.path()))
+                hold_session(&self.state, &pane.0)
             }
 
-            /// Claude Code's own file of the conversation.
+            /// Claude Code's own file of the conversation, in the default profile.
             fn write_history(&self, conversation: &str) {
-                let folder = self.projects.path().join("-w");
+                self.write_history_in("default", conversation, "");
+            }
+
+            fn write_history_in(&self, profile: &str, conversation: &str, text: &str) {
+                let folder = self.state.profiles.projects_dir(profile).unwrap().join("-w");
                 std::fs::create_dir_all(&folder).unwrap();
-                std::fs::write(folder.join(format!("{conversation}.jsonl")), "").unwrap();
+                std::fs::write(folder.join(format!("{conversation}.jsonl")), text).unwrap();
+            }
+
+            fn history_in(&self, profile: &str, conversation: &str) -> Option<String> {
+                let file = self.state.profiles.projects_dir(profile).unwrap().join("-w").join(format!("{conversation}.jsonl"));
+                std::fs::read_to_string(file).ok()
+            }
+
+            /// p2 added, logged in and onboarded, and made active.
+            fn on_p2(&self) -> PathBuf {
+                let id = self.state.profiles.add().unwrap();
+                let folder = self.state.profiles.config_dir(&id).unwrap();
+                std::fs::write(folder.join(crate::profiles::tests::LOGGED_IN_MARKER), "").unwrap();
+                std::fs::write(folder.join(".claude.json"), r#"{"hasCompletedOnboarding":true}"#).unwrap();
+                self.state.profiles.choose(&id).unwrap();
+                folder
             }
 
             /// The next launch: the book read again from its file, and no panes.
@@ -1737,6 +1835,8 @@ mod tests {
             code_mode_off: bool,
             runs: Arc<Runs>,
             books: Mutex<Vec<BookRun>>,
+            /// The config folder each spawner was wired with.
+            profiles: Mutex<Vec<Option<PathBuf>>>,
         }
 
         impl Fake {
@@ -1779,8 +1879,9 @@ mod tests {
         }
 
         impl Wiring for Fake {
-            fn connect(&self, _: &WorkspaceView, run: &BookRun) -> (Box<dyn Spawner + '_>, Box<dyn OutputSink>) {
+            fn connect(&self, _: &WorkspaceView, run: &BookRun, profile: &RunProfile) -> (Box<dyn Spawner + '_>, Box<dyn OutputSink>) {
                 self.books.lock().unwrap().push(run.clone());
+                self.profiles.lock().unwrap().push(profile.config_dir.clone());
                 let spawner = FakeSpawner(self.missing, self.code_mode_off, self.runs.clone());
                 (Box::new(spawner), Box::new(NullSink))
             }
@@ -1801,9 +1902,129 @@ mod tests {
                 conversation: opened.session_id.0.clone(),
                 prompted: false,
                 exited_at: None,
+                profile: "default".into(),
             };
             assert_eq!(app.state.book.entries(), [expected]);
             assert_eq!(claude.started(), [(opened.session_id.0, false)]);
+        }
+
+        #[test]
+        fn a_new_session_on_an_added_profile_runs_with_its_folder_after_sharing() {
+            let app = app();
+            let owner = app.state.profiles.owner_dir().unwrap();
+            std::fs::create_dir_all(&owner).unwrap();
+            std::fs::write(owner.join("settings.json"), "{}").unwrap();
+            let p2 = app.on_p2();
+            std::fs::write(owner.join("settings.json"), r#"{"later":1}"#).unwrap();
+            let claude = Fake::default();
+
+            app.start("Sửa login", &claude).unwrap();
+
+            assert_eq!(*claude.profiles.lock().unwrap(), [Some(p2.clone())]);
+            assert_eq!(app.state.book.entries()[0].profile, "p2");
+            assert_eq!(std::fs::read_to_string(p2.join("settings.json")).unwrap(), r#"{"later":1}"#);
+        }
+
+        #[test]
+        fn a_session_on_the_default_profile_gets_no_folder() {
+            let app = app();
+            let claude = Fake::default();
+            app.start("a", &claude).unwrap();
+            assert_eq!(*claude.profiles.lock().unwrap(), [None]);
+        }
+
+        #[test]
+        fn a_share_that_fails_starts_nothing() {
+            let app = app();
+            let owner = app.state.profiles.owner_dir().unwrap();
+            std::fs::create_dir_all(owner.join("plugins")).unwrap();
+            std::fs::write(owner.join("plugins").join("installed_plugins.json"), "{}").unwrap();
+            let p2 = app.on_p2();
+            std::fs::remove_dir_all(p2.join("plugins")).ok();
+            std::fs::write(p2.join("plugins"), "in the way").unwrap();
+            let claude = Fake::default();
+
+            let refused = app.start("a", &claude).unwrap_err();
+
+            assert!(refused.starts_with("profile_share_failed:p2:"), "{refused}");
+            assert!(claude.started().is_empty() && app.state.book.entries().is_empty());
+        }
+
+        #[test]
+        fn switching_leaves_a_running_session_on_its_profile() {
+            let app = app();
+            let claude = Fake::default();
+            app.start("a", &claude).unwrap();
+            app.on_p2();
+            assert_eq!(app.state.book.entries()[0].profile, "default");
+        }
+
+        #[test]
+        fn resuming_a_default_session_on_p2_copies_it_first() {
+            let app = app();
+            app.write_history_in("default", SID, "one\n");
+            app.on_p2();
+            let claude = Fake::default();
+
+            app.resume("Scaffold", &claude).unwrap();
+
+            assert_eq!(app.history_in("p2", SID).as_deref(), Some("one\n"));
+            assert_eq!(claude.started(), [(SID.to_string(), true)]);
+            assert_eq!(app.state.book.entries()[0].profile, "p2");
+        }
+
+        #[test]
+        fn a_resume_whose_copy_would_overwrite_another_conversation_starts_nothing() {
+            let app = app();
+            app.on_p2();
+            app.write_history_in("p2", SID, "else\n");
+            std::thread::sleep(Duration::from_millis(20));
+            app.write_history_in("default", SID, "one\ntwo\n");
+            let claude = Fake::default();
+
+            assert_eq!(app.resume("Scaffold", &claude).unwrap_err(), "copy_exists:p2");
+
+            assert_eq!(app.history_in("p2", SID).as_deref(), Some("else\n"));
+            assert!(claude.started().is_empty() && app.state.book.entries().is_empty());
+        }
+
+        #[test]
+        fn resuming_a_session_of_the_active_profile_copies_nothing() {
+            let app = app();
+            app.on_p2();
+            app.write_history_in("p2", SID, "one\n");
+            let claude = Fake::default();
+            app.resume("Scaffold", &claude).unwrap();
+            assert_eq!(app.history_in("default", SID), None);
+        }
+
+        #[test]
+        fn reopening_after_a_switch_copies_the_conversation_and_moves_the_session() {
+            let app = app();
+            let claude = Fake::default();
+            let opened = app.start("Sửa login", &claude).unwrap();
+            app.write_history_in("default", &opened.session_id.0, "one\n");
+            claude.books.lock().unwrap()[0].hook(&json!({"hook_event_name": "UserPromptSubmit", "session_id": opened.session_id.0}));
+            claude.exit(0, Some(1));
+            let p2 = app.on_p2();
+
+            app.reopen(&opened.pane_id, &claude).unwrap();
+
+            assert_eq!(app.history_in("p2", &opened.session_id.0).as_deref(), Some("one\n"));
+            assert_eq!(claude.profiles.lock().unwrap().last(), Some(&Some(p2)));
+            assert_eq!(app.state.book.entries()[0].profile, "p2");
+        }
+
+        #[test]
+        fn a_stopped_session_is_held_against_its_own_profile() {
+            let app = app();
+            let claude = Fake::default();
+            let opened = app.start("Sửa login", &claude).unwrap();
+            app.write_history_in("default", &opened.session_id.0, "one\n");
+            claude.books.lock().unwrap()[0].hook(&json!({"hook_event_name": "UserPromptSubmit", "session_id": opened.session_id.0}));
+            claude.exit(0, Some(1));
+            app.on_p2();
+            assert_eq!(app.hold(&opened.pane_id), Ok(None));
         }
 
         #[test]
@@ -1974,8 +2195,8 @@ mod tests {
 
         #[test]
         fn a_missing_conversation_or_folder_is_named_and_starts_nothing() {
-            let App { state, workspace, projects, data } = app();
-            let app = App { state, workspace: tempfile::tempdir().unwrap(), projects, data };
+            let App { state, workspace, home, data } = app();
+            let app = App { state, workspace: tempfile::tempdir().unwrap(), home, data };
             let claude = Fake::default();
             let pane = app.resume("a", &claude).unwrap().pane_id;
             claude.exit(0, Some(1));
@@ -2029,6 +2250,7 @@ mod tests {
     ) -> PtySpawner<'a> {
         let dir = tempfile::tempdir().unwrap().keep();
         PtySpawner {
+            config_dir: None,
             launch,
             settings: Arc::new(SettingsStore::load(dir).unwrap()),
             env,
@@ -2041,6 +2263,20 @@ mod tests {
             home: None,
             book: book_run(),
         }
+    }
+
+    #[test]
+    fn a_session_on_an_added_profile_gets_its_folder_and_no_token_variable() {
+        let launch = Launch { claude: None, path: "/p".into() };
+        let env = vec![("ANTHROPIC_API_KEY".to_string(), "k".to_string()), ("HOME".to_string(), "/h".to_string())];
+        let mut spawner = spawner(&launch, env, tracker(&Outbox::default()), None);
+        let on_default = spawner.process_env(None);
+        assert!(on_default.iter().any(|(k, _)| k == "ANTHROPIC_API_KEY"));
+        spawner.config_dir = Some(PathBuf::from("/h/.claude-profiles/p2"));
+        let on_p2 = spawner.process_env(None);
+        assert!(!on_p2.iter().any(|(k, _)| k == "ANTHROPIC_API_KEY"));
+        assert!(on_p2.iter().any(|(k, v)| k == "CLAUDE_CONFIG_DIR" && Path::new(v) == Path::new("/h/.claude-profiles/p2")));
+        assert!(on_p2.iter().any(|(k, v)| k == "HOME" && v == "/h"));
     }
 
     /// A `claude` that runs `print`, reads one line, then exits with `code`.

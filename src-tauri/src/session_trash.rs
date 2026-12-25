@@ -39,6 +39,33 @@ pub fn trash_session(
     Ok(())
 }
 
+/// Moves the session's files out of every profile's projects folder, so an older copy does not
+/// come back as a row (SRS-FR-240). A failure is reported after every copy was tried.
+pub fn trash_every_copy(
+    projects: &[PathBuf],
+    workspace: &Path,
+    session_id: &str,
+    trash: &dyn Trash,
+) -> Result<(), DeleteError> {
+    let mut found = false;
+    let mut failure = None;
+    for folder in projects {
+        match trash_session(folder, workspace, session_id, trash) {
+            Ok(()) => found = true,
+            Err(DeleteError::NotFound) => {}
+            Err(e) => {
+                found = true;
+                failure.get_or_insert(e);
+            }
+        }
+    }
+    match failure {
+        Some(e) => Err(e),
+        None if found => Ok(()),
+        None => Err(DeleteError::NotFound),
+    }
+}
+
 /// The macOS Trash or the Windows Recycle Bin.
 pub struct SystemTrash;
 
@@ -188,6 +215,53 @@ mod tests {
     }
 
     /// Leaves one `agent-deck-trash-probe-*` file in the user's Trash; run by hand with `--ignored`.
+
+    #[test]
+    fn every_copy_of_a_conversation_goes_to_the_trash() {
+        let (default, p2) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let a = session_in(&default, "-w", "c1", WS, false);
+        let b = session_in(&p2, "-w", "c1", WS, false);
+        let trash = FakeTrash::default();
+        trash_every_copy(&[default.path().into(), p2.path().into()], Path::new(WS), "c1", &trash).unwrap();
+        assert_eq!(*trash.moved.borrow(), vec![a, b]);
+    }
+
+    #[test]
+    fn no_copy_anywhere_is_not_found() {
+        let (default, p2) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let outcome = trash_every_copy(&[default.path().into(), p2.path().into()], Path::new(WS), "c1", &FakeTrash::default());
+        assert!(matches!(outcome, Err(DeleteError::NotFound)));
+    }
+
+    #[test]
+    fn a_copy_that_cannot_move_is_reported_after_the_others_moved() {
+        let (default, p2) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        session_in(&default, "-w", "c1", WS, false);
+        let b = session_in(&p2, "-x", "c1", WS, false);
+        let trash = FakeTrash { fail_on: Some("c1.jsonl"), ..Default::default() };
+        let locked_default_only = FakeTrashFirst { inner: trash, calls: RefCell::new(0) };
+        let outcome = trash_every_copy(&[default.path().into(), p2.path().into()], Path::new(WS), "c1", &locked_default_only);
+        assert!(matches!(outcome, Err(DeleteError::Failed(_))));
+        assert_eq!(*locked_default_only.inner.moved.borrow(), vec![b]);
+    }
+
+    /// Fails only the first path it is given.
+    struct FakeTrashFirst {
+        inner: FakeTrash,
+        calls: RefCell<u32>,
+    }
+
+    impl Trash for FakeTrashFirst {
+        fn trash(&self, path: &Path) -> io::Result<()> {
+            *self.calls.borrow_mut() += 1;
+            if *self.calls.borrow() == 1 {
+                return self.inner.trash(path);
+            }
+            self.inner.moved.borrow_mut().push(path.to_path_buf());
+            Ok(())
+        }
+    }
+
     #[test]
     #[ignore]
     #[cfg(target_os = "macos")]

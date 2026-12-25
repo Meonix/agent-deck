@@ -10,6 +10,7 @@ pub mod launcher;
 mod pane_chat;
 mod pane_commands;
 pub mod pane_input;
+mod profile_commands;
 mod prompt_file_commands;
 pub mod pane_screen;
 pub mod pane_status;
@@ -17,6 +18,8 @@ pub mod panel;
 pub mod panes;
 pub mod permission;
 pub mod prompt_files;
+pub mod profile_share;
+pub mod profiles;
 pub mod prompt_gate;
 pub mod pty;
 mod session_commands;
@@ -30,6 +33,7 @@ pub mod status;
 pub mod status_line;
 pub mod suggest;
 pub mod transcript;
+pub mod transcript_copy;
 pub mod watchdog;
 pub mod workspace;
 
@@ -79,15 +83,28 @@ pub fn run() {
             if let Some(warning) = warning {
                 diag::warn("sessions", &warning);
             }
+            let launch = Arc::new(LaunchLookup::start());
+            let lookup = launch.clone();
+            let probe = profiles::ClaudeAuthProbe {
+                launch: Box::new(move || {
+                    let l = lookup.get();
+                    (l.claude.clone(), l.path.clone())
+                }),
+            };
+            // USERPROFILE on Windows, the same home `launch_for` uses.
+            let (profiles, warning) = profiles::Profiles::open(&data_dir, std::env::home_dir(), Box::new(probe));
+            if let Some(warning) = warning {
+                diag::warn("profiles", &warning);
+            }
             let store = WorkspaceStore::new(data_dir);
             let list = store.load()?;
-            let launch = Arc::new(LaunchLookup::start());
             app.manage(AppState {
                 list: Mutex::new(list),
                 store,
                 settings: Arc::new(settings),
                 panes: Mutex::new(PaneRegistry::new()),
                 book: Arc::new(book),
+                profiles: Arc::new(profiles),
                 shells: Mutex::new(ShellRegistry::new()),
                 launch,
                 hooks: HookServer::start()
@@ -119,6 +136,10 @@ pub fn run() {
             settings::set_code_mode,
             settings::set_quick_prompts,
             claude_version::claude_version_info,
+            profile_commands::list_profiles,
+            profile_commands::add_profile,
+            profile_commands::choose_profile,
+            profile_commands::profile_login_command,
             pane_commands::open_pane,
             pane_commands::session_book,
             pane_commands::import_sessions,

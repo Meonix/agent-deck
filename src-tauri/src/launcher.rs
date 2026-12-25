@@ -182,6 +182,58 @@ fn is_inherited_only(key: &str) -> bool {
 /// Set to `1` for every process the app starts (SRS-FR-186).
 pub const AUTOUPDATER_ENV: &str = "DISABLE_AUTOUPDATER";
 
+/// What would override a profile's own login if the app's environment held it (SRS-FR-237).
+pub const PROFILE_AUTH_VARIABLES: [&str; 3] = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"];
+pub const CONFIG_DIR_ENV: &str = "CLAUDE_CONFIG_DIR";
+
+/// The environment of a process on an added profile: its own config folder and none of the
+/// token variables. `None` is the default profile, whose environment stays as it is.
+pub fn profile_env(mut env: Vec<(String, String)>, config_dir: Option<&Path>) -> Vec<(String, String)> {
+    let Some(config_dir) = config_dir else { return env };
+    env.retain(|(key, _)| key != CONFIG_DIR_ENV && !PROFILE_AUTH_VARIABLES.contains(&key.as_str()));
+    env.push((CONFIG_DIR_ENV.to_string(), config_dir.display().to_string()));
+    env
+}
+
+/// The line the Home Terminal runs so the user logs in on a profile (SRS-FR-235).
+pub fn login_command(claude: &Path, config_dir: &Path) -> String {
+    if cfg!(windows) { powershell_login_command(claude, config_dir) } else { unix_login_command(claude, config_dir) }
+}
+
+fn sh_quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
+}
+
+fn unix_login_command(claude: &Path, config_dir: &Path) -> String {
+    let unset: String = PROFILE_AUTH_VARIABLES.iter().map(|v| format!("-u {v} ")).collect();
+    format!("env {unset}{CONFIG_DIR_ENV}={} {}", sh_quote(&config_dir.display().to_string()), sh_quote(&claude.display().to_string()))
+}
+
+/// PowerShell also reads the typographic single quotes as quote marks.
+fn ps_quote(text: &str) -> String {
+    let mut quoted = String::from("'");
+    for c in text.chars() {
+        quoted.push(c);
+        if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
+            quoted.push(c);
+        }
+    }
+    quoted.push('\'');
+    quoted
+}
+
+/// A child PowerShell, so the Home Terminal's own shell keeps its environment.
+fn powershell_login_command(claude: &Path, config_dir: &Path) -> String {
+    let removed: Vec<String> = PROFILE_AUTH_VARIABLES.iter().map(|v| format!("Env:{v}")).collect();
+    let inner = format!(
+        "$env:{CONFIG_DIR_ENV}={}; Remove-Item {} -ErrorAction Ignore; & {}",
+        ps_quote(&config_dir.display().to_string()),
+        removed.join(","),
+        ps_quote(&claude.display().to_string())
+    );
+    format!("powershell.exe -NoLogo -NoProfile -Command {}", ps_quote(&inner))
+}
+
 /// The user's own status line command, run by the app's status line wrapper.
 pub const STATUS_LINE_ENV: &str = "AGENT_DECK_STATUSLINE";
 
@@ -464,6 +516,47 @@ mod tests {
         for k in kept {
             assert_eq!(get(&env, k), Some("v"), "{k} dropped");
         }
+    }
+
+    #[test]
+    fn an_added_profile_gets_its_folder_and_no_token() {
+        let base = [pair("HOME", "/h"), pair("ANTHROPIC_API_KEY", "k"), pair("ANTHROPIC_AUTH_TOKEN", "t"), pair("CLAUDE_CODE_OAUTH_TOKEN", "o"), pair("CLAUDE_CONFIG_DIR", "/elsewhere")];
+        let env = profile_env(base.to_vec(), Some(Path::new("/h/.claude-profiles/p2")));
+        assert_eq!(get(&env, "CLAUDE_CONFIG_DIR"), Some(Path::new("/h/.claude-profiles/p2").display().to_string().as_str()));
+        assert_eq!(env.iter().filter(|(k, _)| k == "CLAUDE_CONFIG_DIR").count(), 1);
+        for gone in PROFILE_AUTH_VARIABLES {
+            assert_eq!(get(&env, gone), None, "{gone}");
+        }
+        assert_eq!(get(&env, "HOME"), Some("/h"));
+    }
+
+    #[test]
+    fn the_default_profile_keeps_the_environment() {
+        let base = vec![pair("ANTHROPIC_API_KEY", "k"), pair("CLAUDE_CONFIG_DIR", "/elsewhere")];
+        assert_eq!(profile_env(base.clone(), None), base);
+    }
+
+    #[test]
+    fn the_unix_login_command_runs_claude_with_the_profile_and_no_token() {
+        let line = unix_login_command(Path::new("/usr/bin/claude"), Path::new("/h/it's/p2"));
+        assert_eq!(
+            line,
+            r#"env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CONFIG_DIR='/h/it'\''s/p2' '/usr/bin/claude'"#
+        );
+    }
+
+    #[test]
+    fn a_powershell_quote_doubles_every_single_quote_mark() {
+        assert_eq!(ps_quote("O\u{2019}Brien \u{2018}x' "), "'O\u{2019}\u{2019}Brien \u{2018}\u{2018}x'' '");
+    }
+
+    #[test]
+    fn the_powershell_login_command_runs_claude_in_a_child_shell() {
+        let line = powershell_login_command(Path::new(r"C:\bin\claude.exe"), Path::new(r"C:\Users\o'k\.claude-profiles\p2"));
+        assert_eq!(
+            line,
+            r#"powershell.exe -NoLogo -NoProfile -Command '$env:CLAUDE_CONFIG_DIR=''C:\Users\o''''k\.claude-profiles\p2''; Remove-Item Env:ANTHROPIC_API_KEY,Env:ANTHROPIC_AUTH_TOKEN,Env:CLAUDE_CODE_OAUTH_TOKEN -ErrorAction Ignore; & ''C:\bin\claude.exe'''"#
+        );
     }
 
     #[test]

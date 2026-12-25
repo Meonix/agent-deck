@@ -1,6 +1,6 @@
 import { ChevronLeft, ChevronRight, Alert } from "./components/icons";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { SessionsClient } from "./api/sessions";
+import { HOME_SHELL_ID, type SessionsClient } from "./api/sessions";
 import type { WorkspacesClient } from "./api/workspaces";
 import type { ZoomClient } from "./api/zoom";
 import { ConfirmDialog } from "./components/ConfirmDialog";
@@ -23,6 +23,9 @@ import { ICON, ICON_SM } from "./components/icon";
 import { useMinuteClock, useSessionList } from "./components/useSessionList";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar";
 import { ClaudeVersionWarning } from "./components/ClaudeVersionWarning";
+import { AccountCard } from "./components/AccountCard";
+import { ProfileDialog } from "./components/ProfileDialog";
+import { useProfiles } from "./components/useProfiles";
 import { countTerminals, type DiagClient } from "./diagnostics";
 import { labels } from "./labels";
 
@@ -313,9 +316,21 @@ function Workbench({ workspaces: workspacesClient, sessions, createTerminal: mak
   ) : null;
   const [settingsOpen, setSettingsOpen] = useState(false);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const closeAccount = useCallback(() => setAccountOpen(false), []);
+  const profiles = useProfiles(sessions);
   // Hidden under a dialog, the Sidebar would take the opener that closing hands focus back to.
-  const sidebar = useSidebarToggle(mac ?? false, chooserWorkspace !== null || dialog !== null || settingsOpen);
+  const sidebar = useSidebarToggle(mac ?? false, chooserWorkspace !== null || dialog !== null || settingsOpen || accountOpen);
   const home = useHomeTerminal(sessions, createTerminal);
+  // The dialog closes so the login screen in the Home Terminal can take the keyboard.
+  const login = async (line: string) => {
+    if (home.shell) {
+      const activity = await sessions.shellActivity(HOME_SHELL_ID).catch(() => null);
+      if (activity?.busy) throw `terminal_busy:${activity.command ?? ""}`;
+    }
+    setAccountOpen(false);
+    home.run(line);
+  };
   const outlinedId = home.hasFocus ? null : panes.focusedId;
 
   return (
@@ -335,6 +350,7 @@ function Workbench({ workspaces: workspacesClient, sessions, createTerminal: mak
         onToggleTerminal={home.toggle}
         terminalToggle={home.toggleButton}
         covered={panes.maximizedId !== null}
+        accountCard={<AccountCard profiles={profiles} onOpen={() => setAccountOpen(true)} />}
       />
       {/* After the Sidebar, so Tab reaches its rows first; absolute, so it takes no grid column. */}
       <SidebarToggle shown={sidebar.shown} covered={panes.maximizedId !== null} onToggle={sidebar.toggle} />
@@ -405,6 +421,7 @@ function Workbench({ workspaces: workspacesClient, sessions, createTerminal: mak
         />
       )}
       {settingsOpen && <SettingsDialog client={sessions} onClose={closeSettings} />}
+      {accountOpen && <ProfileDialog client={sessions} profiles={profiles} onLogin={login} onClose={closeAccount} />}
       {dialog}
     </div>
   );

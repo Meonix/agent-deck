@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, FolderPlus, Plus, Settings, Close, Terminal } from "./icons";
-import { type RefObject, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
 import type { Workspace } from "../api/workspaces";
 import { labels } from "../labels";
 import { CreateFolderDialog } from "./CreateFolderDialog";
@@ -41,9 +41,11 @@ type Props = {
   covered: boolean;
   /** SRS-FR-088: kept mounted, so its scroll and state survive a hide. */
   hidden: boolean;
+  /** The Account Card, above Terminal and Cài đặt (SRS-FR-234). */
+  accountCard?: ReactNode;
 };
 
-export function WorkspaceSidebar({ workspaces, tree, focusedPaneId, onJump, onClosePane, onReopen, onUnstash, onOpenChooser, onOpenSettings, terminalShown, onToggleTerminal, terminalToggle, covered, hidden }: Props) {
+export function WorkspaceSidebar({ workspaces, tree, focusedPaneId, onJump, onClosePane, onReopen, onUnstash, onOpenChooser, onOpenSettings, terminalShown, onToggleTerminal, terminalToggle, covered, hidden, accountCard }: Props) {
   const { items, selected, addFolder, removeFolder, createFolder } = workspaces;
   const [creatingIn, setCreatingIn] = useState<Workspace | null>(null);
   // Fold state lives only as long as the app runs: a fresh launch shows every Session Row (SRS-FR-142).
@@ -153,7 +155,8 @@ export function WorkspaceSidebar({ workspaces, tree, focusedPaneId, onJump, onCl
           {labels.addFolder}
         </button>
       </div>
-      {/* Thêm folder stays at the end of the tree (workspace-list spec); only Terminal and Cài đặt are pinned to the foot. */}
+      {/* Thêm folder stays at the end of the tree (workspace-list spec); the Account Card, Terminal and Cài đặt are pinned to the foot. */}
+      {accountCard}
       <div className="flex shrink-0 justify-end gap-1 p-2 text-[13px]">
         <button
           ref={terminalToggle}

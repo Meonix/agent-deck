@@ -140,6 +140,13 @@ export interface PaneStream {
 /** A shell sends output and its exit, never a status, a session, a chat or an activity. */
 export type ShellStream = Omit<PaneStream, "onStatus" | "onSession" | "onChat" | "onActivity" | "onInput" | "onRequest" | "onPanel" | "onSuggestion">;
 
+/** `default` is ~/.claude; an added profile is `p<n>` under ~/.claude-profiles. */
+export const DEFAULT_PROFILE = "default";
+export type Profile = { id: string; ready: boolean };
+export type ProfileListing = { active: string; profiles: Profile[] };
+/** `loginCommand`: null when Claude Code was not found, so there is nothing to run. */
+export type AddedProfile = { id: string; loginCommand: string | null };
+
 /** The Home Terminal's shell id; pane ids are UUIDs, so it never names a pane (design D1). */
 export const HOME_SHELL_ID = "home";
 
@@ -205,6 +212,14 @@ export interface SessionsClient {
   /** Replaces the Quick Prompts; rejects "invalid" past 20 or for a blank one (SRS-FR-208). */
   setQuickPrompts(prompts: string[]): Promise<void>;
   claudeVersionInfo(): Promise<VersionInfo>;
+  /** Mặc định and every added profile; probes the ones not ready yet, so it can take seconds (SRS-FR-234). */
+  listProfiles(): Promise<ProfileListing>;
+  /** Makes the next profile's folder; rejects with "save_failed:<reason>" (SRS-FR-235). */
+  addProfile(): Promise<AddedProfile>;
+  /** Rejects with "profile_not_ready", "profile_not_found" or "save_failed:<reason>" (SRS-FR-237). */
+  chooseProfile(id: string): Promise<void>;
+  /** The Home Terminal line that logs in on `id`; rejects with "claude_missing" or "profile_not_found". */
+  profileLoginCommand(id: string): Promise<string>;
   /** The workspace's Claude Code sessions, newest first; rejects with "folder_missing". */
   list(workspaceId: string): Promise<SessionListing>;
   /**
@@ -559,6 +574,10 @@ export const tauriSessionsClient: SessionsClient = {
   setCodeMode: (on) => invoke<void>("set_code_mode", { on }),
   setQuickPrompts: (prompts) => invoke<void>("set_quick_prompts", { prompts }),
   claudeVersionInfo: () => invoke<VersionInfo>("claude_version_info"),
+  listProfiles: () => invoke<ProfileListing>("list_profiles"),
+  addProfile: () => invoke<AddedProfile>("add_profile"),
+  chooseProfile: (id) => invoke<void>("choose_profile", { id }),
+  profileLoginCommand: (id) => invoke<string>("profile_login_command", { id }),
   list: (workspaceId) => invoke<SessionListing>("list_sessions", { workspaceId }),
   deleteSession: (workspaceId, sessionId, paneId) =>
     invoke<void>("delete_session", { workspaceId, sessionId, paneId: paneId ?? null }),

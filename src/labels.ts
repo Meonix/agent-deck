@@ -304,4 +304,46 @@ export const labels = {
   closeFailed: "Không đóng được phiên",
   deleteFailed: "Không xoá được phiên",
   deletedSome: (k: number, n: number) => `Đã xoá ${k}/${n} phiên`,
+
+  accountCard: "Tài khoản Claude đang dùng",
+  accountTitle: "Tài khoản Claude",
+  defaultProfile: "Mặc định",
+  profileLine: (name: string, ready: boolean) => `${name} · ${ready ? "sẵn sàng" : "chưa đăng nhập"}`,
+  activeProfile: "Đang dùng",
+  useProfile: (name: string) => `Dùng ${name}`,
+  loginProfile: (name: string) => `Đăng nhập ${name}`,
+  addProfile: "Thêm profile",
+  addProfileFailed: (why: string) => `Không tạo được profile: ${why}`,
+  chooseProfileFailed: (why: string) => `Không chọn được profile: ${why}`,
+  loginFailed: (why: string) => `Không mở được đăng nhập: ${why}`,
+  terminalBusy: (command: string | null) =>
+    command ? `Terminal đang chạy ${command}, thoát ra rồi bấm lại` : "Terminal đang bận, thoát ra rồi bấm lại",
+  profileShareFailed: (profile: string, why: string) => `Không mở được phiên trên ${profile}: chưa link được cấu hình (${why})`,
+  profileShareFailedDetail: (profile: string, why: string) => `chưa link được cấu hình trên ${profile} (${why})`,
+  copyExists: (profile: string) => `Không mở được: ${profile} đã có một bản khác của hội thoại này`,
+  copyExistsDetail: (profile: string) => `${profile} đã có một bản khác của hội thoại này`,
+  copyFailed: (profile: string, why: string) => `Không chép được hội thoại sang ${profile}: ${why}`,
 };
+
+/**
+ * The text of a refusal from opening or reopening a session on a profile (SRS-FR-239, SRS-FR-240); null for any other
+ * reason. "reopen" leaves out what the Stopped Card already says.
+ */
+export function profileRefusal(reason: unknown, form: "open" | "reopen" = "open"): string | null {
+  if (typeof reason !== "string") return null;
+  const [code, profile = "", ...rest] = reason.split(":");
+  const why = rest.join(":");
+  const open = form === "open";
+  if (code === "profile_share_failed") return open ? labels.profileShareFailed(profile, why) : labels.profileShareFailedDetail(profile, why);
+  if (code === "copy_exists") return open ? labels.copyExists(profile) : labels.copyExistsDetail(profile);
+  if (code === "copy_failed") return labels.copyFailed(profile, why);
+  return null;
+}
+
+/** A refusal from the profile commands or the login, as the words after the label. */
+export function profileReason(reason: unknown): string {
+  const text = typeof reason === "string" ? reason : reason instanceof Error ? reason.message : String(reason);
+  if (text === "claude_missing") return labels.startFailedHint;
+  if (text.startsWith("terminal_busy:")) return labels.terminalBusy(text.slice("terminal_busy:".length) || null);
+  return text.startsWith("save_failed:") ? text.slice("save_failed:".length) : text;
+}

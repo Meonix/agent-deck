@@ -2,16 +2,16 @@ use tauri::{AppHandle, Manager};
 
 use crate::commands::AppState;
 use crate::panes::{PaneId, SessionId};
-use crate::session_list::{SessionListing, scan_sessions};
-use crate::session_trash::{DeleteError, SystemTrash, delete_with_pane, trash_session};
+use crate::session_list::{SessionListing, scan_profiles};
+use crate::session_trash::{DeleteError, SystemTrash, delete_with_pane, trash_every_copy};
 use crate::workspace::{DiskProbe, WorkspaceId, WorkspaceView};
 
 /// The sessions of a workspace (SRS-FR-007), read from Claude Code's files without writing them.
 #[tauri::command]
 pub async fn list_sessions(workspace_id: String, app: AppHandle) -> Result<SessionListing, String> {
     let workspace = present_workspace(&app, &workspace_id)?;
-    let projects = projects_dir(&app)?;
-    tauri::async_runtime::spawn_blocking(move || scan_sessions(&projects, &workspace.path))
+    let projects = profile_projects(&app)?;
+    tauri::async_runtime::spawn_blocking(move || scan_profiles(&projects, &workspace.path))
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())
@@ -27,7 +27,7 @@ pub async fn delete_session(
     app: AppHandle,
 ) -> Result<(), String> {
     let workspace = present_workspace(&app, &workspace_id)?;
-    let projects = projects_dir(&app)?;
+    let projects = profile_projects(&app)?;
     let process = match pane_id {
         Some(pane) => {
             let state = app.state::<AppState>();
@@ -42,7 +42,7 @@ pub async fn delete_session(
     };
     tauri::async_runtime::spawn_blocking(move || {
         delete_with_pane(process, || {
-            trash_session(&projects, &workspace.path, &session_id, &SystemTrash)
+            trash_every_copy(&projects, &workspace.path, &session_id, &SystemTrash)
         })
     })
     .await
@@ -69,11 +69,11 @@ fn present_workspace(app: &AppHandle, workspace_id: &str) -> Result<WorkspaceVie
     Ok(workspace)
 }
 
-pub(crate) fn projects_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
-    Ok(app
-        .path()
-        .home_dir()
-        .map_err(|e| e.to_string())?
-        .join(".claude")
-        .join("projects"))
+/// The projects folder of every profile, the default's first (SRS-FR-240).
+fn profile_projects(app: &AppHandle) -> Result<Vec<std::path::PathBuf>, String> {
+    let folders: Vec<_> = app.state::<AppState>().profiles.projects_on_disk().into_iter().map(|(_, p)| p).collect();
+    if folders.is_empty() {
+        return Err("the home folder is not known".into());
+    }
+    Ok(folders)
 }
