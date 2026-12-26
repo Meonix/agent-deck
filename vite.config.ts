@@ -19,6 +19,8 @@ export default defineConfig(() => ({
     setupFiles: ["./src/test/setup.ts"],
     include: ["src/**/*.test.{ts,tsx}"],
     passWithNoTests: true,
+    // Tests that render the whole App took up to 4.8 s in a full run (0.3–0.8 s alone): 5 s left no room.
+    testTimeout: 15_000,
     // Vitest empties CSS imports; tests that measure the stylesheet or the tokens import them as `?raw` text.
     css: { include: [/\.css\?raw$/] },
   },
