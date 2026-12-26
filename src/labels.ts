@@ -1,4 +1,4 @@
-import type { PanelKey, SessionState, UsageWindow } from "./api/sessions";
+import type { CacheGroup, PanelKey, SessionState, UsageWindow } from "./api/sessions";
 import type { CountTone, PillState } from "./components/statusHighlight";
 
 /** RULE-01's title for a session with no prompt yet; a data value the backend also sends. */
@@ -280,20 +280,28 @@ export const labels = {
   claudeCodeHeading: "Claude Code",
   claudeVersion: (version: string, pinned: boolean) => `Claude Code ${version} (${pinned ? "đã ghim" : "chưa test"})`,
   untestedVersion: (version: string) => `Claude Code ${version} chưa test`,
-  clearFilesHeading: "Dọn file đính kèm",
-  clearFiles: "Dọn",
-  countingFiles: "Đang đếm file…",
-  fileCount: (n: number) => `${n} file`,
-  filesToClear: (n: number, size: string) => `${n} file · ${size}`,
-  filesToClearHint: "Cũ hơn 1 giờ, không ô nào đang dùng",
-  nothingToClear: "Không có file cần dọn",
-  nothingToClearHint: "Mọi file đính kèm mới hơn 1 giờ hoặc đang có ô dùng",
-  noFilesLeft: "Không còn file cần dọn",
+  cacheHeading: "Dọn bộ nhớ",
+  cacheHint: "Xoá vĩnh viễn file tạm của app và Claude Code",
+  clearCache: "Dọn",
+  cacheGroups: {
+    trash: "Thùng rác",
+    prompt_files: "File đính kèm",
+    claude_tmp: "Thư mục tạm",
+    shell_snapshots: "Shell snapshot",
+    todos: "Todo",
+    file_history: "Lịch sử file",
+  } satisfies Record<CacheGroup, string>,
+  scanning: "Đang quét…",
+  cacheWarning: "Xoá vĩnh viễn những mục đã chọn, không khôi phục được.",
+  cacheItems: (n: number, size: string) => `${n} mục · ${size}`,
+  cacheTotal: "Tổng",
+  deleteForever: "Xoá vĩnh viễn",
   freed: (size: string) => `Đã giải phóng ${size}`,
-  clearFailed: "Không dọn được file đính kèm",
+  notCleared: (n: number) => `Không xoá được ${n} mục`,
+  cacheFailed: "Chưa dọn được, thử lại.",
+  cacheBusy: "Đang dọn, đợi một chút.",
   saveSettingFailed: "Không lưu được lựa chọn",
   loadSettingsFailed: "Không đọc được cài đặt",
-  countFilesFailed: "Không đếm được file đính kèm",
 
   folderNotFound: "Không tìm thấy folder",
   closeOpenSessionsFirst: "Đóng các phiên đang mở của folder này trước",

@@ -70,6 +70,6 @@ Nguồn: `SRS.md` Baselined v1.28 (2026-12-26), CR-001 thêm mục 9, 10, 11; CR
 | 60 | Profile Claude | add-claude-profiles | SRS-FR-234, SRS-FR-235, SRS-FR-236, SRS-FR-237, SRS-FR-238, SRS-FR-239, SRS-FR-240, SRS-NFR-015 | 59 | Should; CR-027; → /dev-feature | archived |
 | 61 | Usage và thẻ tài khoản | add-week-usage | SRS-FR-241, SRS-FR-242, SRS-FR-243, SRS-FR-244 | 60 | Should; CR-027; → /dev-feature | archived |
 | 62 | Hẹn làm tiếp sau hạn mức | add-limit-resume | SRS-FR-245, SRS-FR-246, SRS-FR-247, SRS-FR-248, SRS-FR-249 | 49, 61 | Should; CR-027; CR-031 bỏ hẹn làm tiếp | Deleted (CR-031) |
-| 63 | Dọn bộ nhớ | update-cache-cleanup | SRS-FR-179, SRS-FR-180, SRS-FR-233 | 60 | Should; CR-027; → /dev-update | todo |
+| 63 | Dọn bộ nhớ | update-cache-cleanup | SRS-FR-179, SRS-FR-180, SRS-FR-233 | 60 | Should; CR-027; → /dev-update | archived |
 | 64 | Thẻ Máy này | add-machine-metrics | SRS-FR-250, SRS-FR-251, SRS-FR-252 | 50 | Could; CR-027; → /dev-feature | todo |
 | 65 | Tự nhận hộp trust | add-trust-accept | SRS-FR-197 | 47 | Should; CR-028 tách từ mục 47; đã đo trên Windows (2.1.347), còn đo macOS; trước khi viết spec hỏi PO có tự nhận khi folder có sẵn hook hoặc quyền không | todo |

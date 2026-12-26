@@ -1,6 +1,7 @@
 import { Close } from "./icons";
-import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
-import type { PermissionMode, SessionsClient, Settings } from "../api/sessions";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import type { CacheCleared, PermissionMode, SessionsClient, Settings } from "../api/sessions";
+import { CacheDialog } from "./CacheDialog";
 import { labels } from "../labels";
 import { formatSize } from "./attachments";
 import { useClaudeVersion } from "./useClaudeVersion";
@@ -18,7 +19,9 @@ type Props = { client: SessionsClient; onClose(): void };
 export function SettingsDialog({ client, onClose }: Props) {
   const dialog = useRef<HTMLDivElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
-  useModalFocus(dialog, closeButton, onClose);
+  const [cleaning, setCleaning] = useState(false);
+  const [cleared, setCleared] = useState<CacheCleared[] | null>(null);
+  useModalFocus(dialog, closeButton, onClose, { active: !cleaning });
   const titleId = useId();
 
   return (
@@ -53,10 +56,20 @@ export function SettingsDialog({ client, onClose }: Props) {
           </div>
           <div className="space-y-1">
             <ClaudeCodeCard client={client} />
-            <PromptFilesCard client={client} />
+            <CacheCard onOpen={() => setCleaning(true)} result={cleared} />
           </div>
         </div>
       </div>
+      {cleaning && (
+        <CacheDialog
+          client={client}
+          onCancel={() => setCleaning(false)}
+          onCleared={(done) => {
+            setCleared(done);
+            setCleaning(false);
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -312,81 +325,21 @@ function ClaudeCodeCard({ client }: { client: SessionsClient }) {
   );
 }
 
-function PromptFilesCard({ client }: { client: SessionsClient }) {
-  const alive = useAlive();
-  const [summary, setSummary] = useState<{ count: number; bytes: number } | null>(null);
-  const [clearing, setClearing] = useState(false);
-  const [freed, setFreed] = useState<number | null>(null);
-  const [clearFailed, setClearFailed] = useState(false);
-  const [countFailed, setCountFailed] = useState(false);
-  const count = useCallback(
-    () =>
-      client.promptFilesSummary().then(
-        (s) => {
-          if (!alive.current) return;
-          setSummary(s);
-          setCountFailed(false);
-        },
-        () => {
-          if (!alive.current) return;
-          setSummary(null);
-          setCountFailed(true);
-        },
-      ),
-    [client, alive],
-  );
-  useEffect(() => void count(), [count]);
-
-  const clear = async () => {
-    setClearing(true);
-    setClearFailed(false);
-    setFreed(null);
-    try {
-      const bytes = await client.clearPromptFiles();
-      if (alive.current) setFreed(bytes);
-    } catch {
-      if (alive.current) setClearFailed(true);
-    }
-    await count();
-    if (alive.current) setClearing(false);
-  };
-
-  const [title, hint] = !summary
-    ? [labels.countingFiles, labels.filesToClearHint]
-    : summary.count > 0
-      ? [labels.filesToClear(summary.count, formatSize(summary.bytes)), labels.filesToClearHint]
-      : freed !== null
-        ? [labels.fileCount(0), labels.noFilesLeft]
-        : [labels.nothingToClear, labels.nothingToClearHint];
-
+/** The Dọn bộ nhớ row: opens the cleanup dialog and shows what the last clear freed (SRS-FR-179, SRS-FR-180). */
+function CacheCard({ onOpen, result }: { onOpen(): void; result: CacheCleared[] | null }) {
+  const bytes = result?.reduce((n, c) => n + c.bytes, 0) ?? 0;
+  const failed = result?.reduce((n, c) => n + c.failed, 0) ?? 0;
   return (
-    <Group heading={labels.clearFilesHeading}>
+    <Group heading={labels.cacheHeading}>
       <div className="space-y-2 px-3 py-3">
         <div className="flex items-center gap-3">
-          {countFailed ? (
-            <div role="alert" className="flex-1 text-[14px] text-error-foreground">
-              {labels.countFilesFailed}
-            </div>
-          ) : (
-            <div className="flex-1">
-              <div className="text-[14px] text-foreground">{title}</div>
-              <div className="text-[12px] text-muted-foreground">{hint}</div>
-            </div>
-          )}
-          <button
-            onClick={() => void clear()}
-            disabled={!summary || summary.count === 0 || clearing}
-            className={`${PILL} bg-muted text-foreground hover:opacity-80`}
-          >
-            {labels.clearFiles}
+          <div className="flex-1 text-[12px] text-muted-foreground">{labels.cacheHint}</div>
+          <button onClick={onOpen} className={`${PILL} bg-muted text-foreground hover:opacity-80`}>
+            {labels.clearCache}
           </button>
         </div>
-        {freed !== null && <div className="text-[12px] text-foreground">{labels.freed(formatSize(freed))}</div>}
-        {clearFailed && (
-          <div role="alert" className="text-[12px] text-error-foreground">
-            {labels.clearFailed}
-          </div>
-        )}
+        {result && <div className="text-[12px] text-foreground">{labels.freed(formatSize(bytes))}</div>}
+        {failed > 0 && <div className="text-[12px] text-error-foreground">{labels.notCleared(failed)}</div>}
       </div>
     </Group>
   );

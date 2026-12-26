@@ -165,6 +165,12 @@ impl Profiles {
         self.state.lock().unwrap().profiles.iter().any(|p| p.id == id).then(|| self.folder_of(id)).flatten()
     }
 
+    /// The config folders Dọn bộ nhớ goes through: `default`'s and each added profile stored as ready (SRS-FR-180).
+    pub fn ready_config_dirs(&self) -> Vec<PathBuf> {
+        let ready: Vec<String> = self.state.lock().unwrap().profiles.iter().filter(|p| p.ready).map(|p| p.id.clone()).collect();
+        self.config_dir(DEFAULT_PROFILE).into_iter().chain(ready.iter().filter_map(|id| self.folder_of(id))).collect()
+    }
+
     /// The config folder sessions of the active profile get, `None` while it is `default`.
     pub fn active_config_dir(&self) -> Option<PathBuf> {
         let active = self.active();
@@ -543,6 +549,17 @@ pub(crate) mod tests {
         profiles.add().unwrap();
         assert_eq!(profiles.choose("p2"), Err(ProfileError::NotReady));
         assert_eq!(profiles.active(), "default");
+    }
+
+    #[test]
+    fn the_config_folders_to_clean_are_the_default_and_every_ready_profile() {
+        let f = Fixture::new();
+        let profiles = f.open();
+        profiles.add().unwrap();
+        profiles.add().unwrap();
+        f.finish_login("p3");
+        profiles.list();
+        assert_eq!(profiles.ready_config_dirs(), vec![f.home.path().join(DEFAULT_FOLDER), f.folder("p3")]);
     }
 
     #[test]

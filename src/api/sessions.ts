@@ -165,6 +165,12 @@ export const HOME_SHELL_ID = "home";
 /** `command`: what the shell runs in its foreground; null while busy means the name could not be read. */
 export type ShellActivity = { busy: boolean; command: string | null };
 
+/** A Dọn bộ nhớ group; "trash" only on macOS (SRS-FR-233). */
+export type CacheGroup = "trash" | "prompt_files" | "claude_tmp" | "shell_snapshots" | "todos" | "file_history";
+export type CacheTotal = { group: CacheGroup; items: number; bytes: number };
+/** `failed` counts the entries that could not be deleted. */
+export type CacheCleared = CacheTotal & { failed: number };
+
 export interface SessionsClient {
   /**
    * Passing `resumeSessionId` continues that session; rejects with "already_open" while a pane runs it,
@@ -212,10 +218,10 @@ export interface SessionsClient {
   cancelPromptFile(id: string): Promise<void>;
   /** The paths picked in the system file picker, none when it was closed (SRS-FR-161). */
   pickFiles(): Promise<string[]>;
-  /** What clearing would remove: old Prompt Files no open pane uses (SRS-FR-179). */
-  promptFilesSummary(): Promise<{ count: number; bytes: number }>;
-  /** Deletes them and resolves with the bytes freed (SRS-FR-179, SRS-FR-180). */
-  clearPromptFiles(): Promise<number>;
+  /** What Dọn bộ nhớ would delete now, per offered group; deletes nothing (SRS-FR-179, SRS-FR-233). */
+  cacheScan(): Promise<CacheTotal[]>;
+  /** Deletes the chosen groups for good; rejects "clearing" while another clear runs (SRS-FR-180). */
+  cacheClear(groups: CacheGroup[]): Promise<CacheCleared[]>;
   getSettings(): Promise<Settings>;
   /** Applies to sessions opened afterwards (SRS-FR-177). */
   setPermissionMode(mode: PermissionMode): Promise<void>;
@@ -582,8 +588,8 @@ export const tauriSessionsClient: SessionsClient = {
     const picked = await open({ multiple: true, directory: false });
     return picked === null ? [] : Array.isArray(picked) ? picked : [picked];
   },
-  promptFilesSummary: () => invoke<{ count: number; bytes: number }>("prompt_files_summary"),
-  clearPromptFiles: () => invoke<number>("clear_prompt_files"),
+  cacheScan: () => invoke<CacheTotal[]>("cache_scan"),
+  cacheClear: (groups) => invoke<CacheCleared[]>("cache_clear", { groups }),
   getSettings: () => invoke<Settings>("get_settings"),
   setPermissionMode: (mode) => invoke<void>("set_permission_mode", { mode }),
   setCodeMode: (on) => invoke<void>("set_code_mode", { on }),

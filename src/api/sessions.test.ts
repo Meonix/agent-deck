@@ -212,16 +212,19 @@ describe("tauriSessionsClient (5.1)", () => {
     await tauriSessionsClient.appendPromptFile("u 1", data);
     await expect(tauriSessionsClient.finishPromptFile("u 1")).resolves.toEqual(saved);
     await tauriSessionsClient.cancelPromptFile("u 1");
-    await tauriSessionsClient.promptFilesSummary();
-    await tauriSessionsClient.clearPromptFiles();
     expect(tauri.invoke.mock.calls).toEqual([
       ["begin_prompt_file", { id: "u 1", name: "ảnh chụp.png", size: 3, paneId: "p1" }],
       ["append_prompt_file", data, { headers: { "x-upload-id": "u%201" } }],
       ["finish_prompt_file", { id: "u 1" }],
       ["cancel_prompt_file", { id: "u 1" }],
-      ["prompt_files_summary"],
-      ["clear_prompt_files"],
     ]);
+  });
+
+  it("scans and clears Dọn bộ nhớ by group name (SRS-FR-179, SRS-FR-180)", async () => {
+    tauri.invoke.mockResolvedValue([]);
+    await tauriSessionsClient.cacheScan();
+    await tauriSessionsClient.cacheClear(["prompt_files", "claude_tmp"]);
+    expect(tauri.invoke.mock.calls).toEqual([["cache_scan"], ["cache_clear", { groups: ["prompt_files", "claude_tmp"] }]]);
   });
 
   it("copies a path with its progress on a channel (SRS-FR-214)", async () => {

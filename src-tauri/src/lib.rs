@@ -1,4 +1,6 @@
 pub mod activity;
+pub mod cache_cleanup;
+mod cache_commands;
 pub mod chat_image;
 pub mod claude_version;
 mod commands;
@@ -127,6 +129,7 @@ pub fn run() {
                 usage,
             });
             app.manage(prompt_file_commands::Uploads::default());
+            app.manage(cache_commands::CacheState::new());
             diag_commands::start_sampler(app.handle().clone());
             prompt_file_commands::start_expiry(app.handle().clone());
             Ok(())
@@ -170,8 +173,8 @@ pub fn run() {
             prompt_file_commands::finish_prompt_file,
             prompt_file_commands::copy_prompt_file,
             prompt_file_commands::cancel_prompt_file,
-            prompt_file_commands::prompt_files_summary,
-            prompt_file_commands::clear_prompt_files,
+            cache_commands::cache_scan,
+            cache_commands::cache_clear,
             pane_commands::close_pane,
             pane_commands::open_shell,
             pane_commands::open_home_shell,

@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import type { VersionInfo } from "../api/sessions";
+import type { CacheCleared, CacheGroup, CacheTotal, VersionInfo } from "../api/sessions";
 import type { WorkspacesClient } from "../api/workspaces";
 import App from "../App";
 import { labels } from "../labels";
@@ -25,7 +25,6 @@ function deferred<T>() {
 }
 
 const dialog = () => screen.getByRole("dialog", { name: labels.settings });
-const clearButton = () => within(dialog()).getByRole("button", { name: labels.clearFiles });
 
 function renderDialog(over: Parameters<typeof fakeSessions>[0] = {}) {
   const client = fakeSessions({ claudeVersionInfo: vi.fn(async () => info()), ...over });
@@ -56,7 +55,7 @@ describe("Settings button and dialog (SRS-FR-145)", () => {
     expect(within(dialog()).getByText(labels.settingsApplyLater)).toBeInTheDocument();
     expect(await within(dialog()).findByRole("radio", { name: /Auto/ })).toBeChecked();
     expect(within(dialog()).getByRole("switch", { name: labels.codeMode })).toBeInTheDocument();
-    expect(within(dialog()).getByText(labels.clearFilesHeading)).toBeInTheDocument();
+    expect(within(dialog()).getByText(labels.cacheHeading)).toBeInTheDocument();
 
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: labels.settings })).toBeNull();
@@ -169,42 +168,118 @@ describe("Claude Code version (SRS-FR-178)", () => {
   });
 });
 
-describe("Clear Prompt Files (SRS-FR-179)", () => {
-  it("disables Dọn when nothing qualifies", async () => {
-    renderDialog();
-    expect(await screen.findByText(labels.nothingToClear)).toBeInTheDocument();
-    expect(clearButton()).toBeDisabled();
-  });
+describe("Dọn bộ nhớ (SRS-FR-179, SRS-FR-180, SRS-FR-233)", () => {
+  const MB = 1024 * 1024;
+  const windowsGroups = (): CacheTotal[] => [
+    { group: "prompt_files", items: 3, bytes: 120 * MB },
+    { group: "claude_tmp", items: 2, bytes: 40 * MB },
+    { group: "shell_snapshots", items: 1, bytes: 2048 },
+    { group: "todos", items: 0, bytes: 0 },
+    { group: "file_history", items: 4, bytes: 5 * MB },
+  ];
+  const cleanDialog = () => screen.getByRole("dialog", { name: labels.cacheHeading });
+  const box = (group: CacheGroup) => within(cleanDialog()).getByRole("checkbox", { name: new RegExp(labels.cacheGroups[group]) });
+  const deleteButton = () => within(cleanDialog()).getByRole("button", { name: labels.deleteForever });
 
-  it("says when the files cannot be counted and keeps Dọn disabled", async () => {
-    renderDialog({ promptFilesSummary: vi.fn(async () => Promise.reject("io")) });
-    expect(await screen.findByRole("alert")).toHaveTextContent(labels.countFilesFailed);
-    expect(screen.queryByText(labels.nothingToClear)).toBeNull();
-    expect(clearButton()).toBeDisabled();
-  });
-
-  it("drops the old space freed when a later clear fails", async () => {
+  async function openCleaner(over: Parameters<typeof fakeSessions>[0] = {}) {
     const user = userEvent.setup();
-    const clear = vi.fn().mockResolvedValueOnce(2048).mockRejectedValue("io");
-    renderDialog({ promptFilesSummary: vi.fn(async () => ({ count: 3, bytes: 2048 })), clearPromptFiles: clear });
-    await waitFor(() => expect(clearButton()).toBeEnabled());
-    await user.click(clearButton());
-    expect(await screen.findByText(labels.freed(formatSize(2048)))).toBeInTheDocument();
-    await user.click(clearButton());
-    expect(await screen.findByText(labels.clearFailed)).toBeInTheDocument();
-    expect(screen.queryByText(labels.freed(formatSize(2048)))).toBeNull();
+    const rendered = renderDialog({ cacheScan: vi.fn(async () => windowsGroups()), ...over });
+    await user.click(within(dialog()).getByRole("button", { name: labels.clearCache }));
+    return { user, ...rendered };
+  }
+
+  it("lists each group the backend offers with its size and deletes nothing", async () => {
+    const { user, client } = await openCleaner();
+    expect(await within(cleanDialog()).findByText(labels.cacheItems(3, formatSize(120 * MB)))).toBeInTheDocument();
+    expect(within(cleanDialog()).getByText(labels.cacheItems(2, formatSize(40 * MB)))).toBeInTheDocument();
+    expect(within(cleanDialog()).getAllByRole("checkbox")).toHaveLength(5);
+    expect(within(cleanDialog()).queryByText(labels.cacheGroups.trash)).toBeNull();
+    expect(box("prompt_files")).toBeChecked();
+    await user.click(within(cleanDialog()).getByRole("button", { name: labels.cancel }));
+    expect(screen.queryByRole("dialog", { name: labels.cacheHeading })).toBeNull();
+    expect(dialog()).toBeInTheDocument();
+    expect(client.cacheClear).not.toHaveBeenCalled();
   });
 
-  it("shows what qualifies, clears it and shows the space freed", async () => {
-    const user = userEvent.setup();
-    const bytes = 84 * 1024 * 1024;
-    const summary = vi.fn().mockResolvedValueOnce({ count: 25, bytes }).mockResolvedValue({ count: 0, bytes: 0 });
-    const { client } = renderDialog({ promptFilesSummary: summary, clearPromptFiles: vi.fn(async () => bytes) });
-    expect(await screen.findByText(labels.filesToClear(25, formatSize(bytes)))).toBeInTheDocument();
-    await user.click(clearButton());
-    expect(client.clearPromptFiles).toHaveBeenCalledTimes(1);
-    expect(await screen.findByText(labels.freed(formatSize(bytes)))).toBeInTheDocument();
-    expect(clearButton()).toBeDisabled();
+  it("shows Thùng rác first when the backend offers it", async () => {
+    await openCleaner({ cacheScan: vi.fn(async () => [{ group: "trash" as const, items: 1, bytes: 10 }, ...windowsGroups()]) });
+    await within(cleanDialog()).findByText(labels.cacheGroups.trash);
+    expect(within(cleanDialog()).getAllByRole("checkbox")[0]).toHaveAccessibleName(new RegExp(labels.cacheGroups.trash));
+  });
+
+  it("deletes only the checked groups, then shows the space freed", async () => {
+    const cacheClear = vi.fn(async () => [
+      { group: "prompt_files" as const, items: 3, bytes: 120 * MB, failed: 0 },
+      { group: "claude_tmp" as const, items: 2, bytes: 40 * MB, failed: 0 },
+    ]);
+    const { user } = await openCleaner({ cacheClear });
+    await within(cleanDialog()).findByText(labels.cacheItems(3, formatSize(120 * MB)));
+    await user.click(box("shell_snapshots"));
+    await user.click(box("todos"));
+    await user.click(box("file_history"));
+    expect(within(cleanDialog()).getByText(formatSize(160 * MB))).toBeInTheDocument();
+    await user.click(deleteButton());
+    expect(cacheClear).toHaveBeenCalledWith(["prompt_files", "claude_tmp"]);
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: labels.cacheHeading })).toBeNull());
+    expect(within(dialog()).getByText(labels.freed(formatSize(160 * MB)))).toBeInTheDocument();
+    expect(within(dialog()).queryByText(labels.notCleared(0))).toBeNull();
+  });
+
+  it("says how many entries could not be deleted", async () => {
+    const cacheClear = vi.fn(async () => [{ group: "claude_tmp" as const, items: 1, bytes: 2048, failed: 1 }]);
+    const { user } = await openCleaner({ cacheClear });
+    await within(cleanDialog()).findByText(labels.cacheItems(3, formatSize(120 * MB)));
+    await user.click(deleteButton());
+    expect(await within(dialog()).findByText(labels.notCleared(1))).toBeInTheDocument();
+    expect(within(dialog()).getByText(labels.freed(formatSize(2048)))).toBeInTheDocument();
+  });
+
+  it("keeps Xoá vĩnh viễn disabled while the checked groups hold nothing", async () => {
+    const { user } = await openCleaner({ cacheScan: vi.fn(async () => [{ group: "claude_tmp" as const, items: 2, bytes: 40 }, { group: "todos" as const, items: 0, bytes: 0 }]) });
+    await within(cleanDialog()).findByText(labels.cacheItems(2, formatSize(40)));
+    expect(deleteButton()).toBeEnabled();
+    await user.click(box("claude_tmp"));
+    expect(deleteButton()).toBeDisabled();
+  });
+
+  it("asks to try again when the scan fails", async () => {
+    await openCleaner({ cacheScan: vi.fn(async () => Promise.reject("io")) });
+    expect(await within(cleanDialog()).findByRole("alert")).toHaveTextContent(labels.cacheFailed);
+    expect(deleteButton()).toBeDisabled();
+  });
+
+  it("keeps the dialog open and asks to try again when the clear fails", async () => {
+    const { user } = await openCleaner({ cacheClear: vi.fn(async () => Promise.reject("io")) });
+    await within(cleanDialog()).findByText(labels.cacheItems(3, formatSize(120 * MB)));
+    await user.click(deleteButton());
+    expect(await within(cleanDialog()).findByRole("alert")).toHaveTextContent(labels.cacheFailed);
+  });
+
+  it("says a clear is already running", async () => {
+    const { user } = await openCleaner({ cacheClear: vi.fn(async () => Promise.reject("clearing")) });
+    await within(cleanDialog()).findByText(labels.cacheItems(3, formatSize(120 * MB)));
+    await user.click(deleteButton());
+    expect(await within(cleanDialog()).findByRole("alert")).toHaveTextContent(labels.cacheBusy);
+  });
+
+  it("keeps the dialog while a clear runs: Huỷ disabled, Esc ignored", async () => {
+    const pending = deferred<CacheCleared[]>();
+    const { user } = await openCleaner({ cacheClear: vi.fn(() => pending.promise) });
+    await within(cleanDialog()).findByText(labels.cacheItems(3, formatSize(120 * MB)));
+    await user.click(deleteButton());
+    expect(within(cleanDialog()).getByRole("button", { name: labels.cancel })).toBeDisabled();
+    await user.keyboard("{Escape}");
+    expect(cleanDialog()).toBeInTheDocument();
+    pending.resolve([{ group: "todos", items: 1, bytes: 1, failed: 0 }]);
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: labels.cacheHeading })).toBeNull());
+  });
+
+  it("closes only the cleanup dialog on Esc", async () => {
+    const { user } = await openCleaner();
+    await within(cleanDialog()).findByText(labels.cacheItems(3, formatSize(120 * MB)));
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: labels.cacheHeading })).toBeNull();
+    expect(dialog()).toBeInTheDocument();
   });
 });
 

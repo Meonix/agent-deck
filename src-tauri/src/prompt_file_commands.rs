@@ -16,7 +16,7 @@ use crate::prompt_files::{self, SavedFile, Staged, StoreError};
 /// How much of a dropped or picked file is copied between two progress reports (SRS-FR-214).
 const COPY_STEP: usize = 1024 * 1024;
 
-fn root(app: &AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn root(app: &AppHandle) -> Result<PathBuf, String> {
     app.path()
         .app_data_dir()
         .map(|d| d.join("prompt-files"))
@@ -197,42 +197,6 @@ impl Uploads {
             .unwrap()
             .retain(|_, upload| !matches!(upload, Upload::Done(_, at) | Upload::Cancelled(at) if *at < cutoff));
     }
-}
-
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PromptFilesSummary {
-    count: usize,
-    bytes: u64,
-}
-
-#[tauri::command]
-pub async fn prompt_files_summary(
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<PromptFilesSummary, String> {
-    let root = root(&app)?;
-    let busy = in_use(&state);
-    tauri::async_runtime::spawn_blocking(move || {
-        let found = prompt_files::clear_candidates(&root, prompt_files::now_ms(), &busy);
-        PromptFilesSummary {
-            count: found.len(),
-            bytes: found.iter().map(|c| c.bytes).sum(),
-        }
-    })
-    .await
-    .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub async fn clear_prompt_files(app: AppHandle, state: State<'_, AppState>) -> Result<u64, String> {
-    let root = root(&app)?;
-    let busy = in_use(&state);
-    tauri::async_runtime::spawn_blocking(move || {
-        prompt_files::clear(&root, prompt_files::now_ms(), &busy)
-    })
-    .await
-    .map_err(|e| e.to_string())
 }
 
 /// Deletes Prompt Files older than 7 days at launch and then every hour (SRS-FR-253).

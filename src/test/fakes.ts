@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import { type AnswerOutcome, type BookEntry, type ChatImage, HOME_SHELL_ID, type Panel, type PanelOutcome, type RememberedPane, type OpenedPane, type PaneRequest, type PaneStatus, type PaneStream, type Readiness, type SessionsClient, type UsageEvent, type UsageView } from "../api/sessions";
+import { type AnswerOutcome, type BookEntry, type CacheCleared, type CacheTotal, type ChatImage, HOME_SHELL_ID, type Panel, type PanelOutcome, type RememberedPane, type OpenedPane, type PaneRequest, type PaneStatus, type PaneStream, type Readiness, type SessionsClient, type UsageEvent, type UsageView } from "../api/sessions";
 import type { Activity, ChatMessage } from "../components/chatState";
 import type { ScreenLine } from "../components/TerminalPane";
 import type { TerminalAdapter, TerminalSize } from "../components/TerminalPane";
@@ -239,8 +239,8 @@ export function fakeSessions(over: Partial<SessionsClient> & FakeOptions = {}) {
     }),
     cancelPromptFile: vi.fn(async () => {}),
     pickFiles: vi.fn(async (): Promise<string[]> => []),
-    promptFilesSummary: vi.fn(async () => ({ count: 0, bytes: 0 })),
-    clearPromptFiles: vi.fn(async () => 0),
+    cacheScan: vi.fn(async (): Promise<CacheTotal[]> => []),
+    cacheClear: vi.fn(async (): Promise<CacheCleared[]> => []),
     getSettings: vi.fn(async () => ({ version: 1, permissionMode: "auto" as const, codeMode: true, codeModeSessions: [], quickPrompts: [] as string[] })),
     setPermissionMode: vi.fn(async () => {}),
     setCodeMode: vi.fn(async () => {}),

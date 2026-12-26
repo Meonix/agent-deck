@@ -185,6 +185,11 @@ describe("Settings Page labels (CR-024)", () => {
     expect(labels.claudeVersion("2.1.340", false)).toBe("Claude Code 2.1.340 (chưa test)");
     expect(labels.untestedVersion("2.1.340")).toBe("Claude Code 2.1.340 chưa test");
     expect(labels.freed("4 MB")).toBe("Đã giải phóng 4 MB");
-    expect(labels.nothingToClear).toBe("Không có file cần dọn");
+    expect(labels.cacheHeading).toBe("Dọn bộ nhớ");
+    expect(labels.deleteForever).toBe("Xoá vĩnh viễn");
+    expect(labels.cacheGroups.prompt_files).toBe("File đính kèm");
+    expect(labels.cacheGroups.claude_tmp).toBe("Thư mục tạm");
+    expect(labels.cacheGroups.trash).toBe("Thùng rác");
+    expect(labels.notCleared(1)).toBe("Không xoá được 1 mục");
   });
 });

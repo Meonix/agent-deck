@@ -202,7 +202,7 @@ fn folder_ms(name: &str) -> Option<u128> {
 }
 
 // symlink_metadata never follows a link, so a link counts as its own few bytes at most.
-fn tree_bytes(path: &Path) -> u64 {
+pub(crate) fn tree_bytes(path: &Path) -> u64 {
     let Ok(meta) = fs::symlink_metadata(path) else {
         return 0;
     };
@@ -246,11 +246,6 @@ fn candidates(root: &Path, now_ms: u128, age_ms: u128, in_use: &HashSet<String>)
         .collect()
 }
 
-/// Deletes the candidates and returns the bytes freed; a folder that cannot be removed frees nothing.
-pub fn clear(root: &Path, now_ms: u128, in_use: &HashSet<String>) -> u64 {
-    remove(clear_candidates(root, now_ms, in_use))
-}
-
 /// Prompt Files live this long unless an open pane still uses them (SRS-FR-253).
 pub const EXPIRE_AFTER_MS: u128 = 7 * 24 * HOUR_MS;
 
@@ -280,6 +275,10 @@ pub fn folder_of(saved: &SavedFile) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn clear(root: &Path, now_ms: u128, in_use: &HashSet<String>) -> u64 {
+        remove(clear_candidates(root, now_ms, in_use))
+    }
     use std::fs::File;
 
     fn root() -> tempfile::TempDir {
@@ -573,14 +572,14 @@ mod tests {
         folder(dir.path(), "notes", 1);
         fs::write(dir.path().join(format!("{}-0", NOW - 2 * HOUR)), "file").unwrap();
         assert!(clear_candidates(dir.path(), NOW, &none()).is_empty());
-        assert_eq!(clear(dir.path(), NOW, &none()), 0);
+        assert_eq!(remove(clear_candidates(dir.path(), NOW, &none())), 0);
         assert!(dir.path().join("notes").exists());
     }
 
     #[test]
     fn a_missing_root_has_nothing_to_clear() {
         let dir = root();
-        assert_eq!(clear(&dir.path().join("nope"), NOW, &none()), 0);
+        assert!(clear_candidates(&dir.path().join("nope"), NOW, &none()).is_empty());
     }
 
     #[cfg(unix)]
@@ -595,7 +594,7 @@ mod tests {
         std::os::unix::fs::symlink(&victim, store.join(&old)).unwrap();
         let inner = folder(&store, &format!("{}-1", NOW - 2 * HOUR), 1);
         std::os::unix::fs::symlink(&victim, inner.join("link")).unwrap();
-        assert_eq!(clear(&store, NOW, &none()), 1);
+        assert_eq!(remove(clear_candidates(&store, NOW, &none())), 1);
         assert!(!inner.exists());
         assert!(victim.join("f.bin").exists());
     }
