@@ -19,8 +19,19 @@ function workspacesClient(): WorkspacesClient {
 }
 
 const secs = (d: Date) => Math.floor(d.getTime() / 1000);
-const FIVE_RESET = secs(new Date(2026, 11, 26, 14, 30));
-const WEEK_RESET = secs(new Date(2027, 0, 2, 9, 5));
+const two = (n: number) => String(n).padStart(2, "0");
+/** The first `hour`:`minute` at least `days` days ahead that is still to come, so a reset never lies in the past. */
+function nextAt(hour: number, minute: number, days = 0): Date {
+  const at = new Date();
+  at.setDate(at.getDate() + days);
+  at.setHours(hour, minute, 0, 0);
+  if (at.getTime() <= Date.now()) at.setDate(at.getDate() + 1);
+  return at;
+}
+const FIVE_RESET = secs(nextAt(14, 30));
+const WEEK_AT = nextAt(9, 5, 7);
+const WEEK_RESET = secs(WEEK_AT);
+const WEEK_TEXT = `09:05 ${two(WEEK_AT.getDate())}/${two(WEEK_AT.getMonth() + 1)}`;
 const view = (five: number | null, week: number | null): UsageView => ({
   fiveHour: five === null ? null : { percent: five, resetsAt: FIVE_RESET, warn: five >= 80 },
   week: week === null ? null : { percent: week, resetsAt: WEEK_RESET, warn: week >= 80 },
@@ -46,10 +57,10 @@ describe("Usage windows (SRS-FR-241)", () => {
     await user.click(await row(/^5 giờ/));
     expect(within(await usage()).getByText(labels.usageResetsAt("14:30"))).toBeInTheDocument();
     await user.click(await row(/^Tuần/));
-    expect(within(await usage()).getByText(labels.usageResetsAt("09:05 02/01"))).toBeInTheDocument();
+    expect(within(await usage()).getByText(labels.usageResetsAt(WEEK_TEXT))).toBeInTheDocument();
     expect(within(await usage()).queryByText(labels.usageResetsAt("14:30"))).toBeNull();
     await user.click(await row(/^Tuần/));
-    expect(within(await usage()).queryByText(labels.usageResetsAt("09:05 02/01"))).toBeNull();
+    expect(within(await usage()).queryByText(labels.usageResetsAt(WEEK_TEXT))).toBeNull();
   });
 
   it("takes each new view the backend sends", async () => {
@@ -124,7 +135,7 @@ describe("Usage warning (SRS-FR-243)", () => {
     );
     const toast = await screen.findByRole("alert");
     expect(toast).toHaveTextContent(labels.usageWarning("five_hour", 85, "14:30"));
-    expect(toast).toHaveTextContent(labels.usageWarning("week", 90, "09:05 02/01"));
+    expect(toast).toHaveTextContent(labels.usageWarning("week", 90, WEEK_TEXT));
   });
 
   it("shows no toast for a new view without warnings", async () => {
