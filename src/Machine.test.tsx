@@ -1,4 +1,4 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MachineReading } from "./api/sessions";
@@ -38,7 +38,9 @@ function setup(sessions: FakeSessions) {
 }
 
 const card = () => within(screen.getByRole("complementary", { name: labels.sidebar })).findByRole("group", { name: labels.machineTitle });
-const row = async (name: string) => (await card()).querySelector(`[data-row="${name}"]`) as HTMLElement;
+/** The card once a reading arrived; before that it shows only the loading bars. */
+const loaded = () => within(screen.getByRole("complementary", { name: labels.sidebar })).findByRole("group", { name: labels.machineTitle, busy: false });
+const row = async (name: string) => (await loaded()).querySelector(`[data-row="${name}"]`) as HTMLElement;
 
 afterEach(() => {
   vi.useRealTimers();
@@ -48,7 +50,7 @@ afterEach(() => {
 describe("Machine Card (SRS-FR-250)", () => {
   it("shows the machine's readings under the Account Card", async () => {
     setup(fakeSessions({ machineReading: vi.fn(async () => reading()) }));
-    const machine = await card();
+    const machine = await loaded();
     expect(machine).toHaveTextContent(labels.machineTitle);
     expect(machine).toHaveTextContent("box");
     expect(await row("cpu")).toHaveTextContent("CPU61°C·23%");
@@ -79,7 +81,7 @@ describe("Machine Card (SRS-FR-250)", () => {
     setup(fakeSessions({ machineReading }));
     expect(await row("memory")).toHaveTextContent("11.0 / 16.0 GB");
     await act(async () => void vi.advanceTimersByTime(MACHINE_POLL_MS));
-    expect(await row("memory")).toHaveTextContent("12.0 / 16.0 GB");
+    await waitFor(async () => expect(await row("memory")).toHaveTextContent("12.0 / 16.0 GB"));
   });
 
   it("does not read while the Sidebar is hidden", async () => {
