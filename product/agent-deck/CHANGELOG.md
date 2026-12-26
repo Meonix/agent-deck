@@ -1648,3 +1648,29 @@ Backlog (áp sau GATE CR):
 - Dòng Nguồn: SRS v1.28 (2026-12-26), thêm "CR-031 xoá mục 62 (SRS v1.28)".
 
 Việc tiếp theo: không cần /dev-update (mục 62 chưa có change, chưa có code); thiết kế cr027 còn Limit Card → /design-ui khi cần dọn.
+
+## CR-032 — Không tự nhận hộp trust khi folder có hook, quyền hoặc MCP
+Ngày: 2026-12-26
+Yêu cầu: PO "ok đồng ý" ở GATE 1 của mục 65 add-trust-accept, cho đề xuất: folder có hook, quyền hoặc MCP thì không tự nhận hộp trust, để Approval Strip hiện cho người dùng tự bấm; folder khác vẫn tự nhận như SRS-FR-197.
+Status: Approved (2026-12-26)
+Ảnh hưởng:
+- SRS: SRS-FR-197 (câu EARS, Giải thích, Ví dụ âm); bảng truy vết dòng SRS-FR-197 giữ nguyên (BR-04, Baselined). BR-04 và BO không đổi.
+- Backlog: mục 65 add-trust-accept (`todo`, chưa có change, chưa có code) — chỉ sửa cột Lý do.
+- openspec/ và code: không có (grep "(SRS-FR-197)": không trúng trong openspec/; code chưa tự nhận hộp trust, chỉ hiện Approval Strip).
+- Design: không có.
+Diff đề xuất:
+
+Phiên bản: SRS v1.28 → v1.29; BRD giữ v8.1.
+
+SRS:
+- SRS-FR-197 câu EARS trước: "When Claude Code shows its folder trust prompt within 10 seconds after a session starts, the system shall accept it once."
+  Sau: "When Claude Code shows its folder trust prompt within 10 seconds after a session starts and the session's folder declares no hooks, permissions or MCP servers, the system shall accept it once."
+- Giải thích, thêm: "Folder khai hook, quyền hoặc MCP khi `.claude/settings.json` hoặc `.claude/settings.local.json` của folder có khoá `hooks` hoặc `permissions`, hoặc `.mcp.json` của folder có ít nhất một server. Không đọc được một trong các file đó thì coi như có khai. Hộp trust là chốt của Claude Code trước khi các lệnh đó được chạy, nên người dùng tự chọn."
+- Ví dụ âm, thêm: "folder có `.claude/settings.json` khai `hooks` → không tự trả lời, Approval Strip \"Tin cậy folder này?\" hiện."
+- Mục 14: v1.29 · 2026-12-26 · PO · CR-032: SRS-FR-197 không tự nhận hộp trust khi folder khai hook, quyền hoặc MCP; theo BRD v8.1.
+
+Backlog (áp sau GATE CR):
+- Mục 65: Lý do "…; trước khi viết spec hỏi PO có tự nhận khi folder có sẵn hook hoặc quyền không" → "…; CR-032 không tự nhận khi folder khai hook, quyền hoặc MCP". Trạng thái giữ `todo`.
+- Dòng Nguồn: SRS v1.29 (2026-12-26), thêm "CR-032 sửa SRS-FR-197, không đổi mục (SRS v1.29)".
+
+Việc tiếp theo: /dev-feature mục 65 add-trust-accept (đã chọn cách A ở GATE 1: Rust đọc màn hình ảo của ô, như trust_prompt.rs của remote).

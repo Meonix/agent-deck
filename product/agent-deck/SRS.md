@@ -2,7 +2,7 @@
 req-doc: srs
 slug: agent-deck
 scope: product
-status: Baselined v1.28 (2026-12-26)
+status: Baselined v1.29 (2026-12-26)
 source: product/agent-deck/BRD.md
 ---
 # SRS — agent-deck
@@ -1929,10 +1929,11 @@ If a stopped session cannot be resumed because its workspace or its conversation
 - Nguồn: BR-03
 
 ### SRS-FR-197 — Accept folder trust
-When Claude Code shows its folder trust prompt within 10 seconds after a session starts, the system shall accept it once.
-- Giải thích: mẫu câu trust đo lại trên ConPTY Windows và macOS (A-18).
+When Claude Code shows its folder trust prompt within 10 seconds after a session starts and the session's folder declares no hooks, permissions or MCP servers, the system shall accept it once.
+- Giải thích: mẫu câu trust đo lại trên ConPTY Windows và macOS (A-18). Folder khai hook, quyền hoặc MCP khi `.claude/settings.json` hoặc `.claude/settings.local.json` của folder có khoá `hooks` hoặc `permissions`, hoặc `.mcp.json` của folder có ít nhất một server. Không đọc được một trong các file đó thì coi như có khai. Hộp trust là chốt của Claude Code trước khi các lệnh đó được chạy, nên người dùng tự chọn (CR-032).
 - Ví dụ: mở phiên ở folder mới, Claude Code hỏi trust → app chọn đồng ý một lần, phiên sang "Sẵn sàng".
 - Ví dụ âm: hộp trust hiện sau 10 giây → không tự trả lời, Approval Strip hiện như yêu cầu quyền.
+- Ví dụ âm: folder có `.claude/settings.json` khai `hooks` → không tự trả lời, Approval Strip "Tin cậy folder này?" hiện.
 - Kiểm chứng: Test
 - Ưu tiên: Should
 - Nguồn: BR-04
@@ -2772,3 +2773,4 @@ The system shall not read, store or send any Claude login token.
 | v1.26 | 2026-12-17 | PO | CR-029: sửa SRS-FR-198, Giải thích và ví dụ SRS-FR-201, thuật ngữ `Background`, mục 5 Trạng thái, A-17; theo BRD v8.0 |
 | v1.27 | 2026-12-24 | PO | CR-030: SRS-FR-159 mở gợi ý lệnh ở đầu mọi từ; theo BRD v8.0 |
 | v1.28 | 2026-12-26 | PO | CR-031: xoá SRS-FR-245 đến SRS-FR-249, thuật ngữ Limit Card, thực thể Scheduled Resume; theo BRD v8.1 |
+| v1.29 | 2026-12-26 | PO | CR-032: SRS-FR-197 không tự nhận hộp trust khi folder khai hook, quyền hoặc MCP; theo BRD v8.1 |
