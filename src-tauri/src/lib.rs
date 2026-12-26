@@ -38,6 +38,7 @@ pub mod status;
 pub mod status_line;
 pub mod suggest;
 pub mod transcript;
+pub mod trust_accept;
 pub mod transcript_copy;
 pub mod usage;
 pub mod watchdog;

@@ -34,6 +34,38 @@ export const trust = toScreen([
   " Enter to confirm · Esc to cancel",
 ]);
 
+/** The trust dialog of Claude Code 2.1.358 on Windows, at 120 columns and at 60, where the path wraps under a `│`. */
+export const trust358 = toScreen([
+  "",
+  RULE,
+  " Trust this folder?",
+  "",
+  " C:\\work\\ws",
+  "",
+  " Files here can run code without asking. Learn more",
+  "",
+  " ❯ No, exit",
+  "   Yes, I trust this folder",
+  "",
+  " enter to confirm · esc to cancel",
+]);
+
+export const trust358Narrow = toScreen([
+  "",
+  "─".repeat(60),
+  " Trust this folder?",
+  "",
+  " │ C:\\work\\projects\\a-folder-with-a-rather-long-name-here",
+  " │ \\ws",
+  "",
+  " Files here can run code without asking. Learn more",
+  "",
+  " ❯ No, exit",
+  "   Yes, I trust this folder",
+  "",
+  " enter to confirm · esc to cancel",
+]);
+
 export const idle = toScreen([
   " ▐▛███▛█   Claude Code v2.1.332",
   "▝▜██████▀  Haiku 5.5 · Claude Ultra",

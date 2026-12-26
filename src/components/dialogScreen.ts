@@ -16,7 +16,7 @@ import {
   QUESTION_FOOTER,
   QUESTION_HEADER,
   QUESTION_TAB_MARK,
-  TRUST_HEADING,
+  TRUST_HEADINGS,
   TRUST_NO_LABEL,
   TRUST_YES_LABEL,
   YES_LABEL,
@@ -247,14 +247,24 @@ function planText(all: string[], width: number): string | null {
   return text === "" ? null : text;
 }
 
-/** The folder trust dialog, read from its two items and the path under "Accessing workspace:". */
+/** The first text under the heading; a path too long for the row wraps onto rows that start with `│`. */
+function trustFolder(below: string[]): string {
+  const start = below.findIndex((row) => row.trim() !== "");
+  if (start < 0) return "";
+  const gutter = /^\s*│ ?/;
+  if (!gutter.test(below[start])) return below[start].trim();
+  const end = below.findIndex((row, i) => i > start && !gutter.test(row));
+  return below.slice(start, end < 0 ? below.length : end).map((row) => row.replace(gutter, "").trimEnd()).join("");
+}
+
+/** The folder trust dialog, read from its two items and the path under its heading. */
 function trust(rows: string[]): Dialog {
   const item = (label: string) => lastIndex(rows, new RegExp(`^\\s*(?:❯ )?\\s*${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`));
   const yes = item(TRUST_YES_LABEL);
   const no = item(TRUST_NO_LABEL);
   if (yes < 0 || no < 0) return OTHER;
-  const heading = lastIndex(rows, TRUST_HEADING);
-  const folder = heading < 0 ? "" : (rows.slice(heading + 1).find((row) => row.trim() !== "") ?? "").trim();
+  const heading = Math.max(...TRUST_HEADINGS.map((words) => lastIndex(rows, words)));
+  const folder = heading < 0 ? "" : trustFolder(rows.slice(heading + 1));
   const on = (at: number) => /^\s*❯/.test(rows[at]);
   return { kind: "trust", folder, cursor: on(yes) ? "yes" : on(no) ? "no" : null };
 }

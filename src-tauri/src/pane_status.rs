@@ -15,6 +15,7 @@ use crate::permission::PermissionDesk;
 use crate::pane_screen::InputBox;
 use crate::prompt_gate::{REQUEST_WINDOW_MS, Readiness, Refusal, Session, gate, hook_may_open_dialog, readiness};
 use crate::status::{HookSignal, Signal, State, StatusChange, StatusMachine, signal_of};
+use crate::trust_accept::TrustWatch;
 
 /// How long after an Esc the input box coming back means the turn stopped.
 pub const STOP_WATCH_MS: u64 = 3000;
@@ -83,6 +84,10 @@ struct Tracked {
     panel_closing: bool,
     /// When a panel above a live input box was last sent its Esc.
     panel_closed_at: Option<u64>,
+    /// Answers the folder trust box at the start, through the pane's keys (SRS-FR-197).
+    trust: Option<(TrustWatch, Box<dyn Keys>)>,
+    /// When the look-again already asked for by the trust watch comes.
+    trust_due: Option<u64>,
 }
 
 /// The last key written while a panel showed, and the panel as it was then.
@@ -95,6 +100,27 @@ struct SentPanelKey {
 impl Tracked {
     fn silent(&self) -> bool {
         self.finished || self.closed
+    }
+
+    fn step_trust(&mut self, now: u64) -> Option<u64> {
+        let (watch, keys) = self.trust.as_mut()?;
+        let step = watch.step(&self.screen.text(), now);
+        let failed = step.key.and_then(|key| keys.write(key).err()).map(|_| watch.write_failed());
+        if let Some(note) = step.note.or(failed) {
+            crate::diag::warn("trust", &note);
+        }
+        if watch.done() {
+            self.trust = None;
+            return None;
+        }
+        let at = now + step.wake_in?;
+        match self.trust_due {
+            Some(due) if due > now && due <= at => None,
+            _ => {
+                self.trust_due = Some(at);
+                step.wake_in
+            }
+        }
     }
 
     fn apply(&mut self, signal: HookSignal, now: u64) -> bool {
@@ -237,6 +263,8 @@ impl StatusTracker {
                 panel_top: PanelTop::default(),
                 panel_closing: false,
                 panel_closed_at: None,
+                trust: None,
+                trust_due: None,
             }),
             workspace,
             out,
@@ -285,8 +313,14 @@ impl StatusTracker {
         self.send_input(&mut inner);
         self.send_panel(&mut inner);
         self.send_suggestion(&mut inner);
+        let trust = inner.step_trust(now);
         let dialog = (!was_gone && inner.dialogs.leaving()).then_some(DIALOG_GONE_MS);
-        dialog.into_iter().chain(settle).min()
+        dialog.into_iter().chain(settle).chain(trust).min()
+    }
+
+    /// From `now`, the session's trust box is answered through `keys` (SRS-FR-197).
+    pub fn watch_trust(&self, keys: Box<dyn Keys>, now: u64) {
+        self.inner.lock().unwrap().trust = Some((TrustWatch::new(now), keys));
     }
 
     /// An Esc typed in Term: while a turn runs it may stop it.
@@ -298,16 +332,18 @@ impl StatusTracker {
         }
     }
 
-    pub fn look_again(&self, now: u64) {
+    /// Hands back in how many ms to look again while the trust box is being answered.
+    pub fn look_again(&self, now: u64) -> Option<u64> {
         let mut inner = self.inner.lock().unwrap();
         if inner.silent() {
-            return;
+            return None;
         }
         let (stopped, _) = inner.watch_stop(now);
         if inner.look(now) | stopped {
             self.send(&inner);
         }
         self.send_input(&mut inner);
+        inner.step_trust(now)
     }
 
     pub fn resize(&self, cols: u16, rows: u16) {
@@ -484,6 +520,10 @@ impl StatusTracker {
         let mut inner = self.inner.lock().unwrap();
         if inner.silent() {
             return;
+        }
+        if !crate::trust_accept::terminal_reply(data) {
+            // The user answers the trust box from here on.
+            inner.trust = None;
         }
         let tab = holds_tab_key(data);
         if tab || data == ESC {
@@ -1781,4 +1821,90 @@ mod tests {
         let now = now_ms();
         assert!(now > 1_700_000_000_000 && now < 4_000_000_000_000, "{now}");
     }
+    mod trust {
+        use super::*;
+        use crate::trust_accept::{DOWN, ENTER};
+
+        const BOX: &[u8] = include_bytes!("fixtures/claude-2.1.358/trust.bin");
+        const BOX_YES: &[u8] = include_bytes!("fixtures/claude-2.1.358/trust-yes.bin");
+
+        #[derive(Clone, Default)]
+        struct Sent(Arc<Mutex<Vec<Vec<u8>>>>);
+
+        impl Keys for Sent {
+            fn write(&self, bytes: &[u8]) -> std::io::Result<()> {
+                self.0.lock().unwrap().push(bytes.to_vec());
+                Ok(())
+            }
+        }
+
+        fn watched() -> (Pane, Sent) {
+            let p = Pane::new();
+            let sent = Sent::default();
+            p.t.watch_trust(Box::new(sent.clone()), p.now.get());
+            (p, sent)
+        }
+
+        /// Redraws the whole screen with a recording.
+        fn feed(p: &Pane, bytes: &[u8]) -> Option<u64> {
+            p.t.output(&[b"\x1b[2J\x1b[H", bytes].concat(), p.now.get())
+        }
+
+        #[test]
+        fn the_box_is_answered_through_output_and_look_again() {
+            let (p, sent) = watched();
+            p.wait(2_000);
+            let wake = feed(&p, BOX).expect("a wake-up for the settle");
+            p.wait(wake);
+            assert_eq!(p.t.look_again(p.now.get()), Some(700), "Down is retried unless the screen answers");
+            p.wait(40);
+            let hold = feed(&p, BOX_YES).expect("a wake-up for the hold");
+            p.wait(hold);
+            p.t.look_again(p.now.get());
+            assert_eq!(*sent.0.lock().unwrap(), vec![DOWN.to_vec(), ENTER.to_vec()]);
+        }
+
+        #[test]
+        fn one_wake_up_is_asked_for_at_a_time() {
+            let (p, _) = watched();
+            p.wait(2_000);
+            assert_eq!(feed(&p, BOX), Some(1_000));
+            p.wait(100);
+            assert_eq!(feed(&p, BOX), None, "the wake-up asked for already comes first");
+        }
+
+        #[test]
+        fn a_key_from_the_user_ends_the_watch() {
+            let (p, sent) = watched();
+            p.wait(2_000);
+            feed(&p, BOX);
+            p.t.keys_typed(b"\x1b[12;1R", p.now.get());
+            p.wait(1_000);
+            assert_eq!(p.t.look_again(p.now.get()), Some(700), "a cursor report is not the user");
+            p.wait(40);
+            feed(&p, BOX_YES);
+            p.t.keys_typed(b"\x1b[A", p.now.get());
+            p.wait(300);
+            assert_eq!(p.t.look_again(p.now.get()), None);
+            assert_eq!(*sent.0.lock().unwrap(), vec![DOWN.to_vec()], "no Enter after the user's own key");
+        }
+
+        #[test]
+        fn a_box_after_the_window_gets_no_key() {
+            let (p, sent) = watched();
+            p.wait(11_000);
+            feed(&p, BOX);
+            p.wait(2_000);
+            p.t.look_again(p.now.get());
+            assert!(sent.0.lock().unwrap().is_empty());
+        }
+
+        #[test]
+        fn without_a_watch_the_box_gets_nothing_to_look_again_for() {
+            let p = Pane::new();
+            p.wait(2_000);
+            assert_eq!(feed(&p, BOX), None);
+        }
+    }
+
 }

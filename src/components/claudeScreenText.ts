@@ -41,7 +41,8 @@ export const KEEP_PLANNING_LABEL = "Tell Claude what to change";
 /** The trust dialog Claude Code opens on a folder it has not been trusted in: its two items and the row above the path. */
 export const TRUST_YES_LABEL = "Yes, I trust this folder";
 export const TRUST_NO_LABEL = "No, exit";
-export const TRUST_HEADING = "Accessing workspace:";
+/** "Trust this folder?" since Claude Code 2.1.358, "Accessing workspace:" before. */
+export const TRUST_HEADINGS = ["Trust this folder?", "Accessing workspace:"];
 
 /** Words that mean some dialog is on screen, whether or not a button can answer it. */
 const DIALOG_WORDS = [PERMISSION_FOOTER, /enter to confirm/i, QUESTION_FOOTER, /Do you want to proceed\?/, /Would you like to proceed\?/];

@@ -261,6 +261,15 @@ describe("dialogScreen", () => {
     expect(dialogScreen(screen)).toEqual({ kind: "other" });
   });
 
+  it("reads the folder of the 2.1.358 trust dialog, also when its path wraps", () => {
+    expect(dialogScreen(screens.trust358)).toEqual({ kind: "trust", folder: "C:\\work\\ws", cursor: "no" });
+    expect(dialogScreen(screens.trust358Narrow)).toEqual({
+      kind: "trust",
+      folder: "C:\\work\\projects\\a-folder-with-a-rather-long-name-here\\ws",
+      cursor: "no",
+    });
+  });
+
   it("reads the trust dialog: its folder and the item under ❯", () => {
     expect(dialogScreen(screens.trust)).toEqual({ kind: "trust", folder: "/Users/me/ws", cursor: "no" });
     const onYes = screens.trust.map((l) =>

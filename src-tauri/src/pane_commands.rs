@@ -1013,6 +1013,10 @@ impl Spawner for PtySpawner<'_> {
         match PtySession::spawn(spec, sink) {
             Ok(session) => {
                 let killer = session.killer();
+                let process = QueuedProcess::new(Box::new(session), Some(killer));
+                if !crate::trust_accept::folder_declares(cwd) {
+                    self.tracker.watch_trust(Box::new(process.keys()), now_ms());
+                }
                 record_session(&self.settings, &session_id.0, settings.code_mode);
                 match &chat {
                     Some(chat) => chat.start(),
@@ -1022,7 +1026,7 @@ impl Spawner for PtySpawner<'_> {
                     desk.send_current();
                 }
                 Some(Box::new(TrackedProcess::new(
-                    QueuedProcess::new(Box::new(session), Some(killer)),
+                    process,
                     self.tracker.clone(),
                     follower,
                     hook,
@@ -1102,8 +1106,11 @@ impl OutputSink for ChannelSink {
             let _ = std::thread::Builder::new()
                 .name("look-again".into())
                 .spawn(move || {
-                    std::thread::sleep(Duration::from_millis(ms + 20));
-                    tracker.look_again(now_ms());
+                    let mut wait = Some(ms);
+                    while let Some(ms) = wait {
+                        std::thread::sleep(Duration::from_millis(ms + 20));
+                        wait = tracker.look_again(now_ms());
+                    }
                 });
         }
     }
