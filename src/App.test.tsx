@@ -2828,7 +2828,8 @@ describe("Stashed Sessions (CR-011)", () => {
     seed(stashed("s2", "Scaffold Tauri app", "a", "agent-deck", 2), stashed("s1", "Fix login bug", "b", "mokairo", 1));
     setup([ws("a", "agent-deck"), ws("b", "mokairo")], fakeSessions({ list: onDisk("s1", "s2") }));
     const group = await within(sidebar()).findByText(labels.stashedCount(2));
-    const other = otherFolders()!;
+    // The stash group comes from local storage, before the workspace list has loaded.
+    const other = await within(sidebar()).findByRole("button", { name: OTHER_FOLDERS });
     const add = within(sidebar()).getByRole("button", { name: labels.addFolder });
     expect(other.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(group.compareDocumentPosition(add) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
