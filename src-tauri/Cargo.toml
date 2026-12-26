@@ -26,6 +26,7 @@ dunce = "1"
 portable-pty = "0.9"
 uuid = { version = "1", features = ["v4"] }
 vt100 = "0.18"
+sysinfo = { version = "0.40", default-features = false, features = ["system", "disk", "component"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

@@ -171,6 +171,21 @@ export type CacheTotal = { group: CacheGroup; items: number; bytes: number };
 /** `failed` counts the entries that could not be deleted. */
 export type CacheCleared = CacheTotal & { failed: number };
 
+/** Used and total in bytes; `warn`: the row takes the warning colour from 90% (SRS-FR-252). */
+export type MachineShare = { usedBytes: number; totalBytes: number; warn: boolean };
+/**
+ * The "Máy này" card's numbers; null where the value is not given or needs administrator rights (SRS-FR-251).
+ * `cpu.percent` is null on the first reading; `drive` is the Windows system drive letter, null on macOS.
+ */
+export type MachineReading = {
+  host: string | null;
+  drive: string | null;
+  cpu: { percent: number | null; tempC: number | null; hot: boolean };
+  memory: MachineShare | null;
+  disk: MachineShare | null;
+  ssdTempC: number | null;
+};
+
 export interface SessionsClient {
   /**
    * Passing `resumeSessionId` continues that session; rejects with "already_open" while a pane runs it,
@@ -239,6 +254,8 @@ export interface SessionsClient {
   /** The Home Terminal line that logs in on `id`; rejects with "claude_missing" or "profile_not_found". */
   profileLoginCommand(id: string): Promise<string>;
   usage(): Promise<UsageView>;
+  /** Reads the machine now (SRS-FR-250). */
+  machineReading(): Promise<MachineReading>;
   /** Each new view of the active profile, after a report or after choosing a profile; resolves the unsubscribe. */
   onUsage(listener: (event: UsageEvent) => void): Promise<() => void>;
   /** The workspace's Claude Code sessions, newest first; rejects with "folder_missing". */
@@ -600,6 +617,7 @@ export const tauriSessionsClient: SessionsClient = {
   chooseProfile: (id) => invoke<void>("choose_profile", { id }),
   profileLoginCommand: (id) => invoke<string>("profile_login_command", { id }),
   usage: () => invoke<UsageView>("usage"),
+  machineReading: () => invoke<MachineReading>("machine_reading"),
   onUsage: (listener) => listen<UsageEvent>(USAGE_EVENT, (e) => listener(e.payload)),
   list: (workspaceId) => invoke<SessionListing>("list_sessions", { workspaceId }),
   deleteSession: (workspaceId, sessionId, paneId) =>

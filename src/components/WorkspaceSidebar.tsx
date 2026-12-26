@@ -43,9 +43,10 @@ type Props = {
   hidden: boolean;
   /** The Account Card, above Terminal and Cài đặt (SRS-FR-234). */
   accountCard?: ReactNode;
+  machineCard?: ReactNode;
 };
 
-export function WorkspaceSidebar({ workspaces, tree, focusedPaneId, onJump, onClosePane, onReopen, onUnstash, onOpenChooser, onOpenSettings, terminalShown, onToggleTerminal, terminalToggle, covered, hidden, accountCard }: Props) {
+export function WorkspaceSidebar({ workspaces, tree, focusedPaneId, onJump, onClosePane, onReopen, onUnstash, onOpenChooser, onOpenSettings, terminalShown, onToggleTerminal, terminalToggle, covered, hidden, accountCard, machineCard }: Props) {
   const { items, selected, addFolder, removeFolder, createFolder } = workspaces;
   const [creatingIn, setCreatingIn] = useState<Workspace | null>(null);
   // Fold state lives only as long as the app runs: a fresh launch shows every Session Row (SRS-FR-142).
@@ -155,8 +156,9 @@ export function WorkspaceSidebar({ workspaces, tree, focusedPaneId, onJump, onCl
           {labels.addFolder}
         </button>
       </div>
-      {/* Thêm folder stays at the end of the tree (workspace-list spec); the Account Card, Terminal and Cài đặt are pinned to the foot. */}
+      {/* Thêm folder stays at the end of the tree (workspace-list spec); the Account Card, Máy này, Terminal and Cài đặt are pinned to the foot. */}
       {accountCard}
+      {machineCard}
       <div className="flex shrink-0 justify-end gap-1 p-2 text-[13px]">
         <button
           ref={terminalToggle}

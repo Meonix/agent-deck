@@ -318,6 +318,18 @@ export const labels = {
   usageTitle: "Hạn mức Claude",
   usageWindow: (window: UsageWindow) => (window === "five_hour" ? "5 giờ" : "Tuần"),
   usageNoData: "Chưa có số liệu",
+  machineTitle: "Máy này",
+  machineCpu: "CPU",
+  machineMemory: "RAM",
+  machineSsd: "SSD",
+  /** The system disk: its drive letter on Windows. */
+  machineDisk: (drive: string | null) => (drive ? `Ổ ${drive}` : "Ổ đĩa"),
+  /** A value that cannot be read without administrator rights (SRS-FR-251). */
+  machineUnknown: "chưa có",
+  /** The load before a second reading gives one. */
+  machineNoLoad: "—",
+  machineDegrees: (celsius: number) => `${celsius}°C`,
+  machineGb: (used: string, total: string) => `${used} / ${total} GB`,
   usageResetsAt: (when: string) => `Đặt lại lúc ${when}`,
   usageWarning: (window: UsageWindow, percent: number, when: string) =>
     `Đã dùng ${percent}% hạn mức ${labels.usageWindow(window).toLowerCase()} · đặt lại lúc ${when}`,

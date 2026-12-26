@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ChevronRight } from "./icons";
 import type { Usage, UsageView, UsageWindow } from "../api/sessions";
 import { labels } from "../labels";
+import { CARD, CARD_BODY, CARD_NAME, CARD_ROW, UsageBar, warnRow } from "./cardParts";
 import { ICON } from "./icon";
 import { resetText } from "./usageReset";
 import { profileName, type ProfilesState } from "./useProfiles";
@@ -12,7 +13,7 @@ const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:rin
 export function AccountCard({ profiles, usage, onOpen }: { profiles: ProfilesState; usage: UsageView | null; onOpen(): void }) {
   const active = profiles.listing?.active;
   return (
-    <div className="mx-2 shrink-0 rounded-tile bg-muted px-3 text-[13px] text-foreground">
+    <div className={CARD}>
       <button
         aria-label={labels.accountCard}
         onClick={onOpen}
@@ -33,25 +34,17 @@ function UsageRows({ usage }: { usage: UsageView }) {
     (entry): entry is readonly [UsageWindow, Usage] => entry[1] !== null,
   );
   return (
-    <div role="group" aria-label={labels.usageTitle} className="border-t border-border/50 py-1">
+    <div role="group" aria-label={labels.usageTitle} className={CARD_BODY}>
       {rows.length === 0 && <div className="flex min-h-9 items-center text-muted-foreground">{labels.usageNoData}</div>}
       {rows.map(([window, u]) => (
         <div key={window}>
           <button
             aria-expanded={open === window}
             onClick={() => setOpen(open === window ? null : window)}
-            className={`flex min-h-9 w-full items-center gap-3 rounded-tile text-left ${u.warn ? "usage-warn px-2" : ""} ${FOCUS}`}
+            className={`${CARD_ROW} w-full text-left ${warnRow(u.warn)} ${FOCUS}`}
           >
-            <span className="w-12 shrink-0">{labels.usageWindow(window)}</span>
-            <span
-              role="progressbar"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={u.percent}
-              className="usage-bar h-1.5 min-w-0 flex-1 overflow-hidden rounded-full"
-            >
-              <span className="block h-full rounded-full bg-current" style={{ width: `${u.percent}%` }} />
-            </span>
+            <span className={CARD_NAME}>{labels.usageWindow(window)}</span>
+            <UsageBar percent={u.percent} className="min-w-0 flex-1" />
             <span className="w-10 text-right font-semibold">{u.percent}%</span>
           </button>
           {open === window && <div className="pb-1 text-muted-foreground">{labels.usageResetsAt(resetText(window, u.resetsAt))}</div>}

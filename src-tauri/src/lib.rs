@@ -9,6 +9,8 @@ mod diag_commands;
 pub mod dialog_watch;
 pub mod hooks;
 pub mod launcher;
+mod machine_commands;
+pub mod machine_metrics;
 mod pane_chat;
 mod pane_commands;
 pub mod pane_input;
@@ -130,6 +132,7 @@ pub fn run() {
             });
             app.manage(prompt_file_commands::Uploads::default());
             app.manage(cache_commands::CacheState::new());
+            app.manage(machine_metrics::MachineMetrics::new());
             diag_commands::start_sampler(app.handle().clone());
             prompt_file_commands::start_expiry(app.handle().clone());
             Ok(())
@@ -175,6 +178,7 @@ pub fn run() {
             prompt_file_commands::cancel_prompt_file,
             cache_commands::cache_scan,
             cache_commands::cache_clear,
+            machine_commands::machine_reading,
             pane_commands::close_pane,
             pane_commands::open_shell,
             pane_commands::open_home_shell,

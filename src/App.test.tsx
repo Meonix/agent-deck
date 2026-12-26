@@ -364,8 +364,8 @@ describe("Pane state (4.2 to 4.4)", () => {
     await act(async () => vi.advanceTimersByTimeAsync(0));
     expect(sessions.close).toHaveBeenCalled();
     expect(screen.queryByTestId("pane-grid")).not.toBeInTheDocument();
-    // Only the session list's minute clock, which lives as long as the app.
-    expect(vi.getTimerCount()).toBe(1);
+    // Only the session list's minute clock and the Máy này card's poll, which live while the Sidebar shows.
+    expect(vi.getTimerCount()).toBe(2);
   });
 
   describe("Close Dialog (SRS-FR-100, SRS-FR-027)", () => {

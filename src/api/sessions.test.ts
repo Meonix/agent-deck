@@ -227,6 +227,12 @@ describe("tauriSessionsClient (5.1)", () => {
     expect(tauri.invoke.mock.calls).toEqual([["cache_scan"], ["cache_clear", { groups: ["prompt_files", "claude_tmp"] }]]);
   });
 
+  it("reads the machine for the Máy này card (SRS-FR-250)", async () => {
+    tauri.invoke.mockResolvedValue({ host: null, drive: null, cpu: { percent: null, tempC: null, hot: false }, memory: null, disk: null, ssdTempC: null });
+    await tauriSessionsClient.machineReading();
+    expect(tauri.invoke.mock.calls).toEqual([["machine_reading"]]);
+  });
+
   it("copies a path with its progress on a channel (SRS-FR-214)", async () => {
     const seen: [number, number][] = [];
     tauri.invoke.mockImplementation(async (_cmd: string, args: { onProgress: unknown }) => {

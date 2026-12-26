@@ -27,6 +27,8 @@ import { AccountCard } from "./components/AccountCard";
 import { ProfileDialog } from "./components/ProfileDialog";
 import { useProfiles } from "./components/useProfiles";
 import { useUsage } from "./components/useUsage";
+import { useMachine } from "./components/useMachine";
+import { MachineCard } from "./components/MachineCard";
 import { countTerminals, type DiagClient } from "./diagnostics";
 import { labels } from "./labels";
 
@@ -324,6 +326,7 @@ function Workbench({ workspaces: workspacesClient, sessions, createTerminal: mak
   // Hidden under a dialog, the Sidebar would take the opener that closing hands focus back to.
   const sidebar = useSidebarToggle(mac ?? false, chooserWorkspace !== null || dialog !== null || settingsOpen || accountOpen);
   const home = useHomeTerminal(sessions, createTerminal);
+  const machine = useMachine(sessions, sidebar.shown);
   // The dialog closes so the login screen in the Home Terminal can take the keyboard.
   const login = async (line: string) => {
     if (home.shell) {
@@ -353,6 +356,7 @@ function Workbench({ workspaces: workspacesClient, sessions, createTerminal: mak
         terminalToggle={home.toggleButton}
         covered={panes.maximizedId !== null}
         accountCard={<AccountCard profiles={profiles} usage={usage} onOpen={() => setAccountOpen(true)} />}
+        machineCard={<MachineCard reading={machine} />}
       />
       {/* After the Sidebar, so Tab reaches its rows first; absolute, so it takes no grid column. */}
       <SidebarToggle shown={sidebar.shown} covered={panes.maximizedId !== null} onToggle={sidebar.toggle} />

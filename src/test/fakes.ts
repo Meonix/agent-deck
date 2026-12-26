@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import { type AnswerOutcome, type BookEntry, type CacheCleared, type CacheTotal, type ChatImage, HOME_SHELL_ID, type Panel, type PanelOutcome, type RememberedPane, type OpenedPane, type PaneRequest, type PaneStatus, type PaneStream, type Readiness, type SessionsClient, type UsageEvent, type UsageView } from "../api/sessions";
+import { type AnswerOutcome, type BookEntry, type CacheCleared, type CacheTotal, type ChatImage, HOME_SHELL_ID, type Panel, type PanelOutcome, type RememberedPane, type OpenedPane, type PaneRequest, type PaneStatus, type PaneStream, type MachineReading, type Readiness, type SessionsClient, type UsageEvent, type UsageView } from "../api/sessions";
 import type { Activity, ChatMessage } from "../components/chatState";
 import type { ScreenLine } from "../components/TerminalPane";
 import type { TerminalAdapter, TerminalSize } from "../components/TerminalPane";
@@ -251,6 +251,7 @@ export function fakeSessions(over: Partial<SessionsClient> & FakeOptions = {}) {
     chooseProfile: vi.fn(async () => {}),
     profileLoginCommand: vi.fn(async (id: string) => `login ${id}`),
     usage: vi.fn(async (): Promise<UsageView> => ({ fiveHour: null, week: null })),
+    machineReading: vi.fn(async (): Promise<MachineReading> => ({ host: null, drive: null, cpu: { percent: null, tempC: null, hot: false }, memory: null, disk: null, ssdTempC: null })),
     onUsage: vi.fn(async (listener: (event: UsageEvent) => void) => {
       usageListeners.add(listener);
       return () => void usageListeners.delete(listener);
