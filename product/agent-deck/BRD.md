@@ -2,7 +2,7 @@
 req-doc: brd
 slug: agent-deck
 scope: product
-status: Approved v8.0 (2026-12-10)
+status: Approved v8.1 (2026-12-26)
 ---
 # BRD — agent-deck
 
@@ -14,7 +14,7 @@ agent-deck là ứng dụng desktop dùng cá nhân, cài và chạy trên máy 
 Nó gom việc làm với Claude Code về một chỗ: các folder hay làm việc, lịch sử phiên của từng folder,
 nhiều phiên Claude Code tương tác cùng lúc trong một cửa sổ, và dấu báo trạng thái ở cột trái cho
 biết phiên nào đang chạy, phiên nào đang chờ mình duyệt, phiên nào đang lỗi. Mỗi ô hiện việc chính của phiên bằng chữ đỏ, người dùng tự đối chiếu để phiên chỉ làm đúng việc đó. Với phiên người dùng bật theo dõi, ô hiện danh sách các việc lớn phiên đã làm và đang làm, để quay lại phiên dài là nắm ngay tiến độ.
-Từ CR-016, chức năng theo agent-deck-remote: cột trái là cây folder với các phiên đang mở lồng bên dưới; mỗi ô chuyển được giữa hội thoại (Chat), terminal phiên (Term), terminal thường (Shell) và kế hoạch (Plan); gửi prompt từ ô nhập riêng, duyệt quyền và trả lời câu hỏi của Claude Code bằng nút; nhãn tiếng Việt. Từ CR-020, hình dáng theo One UI: thẻ nổi bo góc trên nền canvas, hộp thoại giữa màn hình. Từ CR-027, các tính năng đã có làm lại đúng như agent-deck-remote và thêm các tính năng còn thiếu của remote chạy được trên máy local (sổ phiên, trạng thái, Chat theo lượt, duyệt qua hook, lệnh nhanh, profile Claude, usage, hẹn làm tiếp sau hạn mức); bỏ Plan, xem file và tóm tắt phiên.
+Từ CR-016, chức năng theo agent-deck-remote: cột trái là cây folder với các phiên đang mở lồng bên dưới; mỗi ô chuyển được giữa hội thoại (Chat), terminal phiên (Term), terminal thường (Shell) và kế hoạch (Plan); gửi prompt từ ô nhập riêng, duyệt quyền và trả lời câu hỏi của Claude Code bằng nút; nhãn tiếng Việt. Từ CR-020, hình dáng theo One UI: thẻ nổi bo góc trên nền canvas, hộp thoại giữa màn hình. Từ CR-027, các tính năng đã có làm lại đúng như agent-deck-remote và thêm các tính năng còn thiếu của remote chạy được trên máy local (sổ phiên, trạng thái, Chat theo lượt, duyệt qua hook, lệnh nhanh, profile Claude, usage); bỏ Plan, xem file và tóm tắt phiên.
 
 ## 2. Vấn đề và lý do
 
@@ -62,7 +62,7 @@ PO chọn "không sót phiên chờ" làm mục tiêu chính (Q-01), xác nhận
 - Xem phiên dạng hội thoại; gửi prompt từ ô nhập riêng có gợi ý lệnh, gợi ý file và đính kèm file; duyệt quyền và trả lời câu hỏi bằng nút; trang Cài đặt; lệnh nhanh, nháp prompt, nút bước tiếp theo.
 - Sổ phiên có tên phiên, thẻ phiên bị ngắt để mở lại.
 - Một terminal ở thư mục nhà, mở ở panel đáy cửa sổ.
-- Nhiều profile Claude chuyển tay; usage 5 giờ và tuần; hẹn làm tiếp sau giờ reset hạn mức.
+- Nhiều profile Claude chuyển tay; usage 5 giờ và tuần.
 - Thẻ máy đang chạy (CPU, RAM, ổ đĩa, nhiệt độ).
 
 ### Ngoài phạm vi
@@ -74,6 +74,7 @@ PO chọn "không sót phiên chờ" làm mục tiêu chính (Q-01), xác nhận
 - Nhắc hay ràng buộc Claude Code theo việc chính; phân loại prompt bằng dịch vụ AI riêng; chặn cứng prompt lạc đề; nút kết thúc việc để sang phiên mới.
 - Các tính năng của agent-deck-remote cần một máy chủ luôn bật hoặc mở app ra mạng: xem trình duyệt từ xa, chiếu màn hình điện thoại, thông báo đẩy, đăng nhập và quản lý thiết bị, cài như web app.
 - Kế hoạch (Plan), xem file và nội dung file, xem thay đổi code, giao việc theo worktree, phiên chỉ hỏi, kế hoạch làm chung, tóm tắt phiên của agent-deck-remote (CR-027).
+- Hẹn phiên dừng vì hết hạn mức tự làm tiếp sau giờ reset, như agent-deck-remote (CR-031).
 
 ## 6. Yêu cầu nghiệp vụ (BR)
 
@@ -97,7 +98,7 @@ PO chọn "không sót phiên chờ" làm mục tiêu chính (Q-01), xác nhận
 | BR-16 | Người dùng chọn chế độ quyền mặc định và bật/tắt Code Mode cho phiên, xem phiên bản Claude Code đang dùng (app chạy bản đã kiểm, không tự cập nhật), sửa lệnh nhanh, dọn bộ nhớ tạm của app và của Claude Code | BO-05 | Should |
 | BR-17 | Người dùng thêm nhiều profile Claude và chọn profile dùng cho phiên mới; app không đọc hay lưu thông tin đăng nhập | BO-06 | Should |
 | BR-18 | Người dùng xem phần đã dùng của hạn mức 5 giờ và theo tuần của profile đang dùng, được báo khi chạm 80% | BO-06 | Should |
-| BR-19 | Người dùng hẹn một phiên dừng vì hết hạn mức tự làm tiếp sau giờ reset, huỷ được | BO-06 | Should |
+| BR-19 | Deleted (CR-031) | BO-06 | Should |
 | BR-20 | Người dùng xem tải CPU, RAM, ổ đĩa và nhiệt độ của máy đang chạy app | BO-06 | Could |
 
 ## 7. Quy trình và luật nghiệp vụ
@@ -215,3 +216,4 @@ Luật nghiệp vụ:
 | v7.2 | 2026-11-30 | PO | CR-024: BR-16 thêm bật/tắt Code Mode và cập nhật Claude Code bằng nút |
 | v7.3 | 2026-11-30 | PO | CR-025: BR-12 cho gửi /btw và /usage khi Claude Code đang chạy lượt |
 | v8.0 | 2026-12-10 | PO | CR-027: BO-05 còn 4 việc; thêm BO-06, BR-17 đến BR-20; xoá BR-14, BR-15; sửa BR-01, BR-03, BR-04, BR-05, BR-06, BR-11, BR-12, BR-13, BR-16; bỏ dòng "ghim Claude Code" khỏi Ngoài phạm vi |
+| v8.1 | 2026-12-26 | PO | CR-031: xoá BR-19 (hẹn làm tiếp sau hạn mức); thêm dòng Ngoài phạm vi |

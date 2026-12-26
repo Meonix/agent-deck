@@ -2,7 +2,7 @@
 req-doc: srs
 slug: agent-deck
 scope: product
-status: Baselined v1.27 (2026-12-24)
+status: Baselined v1.28 (2026-12-26)
 source: product/agent-deck/BRD.md
 ---
 # SRS — agent-deck
@@ -135,7 +135,7 @@ Một người dùng duy nhất, cũng là PO. Người dùng quen terminal và 
 | Profile | Một thư mục cấu hình Claude Code riêng (CLAUDE_CONFIG_DIR) với tài khoản của nó; Mặc định là ~/.claude |
 | Usage Window | Kỳ hạn mức 5 giờ hoặc theo tuần, với phần đã dùng và giờ reset |
 | Account Card | Thẻ ở chân Sidebar: profile đang dùng và các thanh Usage Window |
-| Limit Card | Thẻ "Hết hạn mức · đặt lại lúc …" với nút Hẹn làm tiếp |
+| Limit Card | Deleted (CR-031) |
 | Machine Card | Thẻ "Máy này": CPU, RAM, ổ đĩa, nhiệt độ |
 | Cleanup Group | Một nhóm dữ liệu trong Dọn bộ nhớ: Prompt File, thư mục tạm của Claude Code, shell snapshot, todo, file history, Thùng rác (chỉ macOS) |
 
@@ -2057,47 +2057,23 @@ The system shall show at the bottom of the Sidebar an Account Card with the acti
 - Ưu tiên: Should
 - Nguồn: BR-18
 
-## 2.30 Hẹn làm tiếp sau hạn mức
+## 2.30 Hẹn làm tiếp sau hạn mức — Deleted (CR-031)
+Không còn hẹn phiên tự làm tiếp sau giờ reset hạn mức.
 
-- Luồng chính: 1. Lượt dừng vì hết hạn mức → Limit Card (SRS-FR-245). 2. Người dùng bấm Hẹn làm tiếp → SRS-FR-246, SRS-FR-248, hoặc Huỷ hẹn → SRS-FR-247. 3. Không gửi được → SRS-FR-249.
+### SRS-FR-245 — Limit Card — Deleted (CR-031)
+Không còn hẹn phiên tự làm tiếp sau giờ reset hạn mức.
 
-### SRS-FR-245 — Limit Card
-When a turn stops because the usage limit is reached, the system shall show in Chat and Term "Hết hạn mức · đặt lại lúc <HH:mm DD/MM>" with Hẹn làm tiếp.
-- Giải thích: nhận ra qua StopFailure và lỗi API mới nhất trong transcript (rate_limit, resetsAt ở tương lai).
-- Ví dụ: hết hạn mức 5 giờ, reset 14:30 ngày 10/12 → Chat hiện "Hết hạn mức · đặt lại lúc 14:30 10/12" và nút Hẹn làm tiếp.
-- Kiểm chứng: Test
-- Ưu tiên: Should
-- Nguồn: BR-19
+### SRS-FR-246 — Scheduled resume — Deleted (CR-031)
+Không còn hẹn phiên tự làm tiếp sau giờ reset hạn mức.
 
-### SRS-FR-246 — Scheduled resume
-When the reset time of a scheduled session has passed by one minute, the system shall send "Tiếp tục việc đang dở." once if the session is still idle and stopped at the limit.
-- Giải thích: đi qua cổng prompt (SRS-FR-203). App tắt lúc tới giờ → gửi khi app mở lại nếu điều kiện còn đúng.
-- Ví dụ: hẹn, reset 14:30 → 14:31 phiên nhận "Tiếp tục việc đang dở.".
-- Ví dụ âm: người dùng đã tự gửi prompt khác trước giờ reset → không gửi.
-- Kiểm chứng: Test
-- Ưu tiên: Should
-- Nguồn: BR-19
+### SRS-FR-247 — Cancel a scheduled resume — Deleted (CR-031)
+Không còn hẹn phiên tự làm tiếp sau giờ reset hạn mức.
 
-### SRS-FR-247 — Cancel a scheduled resume
-When the user chooses Huỷ hẹn, the system shall cancel the scheduled resume of that session.
-- Ví dụ: Huỷ hẹn → tới giờ reset không gửi gì.
-- Kiểm chứng: Test
-- Ưu tiên: Should
-- Nguồn: BR-19
+### SRS-FR-248 — Keep scheduled resumes — Deleted (CR-031)
+Không còn hẹn phiên tự làm tiếp sau giờ reset hạn mức.
 
-### SRS-FR-248 — Keep scheduled resumes
-The system shall keep scheduled resumes across launches.
-- Ví dụ: hẹn rồi thoát app, mở lại trước giờ reset → vẫn gửi đúng giờ.
-- Kiểm chứng: Test
-- Ưu tiên: Should
-- Nguồn: BR-19
-
-### SRS-FR-249 — Scheduled resume failed
-If a scheduled resume cannot be sent, then the system shall show that on the session's Limit Card.
-- Ví dụ: hộp thoại đang mở lúc tới giờ → thẻ "Chưa gửi được, mở phiên để làm tiếp".
-- Kiểm chứng: Test
-- Ưu tiên: Could
-- Nguồn: BR-19
+### SRS-FR-249 — Scheduled resume failed — Deleted (CR-031)
+Không còn hẹn phiên tự làm tiếp sau giờ reset hạn mức.
 
 ## 2.31 Máy này
 
@@ -2206,11 +2182,8 @@ Sổ tối đa 10 phiên (SRS-FR-192); sổ không đọc được thì đổi t
 | Giờ reset | Lúc kỳ đặt lại | Có | |
 | Đã cảnh báo | Đã báo 80% trong kỳ chưa | Có | Một lần mỗi kỳ (SRS-FR-243) |
 
-### Scheduled Resume
-| Trường | Nghĩa | Bắt buộc | Ràng buộc nghiệp vụ |
-| --- | --- | --- | --- |
-| Mã hội thoại | Phiên được hẹn | Có | |
-| Giờ reset | Lúc hạn mức đặt lại | Có | Gửi sau giờ này 1 phút (SRS-FR-246) |
+### Scheduled Resume — Deleted (CR-031)
+Không còn hẹn phiên tự làm tiếp sau giờ reset hạn mức.
 
 Trạng thái ẩn của Sidebar không được lưu: mở app thì Sidebar luôn hiện (SRS-FR-090).
 
@@ -2280,7 +2253,7 @@ Phiên mới bắt đầu ở `Ready`. "—" là giữ nguyên → SRS-FR-035.
 | --- | --- | --- |
 | Cửa sổ chính · Sidebar | Tiêu đề Agent Deck, Folder Tree (workspace, Session Row, Other Folders, nhóm Để dành), Folder Menu, Thêm folder, nút Cài đặt | SRS-FR-001 đến SRS-FR-006, SRS-FR-032, SRS-FR-033, SRS-FR-034, SRS-FR-035, SRS-FR-037, SRS-FR-040, SRS-FR-051, SRS-FR-052, SRS-FR-099, SRS-FR-106 đến SRS-FR-112, SRS-FR-141 đến SRS-FR-145, SRS-FR-202, SRS-FR-228, SRS-FR-229, SRS-FR-231, SRS-FR-244, SRS-FR-250 đến SRS-FR-252, SRS-NFR-014 |
 | Session Chooser | Tên phiên và nút Mở, 4 phiên cũ gần nhất và Xem thêm, nhãn Đang mở, xoá một hoặc nhiều phiên | SRS-FR-007 đến SRS-FR-013, SRS-FR-016, SRS-FR-018, SRS-FR-019, SRS-FR-020, SRS-FR-047 đến SRS-FR-050, SRS-FR-054, SRS-FR-073 đến SRS-FR-079, SRS-FR-190, SRS-FR-191, SRS-FR-192, SRS-FR-230, SRS-NFR-003 |
-| Cửa sổ chính · Pane Grid | Làm việc với các phiên, kéo thả ô, đóng ô qua Close Dialog (có thể chuyển phiên vào Thùng rác), ô tự đóng khi phiên thoát bình thường, mở lại các ô khi mở app, phóng to/thu về (nút hoặc nhấp đúp tiêu đề), badge của ô phóng to, View Switch, Chat, Composer, Approval Strip, Question Card, Activity Bar, Command Panel, Context Ring, Quick Prompt, Next-Step Button, Stopped Card, Limit Card, Shell, Focus Outline của ô đang focus, nút Stash và Stash Dialog | SRS-FR-014, SRS-FR-015, SRS-FR-017, SRS-FR-021, SRS-FR-023, SRS-FR-024, SRS-FR-025, SRS-FR-026, SRS-FR-027, SRS-FR-028, SRS-FR-029, SRS-FR-030, SRS-FR-036, SRS-FR-041, SRS-FR-042, SRS-FR-043, SRS-FR-044, SRS-FR-045, SRS-FR-046, SRS-FR-055, SRS-FR-056, SRS-FR-057, SRS-FR-058, SRS-FR-060, SRS-FR-061, SRS-FR-062, SRS-FR-063, SRS-FR-064, SRS-FR-065, SRS-FR-066, SRS-FR-067, SRS-FR-072, SRS-FR-080, SRS-FR-081, SRS-FR-082, SRS-FR-083, SRS-FR-084, SRS-FR-085, SRS-FR-086, SRS-FR-087, SRS-FR-100, SRS-FR-101, SRS-FR-102, SRS-FR-103, SRS-FR-104, SRS-FR-105, SRS-FR-146 đến SRS-FR-168, SRS-FR-182, SRS-FR-188, SRS-FR-189, SRS-FR-193 đến SRS-FR-201, SRS-FR-203 đến SRS-FR-224, SRS-FR-245 đến SRS-FR-249, SRS-FR-253, SRS-FR-254 |
+| Cửa sổ chính · Pane Grid | Làm việc với các phiên, kéo thả ô, đóng ô qua Close Dialog (có thể chuyển phiên vào Thùng rác), ô tự đóng khi phiên thoát bình thường, mở lại các ô khi mở app, phóng to/thu về (nút hoặc nhấp đúp tiêu đề), badge của ô phóng to, View Switch, Chat, Composer, Approval Strip, Question Card, Activity Bar, Command Panel, Context Ring, Quick Prompt, Next-Step Button, Stopped Card, Shell, Focus Outline của ô đang focus, nút Stash và Stash Dialog | SRS-FR-014, SRS-FR-015, SRS-FR-017, SRS-FR-021, SRS-FR-023, SRS-FR-024, SRS-FR-025, SRS-FR-026, SRS-FR-027, SRS-FR-028, SRS-FR-029, SRS-FR-030, SRS-FR-036, SRS-FR-041, SRS-FR-042, SRS-FR-043, SRS-FR-044, SRS-FR-045, SRS-FR-046, SRS-FR-055, SRS-FR-056, SRS-FR-057, SRS-FR-058, SRS-FR-060, SRS-FR-061, SRS-FR-062, SRS-FR-063, SRS-FR-064, SRS-FR-065, SRS-FR-066, SRS-FR-067, SRS-FR-072, SRS-FR-080, SRS-FR-081, SRS-FR-082, SRS-FR-083, SRS-FR-084, SRS-FR-085, SRS-FR-086, SRS-FR-087, SRS-FR-100, SRS-FR-101, SRS-FR-102, SRS-FR-103, SRS-FR-104, SRS-FR-105, SRS-FR-146 đến SRS-FR-168, SRS-FR-182, SRS-FR-188, SRS-FR-189, SRS-FR-193 đến SRS-FR-201, SRS-FR-203 đến SRS-FR-224, SRS-FR-253, SRS-FR-254 |
 | Files View | Deleted (CR-027) | |
 | Cửa sổ chính · Home Terminal | Panel đáy chạy shell ở thư mục nhà, đổi chiều cao | SRS-FR-225, SRS-FR-226, SRS-FR-227 |
 | Danh sách profile | Profile Mặc định và profile thêm, thêm profile, chọn profile | SRS-FR-234 đến SRS-FR-240 |
@@ -2730,11 +2703,11 @@ The system shall not read, store or send any Claude login token.
 | SRS-FR-242 | BR-18 | | Test | Baselined |
 | SRS-FR-243 | BR-18 | | Test | Baselined |
 | SRS-FR-244 | BR-18 | | Test | Baselined |
-| SRS-FR-245 | BR-19 | | Test | Baselined |
-| SRS-FR-246 | BR-19 | | Test | Baselined |
-| SRS-FR-247 | BR-19 | | Test | Baselined |
-| SRS-FR-248 | BR-19 | | Test | Baselined |
-| SRS-FR-249 | BR-19 | | Test | Baselined |
+| SRS-FR-245 | BR-19 | | Test | Deleted (CR-031) |
+| SRS-FR-246 | BR-19 | | Test | Deleted (CR-031) |
+| SRS-FR-247 | BR-19 | | Test | Deleted (CR-031) |
+| SRS-FR-248 | BR-19 | | Test | Deleted (CR-031) |
+| SRS-FR-249 | BR-19 | | Test | Deleted (CR-031) |
 | SRS-FR-250 | BR-20 | | Test | Baselined |
 | SRS-FR-251 | BR-20 | | Test | Baselined |
 | SRS-FR-252 | BR-20 | | Test | Baselined |
@@ -2798,3 +2771,4 @@ The system shall not read, store or send any Claude login token.
 | v1.25 | 2026-12-15 | PO | CR-028: ô đã dừng được nhớ qua lần mở app; tên phiên thay tiêu đề; sửa SRS-FR-030, SRS-FR-084, SRS-FR-085, RULE-01, Giải thích SRS-FR-104, SRS-FR-191, SRS-FR-193, SRS-FR-195, ví dụ SRS-FR-064; thêm SRS-FR-254; theo BRD v8.0 |
 | v1.26 | 2026-12-17 | PO | CR-029: sửa SRS-FR-198, Giải thích và ví dụ SRS-FR-201, thuật ngữ `Background`, mục 5 Trạng thái, A-17; theo BRD v8.0 |
 | v1.27 | 2026-12-24 | PO | CR-030: SRS-FR-159 mở gợi ý lệnh ở đầu mọi từ; theo BRD v8.0 |
+| v1.28 | 2026-12-26 | PO | CR-031: xoá SRS-FR-245 đến SRS-FR-249, thuật ngữ Limit Card, thực thể Scheduled Resume; theo BRD v8.1 |

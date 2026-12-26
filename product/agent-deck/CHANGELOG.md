@@ -1612,3 +1612,39 @@ Backlog (áp sau GATE CR):
 - Dòng Nguồn: SRS v1.27 (2026-12-24). Không đổi mục nào; mục 41 và 57 giữ `archived`.
 
 Việc tiếp theo: không cần /dev-update (spec và code đã khớp); chỉ áp SRS và backlog.
+
+## CR-031 — Bỏ hẹn làm tiếp sau hạn mức
+Ngày: 2026-12-26
+Yêu cầu: "bỏ tính năng lịch hẹn đi". Nói ở GATE 1 của mục 62 add-limit-resume, sau khi xem hai cách làm hẹn làm tiếp.
+Status: Approved (2026-12-26)
+Ảnh hưởng:
+- BRD: BR-19 (dưới BO-06); mục 1 ("hẹn làm tiếp sau hạn mức" trong danh sách tính năng theo remote); mục 5 Trong phạm vi ("hẹn làm tiếp sau giờ reset hạn mức").
+- SRS: mục 2.30 (luồng chính), SRS-FR-245 đến SRS-FR-249, bảng thuật ngữ dòng Limit Card, thực thể Scheduled Resume (mục 3), dòng Cửa sổ chính · Pane Grid ở bảng màn hình (Limit Card, SRS-FR-245 đến SRS-FR-249), bảng truy vết 5 dòng.
+- Backlog: mục 62 add-limit-resume (`todo`, chưa có change, chưa có code).
+- openspec/ và code: không có (grep "(SRS-FR-245)".."(SRS-FR-249)", "Hẹn làm tiếp", "limit-resume": không trúng).
+- design/agent-deck/brief.md, design/agent-deck/cr027/design.html: có Limit Card và nhãn "Hẹn làm tiếp", "Huỷ hẹn", "Sẽ làm tiếp lúc …" → /design-ui, không sửa ở CR này.
+Diff đề xuất:
+
+Phiên bản: BRD v8.0 → v8.1 (xoá một BR, BO-06 giữ nguyên chữ); SRS v1.27 → v1.28.
+
+BRD:
+- BR-19 trước: "Người dùng hẹn một phiên dừng vì hết hạn mức tự làm tiếp sau giờ reset, huỷ được | BO-06 | Should". Sau: "Deleted (CR-031) | BO-06 | Should".
+- Mục 1: bỏ ", hẹn làm tiếp sau hạn mức" khỏi danh sách "(sổ phiên, …, usage, hẹn làm tiếp sau hạn mức)".
+- Mục 5 Trong phạm vi: "Nhiều profile Claude chuyển tay; usage 5 giờ và tuần; hẹn làm tiếp sau giờ reset hạn mức." → "Nhiều profile Claude chuyển tay; usage 5 giờ và tuần."
+- Mục 5 Ngoài phạm vi, thêm: "Hẹn phiên dừng vì hết hạn mức tự làm tiếp sau giờ reset, như agent-deck-remote (CR-031)."
+- Mục 14: v8.1 · 2026-12-26 · PO · CR-031: xoá BR-19 (hẹn làm tiếp sau hạn mức); thêm dòng Ngoài phạm vi.
+
+SRS:
+- Mục 2.30: heading "## 2.30 Hẹn làm tiếp sau hạn mức — Deleted (CR-031)"; bỏ dòng Luồng chính.
+- SRS-FR-245 Limit Card, SRS-FR-246 Scheduled resume, SRS-FR-247 Cancel a scheduled resume, SRS-FR-248 Keep scheduled resumes, SRS-FR-249 Scheduled resume failed: heading thêm " — Deleted (CR-031)", bỏ thân.
+- Thuật ngữ: "| Limit Card | Thẻ "Hết hạn mức · đặt lại lúc …" với nút Hẹn làm tiếp |" → "| Limit Card | Deleted (CR-031) |".
+- Mục 3 thực thể: "### Scheduled Resume" → "### Scheduled Resume — Deleted (CR-031)", bỏ bảng.
+- Bảng màn hình, dòng Cửa sổ chính · Pane Grid: bỏ "Limit Card, " ở cột thành phần và "SRS-FR-245 đến SRS-FR-249, " ở cột SRS-ID.
+- Bảng truy vết: SRS-FR-245 đến SRS-FR-249 cột Trạng thái "Baselined" → "Deleted (CR-031)".
+- Mục 14: v1.28 · 2026-12-26 · PO · CR-031: xoá SRS-FR-245 đến SRS-FR-249, thuật ngữ Limit Card, thực thể Scheduled Resume; theo BRD v8.1.
+
+Backlog (áp sau GATE CR):
+- Mục 62: Lý do "Should; CR-027; → /dev-feature" → "Should; CR-027; CR-031 bỏ hẹn làm tiếp"; Trạng thái "todo" → "Deleted (CR-031)". Không mục nào phụ thuộc mục 62.
+- Dòng Nguồn: SRS v1.28 (2026-12-26), thêm "CR-031 xoá mục 62 (SRS v1.28)".
+
+Việc tiếp theo: không cần /dev-update (mục 62 chưa có change, chưa có code); thiết kế cr027 còn Limit Card → /design-ui khi cần dọn.
